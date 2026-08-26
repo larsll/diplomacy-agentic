@@ -5,6 +5,7 @@ import pytest
 from agents.adapter_bedrock_runtime import invoke_agent as invoke_runtime_agent
 from agents.adapter_types import AgentMalformedOutputError, AgentResponse
 from agents.handler import lambda_handler
+from agents.harness_bridge import lambda_handler as harness_lambda_handler
 
 
 def test_adapter_forces_tool_use_and_returns_only_tool_calls() -> None:
@@ -104,3 +105,48 @@ def test_handler_assembles_negotiation_prompt_and_selects_message_schema(
     assert invoke_agent.call_args.kwargs["tool_schema"]["name"] == "send_message"
     assert "You are FRANCE." in invoke_agent.call_args.kwargs["system_prompt"]
     assert "ENGLAND -> FRANCE: Shall we ally?" in invoke_agent.call_args.kwargs["user_content"]
+
+
+def test_harness_bridge_uses_private_actor_and_session_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": [
+            {
+                "contentBlockStart": {
+                    "contentBlockIndex": 0,
+                    "start": {"toolUse": {"toolUseId": "tool-1", "name": "send_message"}},
+                }
+            },
+            {
+                "contentBlockDelta": {
+                    "contentBlockIndex": 0,
+                    "delta": {"toolUse": {"input": '{"to":"ENGLAND","body":"Hello"}'}},
+                }
+            },
+        ]
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+
+    response = harness_lambda_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+        },
+        None,
+    )
+
+    assert response["toolCalls"] == [
+        {"id": "tool-1", "name": "send_message", "input": {"to": "ENGLAND", "body": "Hello"}}
+    ]
+    assert (
+        harness_client.invoke_harness.call_args.kwargs["actorId"]
+        == "GAME-game-123-POWER-FRANCE-XXXXXXX"
+    )
+    assert (
+        harness_client.invoke_harness.call_args.kwargs["runtimeSessionId"]
+        == "GAME-game-123-SESSION-XXXXXXXXXXXX"
+    )

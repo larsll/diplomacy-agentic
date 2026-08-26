@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 
-import { CfnResource, Stack } from "aws-cdk-lib";
+import { CfnResource, Duration, Stack } from "aws-cdk-lib";
 import * as iam from "aws-cdk-lib/aws-iam";
+import * as lambda from "aws-cdk-lib/aws-lambda";
 import { Construct } from "constructs";
 
 import { StageStack, StageStackProps } from "./stage-stack";
@@ -24,6 +25,9 @@ interface DeploymentGameConfig {
 }
 
 export class AgentStack extends StageStack {
+  public readonly harnessArns: Record<string, string> = {};
+  public readonly harnessBridge: lambda.Function;
+
   public constructor(scope: Construct, id: string, props: StageStackProps) {
     super(scope, id, props);
 
@@ -42,6 +46,17 @@ export class AgentStack extends StageStack {
       readFileSync(`${__dirname}/../../agents/schema/actions.json`, "utf8"),
     ) as HarnessAction[];
     const stageLabel = props.stageName === "dev" ? "Dev" : "Demo";
+    const bedrockModelResources = (modelId: string): string[] => {
+      const foundationModelArn = (id: string, region: string): string =>
+        `arn:${Stack.of(this).partition}:bedrock:${region}::foundation-model/${id}`;
+      if (!modelId.startsWith("global.")) {
+        return [foundationModelArn(modelId, Stack.of(this).region)];
+      }
+      return [
+        `arn:${Stack.of(this).partition}:bedrock:${Stack.of(this).region}:${Stack.of(this).account}:inference-profile/${modelId}`,
+        foundationModelArn(modelId.slice("global.".length), "*"),
+      ];
+    };
     const memory = new CfnResource(this, "AgentMemory", {
       type: "AWS::BedrockAgentCore::Memory",
       properties: {
@@ -50,6 +65,7 @@ export class AgentStack extends StageStack {
         EventExpiryDuration: 30,
       },
     });
+    const harnessResources: CfnResource[] = [];
     for (const power of POWERS) {
       const powerConfig = deploymentConfig.powers[power];
       const harnessRole = new iam.Role(this, `${power}HarnessRole`, {
@@ -58,9 +74,52 @@ export class AgentStack extends StageStack {
       harnessRole.addToPolicy(
         new iam.PolicyStatement({
           actions: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
-          resources: [
-            `arn:${Stack.of(this).partition}:bedrock:${Stack.of(this).region}::foundation-model/${powerConfig.modelId}`,
+          resources: bedrockModelResources(powerConfig.modelId),
+        }),
+      );
+      harnessRole.addToPolicy(
+        new iam.PolicyStatement({
+          actions: [
+            "bedrock-agentcore:ListEvents",
+            "bedrock-agentcore:GetEvent",
+            "bedrock-agentcore:CreateEvent",
           ],
+          resources: [memory.getAtt("MemoryArn").toString()],
+        }),
+      );
+      harnessRole.addToPolicy(
+        new iam.PolicyStatement({
+          actions: [
+            "logs:PutResourcePolicy",
+            "logs:CreateLogGroup",
+            "logs:CreateLogStream",
+            "logs:DescribeLogGroups",
+            "logs:DescribeLogStreams",
+            "logs:PutLogEvents",
+          ],
+          resources: ["*"],
+        }),
+      );
+      harnessRole.addToPolicy(
+        new iam.PolicyStatement({
+          actions: [
+            "xray:PutTraceSegments",
+            "xray:PutTelemetryRecords",
+            "xray:GetSamplingRules",
+            "xray:GetSamplingTargets",
+          ],
+          resources: ["*"],
+        }),
+      );
+      harnessRole.addToPolicy(
+        new iam.PolicyStatement({
+          actions: ["cloudwatch:PutMetricData"],
+          resources: ["*"],
+          conditions: {
+            StringEquals: {
+              "cloudwatch:namespace": "bedrock-agentcore",
+            },
+          },
         }),
       );
       const harness = new CfnResource(this, `${power}Harness`, {
@@ -97,6 +156,25 @@ export class AgentStack extends StageStack {
         },
       });
       harness.addResourceDependency(memory);
+      this.harnessArns[power] = harness.getAtt("Arn").toString();
+      harnessResources.push(harness);
+    }
+    this.harnessBridge = new lambda.Function(this, "HarnessBridge", {
+      runtime: lambda.Runtime.PYTHON_3_14,
+      handler: "agents.harness_bridge.lambda_handler",
+      code: lambda.Code.fromAsset(`${__dirname}/../..`, {
+        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**"],
+      }),
+      timeout: Duration.seconds(30),
+    });
+    this.harnessBridge.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["bedrock-agentcore:InvokeHarness", "bedrock-agentcore:InvokeAgentRuntime"],
+        resources: Object.values(this.harnessArns),
+      }),
+    );
+    for (const harness of harnessResources) {
+      this.harnessBridge.node.addDependency(harness);
     }
   }
 }

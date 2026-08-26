@@ -85,16 +85,105 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
     });
     const template = Template.fromStack(stage.applicationStacks[2]);
 
-    template.resourceCountIs("AWS::IAM::Policy", 7);
+    template.resourceCountIs("AWS::IAM::Policy", 8);
+    template.resourceCountIs("AWS::Lambda::Function", 1);
+    template.hasResourceProperties("AWS::Lambda::Function", {
+      Handler: "agents.harness_bridge.lambda_handler",
+      Runtime: "python3.14",
+      Timeout: 30,
+    });
     template.hasResourceProperties("AWS::IAM::Policy", {
       PolicyDocument: {
-        Statement: [
+        Statement: Match.arrayWith([
           {
             Action: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
             Effect: "Allow",
             Resource: Match.objectLike({
               "Fn::Join": ["", Match.arrayWith([Match.stringLikeRegexp("foundation-model/.*")])],
             }),
+          },
+        ]),
+      },
+    });
+    template.hasResourceProperties("AWS::IAM::Policy", {
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          {
+            Action: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+            Effect: "Allow",
+            Resource: Match.arrayWith([
+              Match.objectLike({
+                "Fn::Join": [
+                  "",
+                  Match.arrayWith([Match.stringLikeRegexp("inference-profile/global\\..*")]),
+                ],
+              }),
+              Match.objectLike({
+                "Fn::Join": [
+                  "",
+                  Match.arrayWith([
+                    Match.stringLikeRegexp("bedrock:\\*::foundation-model/anthropic\\..*"),
+                  ]),
+                ],
+              }),
+            ]),
+          },
+        ]),
+      },
+    });
+    template.hasResourceProperties("AWS::IAM::Policy", {
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          {
+            Action: [
+              "bedrock-agentcore:ListEvents",
+              "bedrock-agentcore:GetEvent",
+              "bedrock-agentcore:CreateEvent",
+            ],
+            Effect: "Allow",
+            Resource: Match.anyValue(),
+          },
+          {
+            Action: [
+              "logs:PutResourcePolicy",
+              "logs:CreateLogGroup",
+              "logs:CreateLogStream",
+              "logs:DescribeLogGroups",
+              "logs:DescribeLogStreams",
+              "logs:PutLogEvents",
+            ],
+            Effect: "Allow",
+            Resource: "*",
+          },
+          {
+            Action: [
+              "xray:PutTraceSegments",
+              "xray:PutTelemetryRecords",
+              "xray:GetSamplingRules",
+              "xray:GetSamplingTargets",
+            ],
+            Effect: "Allow",
+            Resource: "*",
+          },
+          {
+            Action: "cloudwatch:PutMetricData",
+            Condition: {
+              StringEquals: {
+                "cloudwatch:namespace": "bedrock-agentcore",
+              },
+            },
+            Effect: "Allow",
+            Resource: "*",
+          },
+        ]),
+      },
+    });
+    template.hasResourceProperties("AWS::IAM::Policy", {
+      PolicyDocument: {
+        Statement: [
+          {
+            Action: ["bedrock-agentcore:InvokeHarness", "bedrock-agentcore:InvokeAgentRuntime"],
+            Effect: "Allow",
           },
         ],
       },
@@ -123,7 +212,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
       },
       Model: {
         BedrockModelConfig: {
-          ModelId: "anthropic.claude-haiku-4-5",
+          ModelId: "global.anthropic.claude-haiku-4-5",
         },
       },
       Tools: Match.arrayWith([
@@ -166,13 +255,23 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
       PackageType: "Image",
     });
     orchestrationTemplate.hasResourceProperties("AWS::StepFunctions::StateMachine", {
+      LoggingConfiguration: {
+        Level: "ALL",
+        IncludeExecutionData: true,
+      },
+      TracingConfiguration: {
+        Enabled: true,
+      },
       DefinitionString: Match.objectLike({
         "Fn::Join": [
           "",
           Match.arrayWith([
             Match.stringLikeRegexp(".*InitializeBoard.*\\$\\.gameState.*"),
             Match.stringLikeRegexp('.*"action":"initialize".*WriteInitialBoardState.*'),
-            Match.stringLikeRegexp(".*FRAME#00001.*BOARD_STATE.*"),
+            Match.stringLikeRegexp(
+              ".*FRAME#00001.*BOARD_STATE.*InvokeFranceHarness.*TimeoutSecondsPath.*ResultPath.*",
+            ),
+            Match.stringLikeRegexp('.*"power":"FRANCE".*'),
           ]),
         ],
       }),
