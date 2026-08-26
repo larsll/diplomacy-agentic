@@ -54,3 +54,5 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 - Corrected `InitializeBoard` to use the direct Lambda payload, ensuring `$.gameState` contains the pydip board JSON rather than the Lambda invocation envelope.
 - Validation: `npm test --prefix cdk` passes 10 assertions; `pytest engine/tests -q` passes 18 tests; Ruff lint/format and strict mypy pass for `engine`; CDK build, lint, format checks, and synthesis pass.
 - Next: commit the initialization phase, then persist the initial `BOARD_STATE` frame before adding negotiation and orders phases.
+- Deployment validation: deployed all six `dev` stacks to the bootstrapped `eu-central-1` account only; no `demo` stack was selected. CloudFormation created the data tables and SSM parameter, engine image Lambda, adapter Lambda, initialization state machine, and API Lambda successfully.
+- Live smoke validation: started one no-cost initialization-only Step Functions execution. It completed with `SUCCEEDED`, confirming the deployed state machine invoked the engine and returned an initial board state.
