@@ -32,3 +32,5 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 - Validation: `npm run lint --prefix cdk`, `npm run format:check --prefix cdk`, and `npm run build --prefix cdk` pass; `npm audit --prefix cdk` reports zero vulnerabilities.
 - Validation: `npm run synth --prefix cdk` synthesizes the complete `dev` and `demo` application through the local CDK CLI with cdk-nag attached.
 - Next: review and commit Milestone 2 before adding data-layer resources in Milestone 3.
+- Explicitly included Node and Jest ambient types in the CDK TypeScript project so editor diagnostics resolve Jest globals such as `describe`, `test`, and `expect` consistently.
+- Validation: `npm run build --prefix cdk` passes after the type-configuration change.
