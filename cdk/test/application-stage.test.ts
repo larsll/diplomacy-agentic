@@ -1,5 +1,5 @@
 import { App } from "aws-cdk-lib";
-import { Template } from "aws-cdk-lib/assertions";
+import { Match, Template } from "aws-cdk-lib/assertions";
 
 import { AiDiplomacyStage } from "../lib/application-stage";
 
@@ -21,11 +21,7 @@ describe.each(["dev", "demo"] as const)("%s application stage", (stageName) => {
       true,
     );
 
-    for (const stack of [
-      stage.applicationStacks[1],
-      stage.applicationStacks[2],
-      stage.applicationStacks[5],
-    ]) {
+    for (const stack of [stage.applicationStacks[1], stage.applicationStacks[5]]) {
       expect(Template.fromStack(stack).toJSON().Resources ?? {}).toEqual({});
     }
   });
@@ -72,6 +68,44 @@ describe.each(["dev", "demo"] as const)("%s game creation infrastructure", (stag
     apiTemplate.hasResourceProperties("AWS::Lambda::Function", {
       Handler: "api.create_game.lambda_handler",
       Runtime: "python3.14",
+    });
+  });
+});
+
+describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) => {
+  test("scopes adapter model access to the curated catalog", () => {
+    const app = new App();
+    const stage = new AiDiplomacyStage(app, stageName, {
+      env: { account: "111111111111", region: "eu-central-1" },
+      stageName,
+    });
+    const template = Template.fromStack(stage.applicationStacks[2]);
+
+    template.resourceCountIs("AWS::Lambda::Function", 1);
+    template.hasResourceProperties("AWS::Lambda::Function", {
+      Handler: "agents.handler.lambda_handler",
+      Runtime: "python3.14",
+    });
+    template.hasResourceProperties("AWS::IAM::Policy", {
+      PolicyDocument: {
+        Statement: [
+          {
+            Action: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+            Effect: "Allow",
+            Resource: Match.arrayWith(
+              ["anthropic.claude-sonnet-5", "anthropic.claude-haiku-4-5", "amazon.nova-pro"].map(
+                (modelId) =>
+                  Match.objectLike({
+                    "Fn::Join": [
+                      "",
+                      Match.arrayWith([Match.stringLikeRegexp(`foundation-model/${modelId}$`)]),
+                    ],
+                  }),
+              ),
+            ),
+          },
+        ],
+      },
     });
   });
 });

@@ -13,7 +13,7 @@ def test_partial_override_is_deeply_merged_with_defaults() -> None:
 
     assert config["timing"]["maxNegotiationRounds"] == 1
     assert config["timing"]["orderRetryLimit"] == 2
-    assert config["powers"]["FRANCE"]["modelId"] == "qwen.qwen3-32b"
+    assert config["powers"]["FRANCE"]["modelId"] == "anthropic.claude-sonnet-5"
     assert config["powers"]["FRANCE"]["promptOverride"] == "Be direct."
 
 
@@ -23,6 +23,7 @@ def test_partial_override_is_deeply_merged_with_defaults() -> None:
         {"timing": {"maxNegotiationRounds": 0}},
         {"budget": {"maxSpendUsd": 0}},
         {"powers": {"ENGLAND": {"modelId": "missing-model"}}},
+        {"powers": {"ENGLAND": {"provider": "bedrock-mantle"}}},
     ],
 )
 def test_invalid_overrides_are_rejected(override: dict[str, object]) -> None:

@@ -69,10 +69,7 @@ def test_create_game_persists_resolved_config_then_starts_execution(monkeypatch:
     execution_client.start_execution.assert_called_once()
     assert response_body["costEstimateUsd"]["minimum"] > 0
     assert response_body["costEstimateUsd"]["maximum"] > response_body["costEstimateUsd"]["minimum"]
-    assert (
-        response_body["warning"]
-        == "The configured budget is much higher than the estimated game cost."
-    )
+    assert "warning" not in response_body
 
 
 def test_create_game_rejects_invalid_config_without_starting_execution(monkeypatch: Any) -> None:

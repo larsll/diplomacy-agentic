@@ -1,8 +1,8 @@
 # AI Diplomacy Demo — Implementation Plan
 
-**Purpose:** A demo where 7 LLM agents (one per Great Power) play the board game Diplomacy through free-form negotiation, mediated by an orchestrator, with a deterministic engine handling order adjudication. Goal is to compare model behavior/strength across providers (Bedrock standard, Bedrock Mantle open-weight catalog), not to build a research-grade Diplomacy AI.
+**Purpose:** A demo where 7 LLM agents (one per Great Power) play the board game Diplomacy through free-form negotiation, mediated by an orchestrator, with a deterministic engine handling order adjudication. The MVP compares standard Amazon Bedrock models, not a research-grade Diplomacy AI.
 
-**Stack:** AWS CDK (TypeScript), Step Functions, Lambda, DynamoDB, Cognito, API Gateway, Amazon Bedrock (`bedrock-runtime` + `bedrock-mantle`), `pydip` for adjudication, Cloudscape for the UI.
+**Stack:** AWS CDK (TypeScript), Step Functions, Lambda, DynamoDB, Cognito, API Gateway, Amazon Bedrock (`bedrock-runtime`), `pydip` for adjudication, Cloudscape for the UI.
 
 **Region:** `eu-central-1`.
 
@@ -31,9 +31,9 @@ A single **Step Functions state machine** drives one game from start to resoluti
                   ┌───────────────┐          ┌──────────────────┐ ┌─────────────┐
                   │ Model Adapter │          │  pydip engine     │ │ DynamoDB    │
                   │ Lambda(s)     │          │  Lambda (tool)    │ │ (frames,    │
-                  │ (Bedrock,     │          │                   │ │ config,     │
-                  │  Mantle)      │          └──────────────────┘ │ spend)      │
-                  └───────────────┘                                └─────────────┘
+                  │ (Bedrock)     │          │                   │ │ config,     │
+                  └───────────────┘          └──────────────────┘ │ spend)      │
+                                                                   └─────────────┘
 ```
 
 ---
@@ -71,7 +71,6 @@ ai-diplomacy/
 │       └── test_map_render.py     # Level 0, snapshot tests
 ├── agents/                        # model adapter Lambda(s)
 │   ├── adapter_bedrock_runtime.py
-│   ├── adapter_bedrock_mantle.py
 │   ├── prompts/
 │   │   ├── rules_layer.md         # shared, static
 │   │   └── persona_template.md    # neutral, per-power fill-in
@@ -124,12 +123,12 @@ ai-diplomacy/
   "map": "standard",
   "powers": {
     "ENGLAND": { "provider": "bedrock", "modelId": "anthropic.claude-sonnet-5", "promptOverride": null },
-    "FRANCE":  { "provider": "bedrock-mantle", "modelId": "qwen.qwen3-32b" },
-    "GERMANY": { "provider": "bedrock-mantle", "modelId": "deepseek.v3.2" },
+    "FRANCE":  { "provider": "bedrock", "modelId": "anthropic.claude-sonnet-5" },
+    "GERMANY": { "provider": "bedrock", "modelId": "amazon.nova-pro" },
     "ITALY":   { "provider": "bedrock", "modelId": "amazon.nova-pro" },
-    "AUSTRIA": { "provider": "bedrock-mantle", "modelId": "zai.glm-4.7" },
+    "AUSTRIA": { "provider": "bedrock", "modelId": "anthropic.claude-haiku-4-5" },
     "RUSSIA":  { "provider": "bedrock", "modelId": "anthropic.claude-haiku-4-5" },
-    "TURKEY":  { "provider": "bedrock-mantle", "modelId": "moonshotai.kimi-k2.5" }
+    "TURKEY":  { "provider": "bedrock", "modelId": "anthropic.claude-haiku-4-5" }
   },
   "timing": {
     "maxNegotiationRounds": 4,
@@ -225,7 +224,7 @@ Two layers, assembled per agent call:
 
 **Dynamic content** (assembled fresh every call, not in the system prompt): current round's inbox, prior public press, `render_dynamic_state()` output. Goes in the user turn, not the system prompt, so the system prompt stays cacheable.
 
-**Structured output — enforced, not requested.** Use Bedrock Converse `toolConfig` (forced tool-use) for both the `submit_orders` and `send_message` actions, on every provider path (this works uniformly across `bedrock-runtime` and `bedrock-mantle` since both go through Converse-compatible surfaces). A malformed tool call is a distinct, catchable exception — not something to regex out of prose.
+**Structured output — enforced, not requested.** Use Bedrock Converse `toolConfig` (forced tool-use) for both the `submit_orders` and `send_message` actions. A malformed tool call is a distinct, catchable exception — not something to regex out of prose.
 
 ### 5.1 Guardrails — tuned for negotiation, not generic content moderation
 
@@ -242,12 +241,7 @@ Apply a Bedrock Guardrail to the `send_message` content specifically (agent-to-a
 
 ## 6. Model Adapter Layer
 
-One Lambda per provider path (or one Lambda with a provider switch — start with a switch, split later if needed):
-
-- `adapter_bedrock_runtime.py` — standard Bedrock catalog (Claude, Nova, Llama, Mistral, etc.) via `bedrock-runtime` Converse API.
-- `adapter_bedrock_mantle.py` — open-weight catalog (Qwen, DeepSeek, GLM, Kimi, etc.) via `bedrock-mantle` endpoint.
-
-Both expose the same interface to the orchestrator:
+The MVP uses one adapter Lambda for the standard Bedrock catalog (Claude and Nova) through the `bedrock-runtime` Converse API. It exposes this interface to the orchestrator:
 
 ```python
 def invoke_agent(power: str, model_id: str, provider: str, system_prompt: str,
@@ -265,8 +259,7 @@ Model catalog (`config/model-catalog.json`) is hardcoded — a curated list of `
 **Known tool-use reliability considerations across the catalog** — worth capturing here since you'll be discovering the specifics empirically via the Level 2 fixture-capture step (§13):
 - Anthropic Claude and Amazon Nova have the most mature, well-tested forced tool-use support on Bedrock — treat these as the reliability baseline.
 - Meta Llama (3.1+) and Mistral Large support function calling but have historically been less consistent with strict schema adherence than Claude/Nova, particularly under forced (not just offered) tool-use.
-- Several Mantle-catalog models are explicitly agentic/tool-use-focused by design (Qwen3, Kimi K2, MiniMax M2) and tend to perform well here — but verify per model rather than assuming from the marketing.
-- **Reasoning/"thinking" models are the specific risk case** — DeepSeek R1-style and other chain-of-thought-native models sometimes interleave reasoning content with tool-call content in ways that can trip a naive strict-schema parser, even when the underlying Converse-compatible API separates reasoning blocks from tool-use blocks. Test each reasoning-capable model individually in the Level 2 fixture step before adding it to the "official" curated catalog — a model that can't reliably emit clean tool calls will just show up as permanently degraded, which isn't a fair model comparison, it's an unhandled schema-parsing edge case.
+- Mantle support is deferred from MVP. Add it only when the AWS SDK publishes a compatible service model, after per-model forced-tool-use conformance tests pass.
 
 ---
 
@@ -307,7 +300,7 @@ These were previously conflated under one retry mechanism. They need to be separ
 
 ### 7.2 Narrator agent (restored to MVP, not a stretch goal)
 
-A lightweight additional model call after each `AdjudicateOrders` step: given the structured `RESOLUTION` payload (unit results, dislodgements, bounces), generate a short natural-language news-bulletin summary for that phase. Written as its own `NARRATION` frame type, shown inline in the Replay view. Cheap (one call per phase, not per power, not per round), and it's the single biggest lever for making the plain frame log watchable in a live demo rather than reading like a structured log. Use a single fixed, cheap model for this role (it isn't part of the model comparison) — a small Bedrock or Mantle model is fine.
+A lightweight additional model call after each `AdjudicateOrders` step: given the structured `RESOLUTION` payload (unit results, dislodgements, bounces), generate a short natural-language news-bulletin summary for that phase. Written as its own `NARRATION` frame type, shown inline in the Replay view. Cheap (one call per phase, not per power, not per round), and it's the single biggest lever for making the plain frame log watchable in a live demo rather than reading like a structured log. Use a single fixed, cheap standard Bedrock model for this role; it is not part of the model comparison.
 
 Implementation notes:
 - Use **JSONata** expressions against `$states.input` / `$states.result` for all Choice/Map conditions — this is what makes the timing config genuinely data-driven instead of hardcoded into the ASL.
@@ -410,7 +403,7 @@ Layered pyramid, heaviest at the bottom. The layering exists because the system 
 - `scripts/smoke-test.sh` — one real deployed execution against a dev/sandbox stage: cheapest catalog models, `maxNegotiationRounds: 1`, a small `maxSpendUsd` cap. Asserts the resulting `Frames` sequence is structurally sane end-to-end (frame types in order, a `GAME_END` frame exists). Costs real money; gated in a separate, non-default CI job.
 
 **Level 4 — provider conformance canary. Scheduled, not per-commit.**
-- A small job sending one fixed prompt to every model in `model-catalog.json`, asserting the tool call still parses. Exists to catch a provider silently changing tool-call format underneath you — genuinely useful given the Bedrock-standard + Mantle + multi-family spread, but a canary, not a gate.
+- A small job sending one fixed prompt to every model in `model-catalog.json`, asserting the tool call still parses. This catches a provider silently changing tool-call format; it is a canary, not a deployment gate.
 
 **UI:**
 - `web/src/pages/__tests__/` — React Testing Library against Cloudscape components with mocked API responses, fully local.
