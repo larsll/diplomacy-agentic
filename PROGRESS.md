@@ -25,4 +25,10 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 - Validation: all 220 first-party and inherited pydip tests pass; Ruff lint and format checks pass; strict mypy passes for all 5 first-party engine files.
 - Validation: `docker build -t ai-diplomacy-engine:test engine` passes and the built image handler returns `standard 1901-SPRING-MOVEMENT 22` for initialization.
 - Review: no Milestone 1 correctness blockers found. Standalone `validate_order` currently covers movement; retreat and adjustment legality is enforced by pydip during their adjudication calls and must be accounted for by later retry orchestration.
-- Next: begin Milestone 2 with the deployable CDK stack skeleton and assertion tests, without adding domain logic.
+- Added the Milestone 2 CDK skeleton with shared `dev` and `demo` application stages, six stage-aware empty stacks per environment, and stack-name isolation.
+- Added local CDK, TypeScript, Jest, cdk-nag, ESLint, and Prettier dependencies with a committed npm lockfile; aligned Jest 29, ts-jest 29, and TypeScript 5.9 for compiler API compatibility.
+- Added repository-wide ignores for Node dependencies, TypeScript/build/test outputs, logs, and `cdk.out`; npm lockfiles remain tracked.
+- Validation: `npm test --prefix cdk` passes both stage assertion tests and verifies all six stacks per stage.
+- Validation: `npm run lint --prefix cdk`, `npm run format:check --prefix cdk`, and `npm run build --prefix cdk` pass; `npm audit --prefix cdk` reports zero vulnerabilities.
+- Validation: `npm run synth --prefix cdk` synthesizes the complete `dev` and `demo` application through the local CDK CLI with cdk-nag attached.
+- Next: review and commit Milestone 2 before adding data-layer resources in Milestone 3.
