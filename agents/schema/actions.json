@@ -1,0 +1,12 @@
+[
+  {
+    "name": "submit_orders",
+    "description": "Submit the power's orders for the current phase.",
+    "inputSchema": {"type": "object", "required": ["orders"], "properties": {"orders": {"type": "array"}}}
+  },
+  {
+    "name": "send_message",
+    "description": "Send one private or public negotiation message.",
+    "inputSchema": {"type": "object", "required": ["to", "body"], "properties": {"to": {"type": "string"}, "body": {"type": "string"}}}
+  }
+]

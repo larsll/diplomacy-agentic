@@ -359,7 +359,7 @@ CDK wiring for a custom domain on both the SPA and the API:
 1. **Engine fork, port, and validation** — fork `taparkins/pydip` into `engine/vendor/pydip/`, run its inherited pytest/DATC suite under Python 3.14 to scope the actual porting work, fix what's found, then extend with the wrapper (`adjudicator.py`, `map_render.py`) and additional DATC smoke tests — standalone, no AWS yet.
 2. **CDK skeleton** — empty stacks (`data-stack`, `engine-stack`, `agent-stack`, `orchestration-stack`, `api-stack`, `web-stack`), deployable end-to-end with placeholder Lambdas, to prove the plumbing before adding logic.
 3. **Data layer** — `Games`/`Frames` tables, `model-catalog.json`, `default-game-config.json`, JSON Schema validation, `create_game` Lambda (merge + validate + `StartExecution` against a stub state machine).
-4. **Model adapters** — both Bedrock paths, forced tool-use schema, unit-tested against each configured model with a trivial prompt before wiring into the state machine.
+4. **Model adapters** — standard Bedrock path, forced tool-use schema, unit-tested against each configured model with a trivial prompt before wiring into the state machine. Mantle support is future work.
 5. **Prompt assembly** — rules layer + persona template + override injection, dynamic state rendering from `pydip`.
 6. **State machine** — build phase by phase: negotiation rounds → orders + retry/degraded → adjudication → retreats/builds → spend check → win condition. Test each phase in isolation (Step Functions local testing / targeted executions) before chaining.
 7. **Cognito + API Gateway wiring.**

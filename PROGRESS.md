@@ -46,3 +46,7 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 - Decision: removed Bedrock Mantle from the MVP after confirming the newest available `boto3` release (`1.43.80`) has no compatible service model. The catalog, schema, defaults, adapter routing, and generated IAM policy now use standard Bedrock models only. Mantle integration is future work, gated on SDK support and per-model forced-tool-use conformance tests.
 - Validation: `pytest agents config api -q` passes 9 tests; Ruff lint/format and strict mypy pass for `agents`, `config`, and `api`; CDK tests, build, lint, format checks, and synthesis pass with IAM access limited to the three standard catalog models.
 - Next: commit the standard-Bedrock adapter scaffold, then continue prompt assembly in Milestone 5.
+- Completed Milestone 5 prompt assembly: a deterministic builder combines shared rules, static map adjacency, action descriptions, and a structurally neutral per-power persona in the system prompt; current board state and press remain in the user prompt. Per-power overrides append only to that power's system prompt.
+- Validation: `pytest agents -q` passes 4 tests; Ruff lint/format and strict mypy pass for `agents`.
+- Review: no prompt is parsed as structured output; the existing forced-tool-use adapter boundary remains the sole structured-output path. No orchestration, AWS, or configuration-surface checklist items apply to this pure prompt-assembly slice.
+- Next: commit Milestone 5, then build the state machine phase by phase in Milestone 6.
