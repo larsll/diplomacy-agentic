@@ -62,7 +62,7 @@ ai-diplomacy/
 │   │   └── pipeline-stack.ts      # CDK Pipelines (CodePipeline+CodeBuild), GitHub source
 │   └── test/                      # aws-cdk-lib/assertions tests (Level 1)
 ├── engine/                        # forked+ported pydip, wrapped for Lambda
-│   ├── vendor/pydip/              # forked source (MIT — retain original LICENSE.txt + copyright notice), ported to Python 3.12
+│   ├── vendor/pydip/              # forked source (MIT — retain original LICENSE.txt + copyright notice), ported to Python 3.14
 │   ├── adjudicator.py
 │   ├── map_render.py              # static adjacency text + dynamic state text
 │   ├── Dockerfile
@@ -200,7 +200,7 @@ Frame numbering is monotonic per game (use a DynamoDB atomic counter or the Step
 **Fork, don't `pip install`.** `taparkins/pydip` is small (single package, no heavy dependencies visible, `setup.py`/`setup.cfg`, ~57 commits) but old and unmaintained against current Python — treat it as a one-time fork into your own GitHub org, not a live upstream dependency. This also gives you a place to fix anything DATC-related you find along the way without waiting on an inactive upstream.
 
 - **License confirmed: MIT** (Copyright 2017 Aric Parkinson) — permissive, no restriction on forking, modifying, or shipping in a public repo/blog/talk. Retain the original `LICENSE.txt` and copyright notice in the fork per MIT's terms (a `NOTICE`/`THIRD_PARTY_LICENSES.md` at the repo root referencing it is sufficient). No relation to `DIPlib`/`PyDIP` (Apache 2.0, unrelated image-analysis library) as clarified previously.
-- **Porting step, before anything else touches this code:** fork into `engine/vendor/pydip/`, run its own bundled `pytest` suite (it already tests against the DATC cases) under Python 3.12 as the very first action — this tells you immediately how much porting work actually exists, rather than guessing. Given the repo's small size and lack of heavy dependencies, expect this to mostly be syntax/stdlib-deprecation fixes rather than a structural rewrite, but verify rather than assume.
+- **Porting step, before anything else touches this code:** fork into `engine/vendor/pydip/`, run its own bundled `pytest` suite (it already tests against the DATC cases) under Python 3.14 as the very first action — this tells you immediately how much porting work actually exists, rather than guessing. Given the repo's small size and lack of heavy dependencies, expect this to mostly be syntax/stdlib-deprecation fixes rather than a structural rewrite, but verify rather than assume.
 - Package the ported fork inside a container-image Lambda (`engine/Dockerfile`) — no networking needed, pure computation.
 - `engine/adjudicator.py` exposes a single handler: given current game state (as the ported library expects it) + a dict of orders per power, run adjudication, return the resolution + new state + list of DATC-relevant events (dislodgements, bounces, retreat options).
 - `engine/map_render.py` has two functions:
@@ -363,7 +363,7 @@ CDK wiring for a custom domain on both the SPA and the API:
 ## 11. Build Order (suggested milestones for Claude Code)
 
 0. **Bootstrap — human-only manual steps (§18.7) + agent workflow setup (§18)**, done *before* any of the milestones below. Nothing in Milestones 1–9 is safe to hand to an agent until the repo, scoped tokens, `cdk bootstrap`, and `AGENTS.md` exist — this is genuinely first, not a formality.
-1. **Engine fork, port, and validation** — fork `taparkins/pydip` into `engine/vendor/pydip/`, run its inherited pytest/DATC suite under Python 3.12 to scope the actual porting work, fix what's found, then extend with the wrapper (`adjudicator.py`, `map_render.py`) and additional DATC smoke tests — standalone, no AWS yet.
+1. **Engine fork, port, and validation** — fork `taparkins/pydip` into `engine/vendor/pydip/`, run its inherited pytest/DATC suite under Python 3.14 to scope the actual porting work, fix what's found, then extend with the wrapper (`adjudicator.py`, `map_render.py`) and additional DATC smoke tests — standalone, no AWS yet.
 2. **CDK skeleton** — empty stacks (`data-stack`, `engine-stack`, `agent-stack`, `orchestration-stack`, `api-stack`, `web-stack`), deployable end-to-end with placeholder Lambdas, to prove the plumbing before adding logic.
 3. **Data layer** — `Games`/`Frames` tables, `model-catalog.json`, `default-game-config.json`, JSON Schema validation, `create_game` Lambda (merge + validate + `StartExecution` against a stub state machine).
 4. **Model adapters** — both Bedrock paths, forced tool-use schema, unit-tested against each configured model with a trivial prompt before wiring into the state machine.
@@ -426,10 +426,11 @@ Given the mix of CDK (TypeScript), Lambda code (Python), a container-image Lambd
 
 `.devcontainer/devcontainer.json` should provide:
 - **Node LTS** (CDK CLI, `aws-cdk-lib`, the React/Cloudscape web app)
-- **Python 3.12** (engine/, agents/, api/ — matches current Bedrock/Lambda runtime support)
+- **Python 3.14** (engine/, agents/, api/ — supported by AWS Lambda on Amazon Linux 2023)
 - **Docker-in-Docker feature** — required for the `pydip` container-image Lambda build, Step Functions Local, and `moto`'s Docker-backed extras
 - **AWS CLI v2 + CDK CLI**, plus a mounted (not baked-in) `~/.aws` for credentials — never bake credentials into the image
-- Pre-installed: `ruff`, `black`, `mypy`, `eslint`, `prettier`, `pre-commit` (so the same tools run identically for a human or for Claude Code)
+- Create a repository-local `.venv` with Python 3.14 during setup and install all Python packages into it. Never install project packages into the system interpreter, the devcontainer image's global site-packages, or a user site.
+- Install and run Python tooling (`pytest`, `ruff`, `mypy`, `pre-commit`) through `.venv`; JavaScript tooling (`eslint`, `prettier`) remains managed by npm.
 - VS Code extensions list: Python, ESLint, Prettier, AWS Toolkit, CDK snippets, GitHub Pull Requests — this fits your existing WSL + VS Code + Dev Containers workflow directly, this project's devcontainer just points at GitHub instead of Azure DevOps as the source remote.
 
 **Network egress for agentic use:** since Claude Code will have bash access inside this container, consider restricting outbound network to what's actually needed — package registries (npm, PyPI), AWS endpoints, and Bedrock — rather than leaving it wide open. This is a standard hardening step for any devcontainer an agent drives autonomously, independent of anything specific to this project.
@@ -441,6 +442,8 @@ Given the mix of CDK (TypeScript), Lambda code (Python), a container-image Lambd
 ## 15. Linting, Formatting, and Code Review Rules
 
 **Python** (`engine/`, `agents/`, `api/`):
+- Python 3.14 is the single supported development, CI, and Lambda runtime.
+- All Python dependencies live in the repository-local `.venv`, which is ignored by git. Use `.venv/bin/python -m pip` for installation and `.venv/bin/python -m <tool>` for execution; do not use global `pip`, `pip --user`, or globally installed Python tools.
 - `ruff` for linting (fast, replaces flake8 + isort + several plugins in one tool)
 - `black` for formatting (or `ruff format`, now equivalent — pick one, don't run both)
 - `mypy` for type checking — worth being strict here specifically because `GameConfig` and `Frame` payloads flow through many layers; catching a shape mismatch at type-check time is cheaper than at a Step Functions failure three phases into a game.
@@ -520,7 +523,8 @@ Full spec: ai-diplomacy-implementation-plan.md (this repo's docs/ or root).
 
 ## Build & test
 - CDK: cd cdk && npm install && npm test && npx cdk synth
-- Python (Level 0-1, no AWS creds needed): pytest engine/ agents/ api/ config/ orchestration/
+- Python setup: `python3.14 -m venv .venv && .venv/bin/python -m pip install -r requirements-dev.txt`
+- Python (Level 0-1, no AWS creds needed): `.venv/bin/python -m pytest engine/ agents/ api/ config/ orchestration/`
 - Step Functions Local + moto tests need Docker — see orchestration/tests/README.md
 
 ## Before marking any task done
@@ -552,7 +556,7 @@ Genuinely agnostic since any CLI-driven agent reaches GitHub via `gh` or a GitHu
 
 ### 18.3 Definition of done — ties to §13, not to the agent's own say-so
 
-Agents are prone to reporting a task complete based on the code looking plausible, not on verified execution. Every issue's acceptance criteria should name the specific test file(s) from §13 that must pass, and the PR-checks workflow (§16) is what actually enforces this — not the agent's own claim. Example: the `pydip` port task's acceptance criteria is "the inherited DATC pytest suite passes under Python 3.12, output shown in the PR" — independently checkable, not "porting is complete."
+Agents are prone to reporting a task complete based on the code looking plausible, not on verified execution. Every issue's acceptance criteria should name the specific test file(s) from §13 that must pass, and the PR-checks workflow (§16) is what actually enforces this — not the agent's own claim. Example: the `pydip` port task's acceptance criteria is "the inherited DATC pytest suite passes from `.venv` under Python 3.14, output shown in the PR" — independently checkable, not "porting is complete."
 
 ### 18.4 Commit and session discipline
 
