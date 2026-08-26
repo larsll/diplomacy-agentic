@@ -430,7 +430,7 @@ Given the mix of CDK (TypeScript), Lambda code (Python), a container-image Lambd
 - **Docker-in-Docker feature** — required for the `pydip` container-image Lambda build, Step Functions Local, and `moto`'s Docker-backed extras
 - **AWS CLI v2 + CDK CLI**, plus a mounted (not baked-in) `~/.aws` for credentials — never bake credentials into the image
 - Create a repository-local `.venv` with Python 3.14 during setup and install all Python packages into it. Never install project packages into the system interpreter, the devcontainer image's global site-packages, or a user site.
-- Install and run Python tooling (`pytest`, `ruff`, `mypy`, `pre-commit`) through `.venv`; JavaScript tooling (`eslint`, `prettier`) remains managed by npm.
+- Activate `.venv`, then run Python tooling directly (`pytest`, `ruff`, `mypy`, `pre-commit`, `pip`); VS Code terminals activate the selected workspace environment automatically. JavaScript tooling (`eslint`, `prettier`) remains managed by npm.
 - VS Code extensions list: Python, ESLint, Prettier, AWS Toolkit, CDK snippets, GitHub Pull Requests — this fits your existing WSL + VS Code + Dev Containers workflow directly, this project's devcontainer just points at GitHub instead of Azure DevOps as the source remote.
 
 **Network egress for agentic use:** since Claude Code will have bash access inside this container, consider restricting outbound network to what's actually needed — package registries (npm, PyPI), AWS endpoints, and Bedrock — rather than leaving it wide open. This is a standard hardening step for any devcontainer an agent drives autonomously, independent of anything specific to this project.
@@ -443,7 +443,7 @@ Given the mix of CDK (TypeScript), Lambda code (Python), a container-image Lambd
 
 **Python** (`engine/`, `agents/`, `api/`):
 - Python 3.14 is the single supported development, CI, and Lambda runtime.
-- All Python dependencies live in the repository-local `.venv`, which is ignored by git. Use `.venv/bin/python -m pip` for installation and `.venv/bin/python -m <tool>` for execution; do not use global `pip`, `pip --user`, or globally installed Python tools.
+- All Python dependencies live in the repository-local `.venv`, which is ignored by git. Activate `.venv`, then invoke `pip`, `pytest`, `ruff`, and `mypy` directly; do not use global `pip`, `pip --user`, or globally installed Python tools.
 - `ruff` for linting (fast, replaces flake8 + isort + several plugins in one tool)
 - `black` for formatting (or `ruff format`, now equivalent — pick one, don't run both)
 - `mypy` for type checking — worth being strict here specifically because `GameConfig` and `Frame` payloads flow through many layers; catching a shape mismatch at type-check time is cheaper than at a Step Functions failure three phases into a game.
@@ -523,8 +523,8 @@ Full spec: ai-diplomacy-implementation-plan.md (this repo's docs/ or root).
 
 ## Build & test
 - CDK: cd cdk && npm install && npm test && npx cdk synth
-- Python setup: `python3.14 -m venv .venv && .venv/bin/python -m pip install -r requirements-dev.txt`
-- Python (Level 0-1, no AWS creds needed): `.venv/bin/python -m pytest engine/ agents/ api/ config/ orchestration/`
+- Python setup: `python3.14 -m venv .venv`, activate it, then `pip install -r requirements-dev.txt`
+- Python (Level 0-1, no AWS creds needed): `pytest engine/ agents/ api/ config/ orchestration/`
 - Step Functions Local + moto tests need Docker — see orchestration/tests/README.md
 
 ## Before marking any task done

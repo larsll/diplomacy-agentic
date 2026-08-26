@@ -6,9 +6,10 @@ The complete build specification and preserved design decisions are in `PLAN.md`
 
 ## Build and test
 - CDK: `cd cdk && npm install && npm test && npx cdk synth`
-- Python setup: `python3.14 -m venv .venv && .venv/bin/python -m pip install -r requirements-dev.txt`
-- Python Levels 0-1: `.venv/bin/python -m pytest engine/ agents/ api/ config/ orchestration/`
+- Python setup: `python3.14 -m venv .venv`, activate it, then `pip install -r requirements-dev.txt`
+- Python Levels 0-1: `pytest engine/ agents/ api/ config/ orchestration/`
 - Install all Python packages in `.venv`; never use global `pip`, `pip --user`, or globally installed Python tools.
+- Run Python tools by name (`pytest`, `ruff`, `mypy`, `pip`) after `.venv` is activated; VS Code terminals activate the selected workspace environment automatically.
 - Step Functions Local and moto tests require Docker; see `orchestration/tests/README.md` when present.
 
 ## Before marking work done

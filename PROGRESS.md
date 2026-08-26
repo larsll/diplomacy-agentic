@@ -13,4 +13,16 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 - Validation: `git diff --check` passed, no stale Python-version references remain, and Git ignores `.venv`.
 - Review: the shared checklist found no applicable correctness, orchestration, configuration, AWS, or executable-test findings for this documentation-only change.
 - Remaining Milestone 0 work is human-only: complete the GitHub and AWS prerequisites in `PLAN.md` section 18.7 before deployment work.
-- Next: begin Milestone 1 by importing the licensed `pydip` source and running its inherited test suite from `.venv` under Python 3.14.
+- Began Milestone 1 by importing `taparkins/pydip` commit `6144170e619af44d20f4eec69a2a5730553d56e3` with its MIT license and full inherited test suite.
+- Ported the map adjacency invariant away from deprecated boolean bitwise inversion and added a negative regression case.
+- Fixed upstream equality typos in support and convoy transport commands and added equality regressions.
+- Validation: `pytest engine/vendor/pydip/pydip/test -q` passes all 202 tests on Python 3.14 with no warnings.
+- Verified the vendored package installs editable through `.venv` and imports from `engine/vendor/pydip/pydip`.
+- Standardized Python commands on direct tool invocation after `.venv` activation; VS Code terminals use the selected workspace environment automatically.
+- Added the JSON-facing adjudicator wrapper for standard-game initialization, movement, retreats, winter adjustments, deterministic fallbacks, and phase progression; pydip remains authoritative for legality and resolution.
+- Added compact deterministic static-map and dynamic-state rendering for agent prompts.
+- Added the Python 3.14 Lambda container image and verified its packaged handler initializes all 22 standard units.
+- Validation: all 220 first-party and inherited pydip tests pass; Ruff lint and format checks pass; strict mypy passes for all 5 first-party engine files.
+- Validation: `docker build -t ai-diplomacy-engine:test engine` passes and the built image handler returns `standard 1901-SPRING-MOVEMENT 22` for initialization.
+- Review: no Milestone 1 correctness blockers found. Standalone `validate_order` currently covers movement; retreat and adjustment legality is enforced by pydip during their adjudication calls and must be accounted for by later retry orchestration.
+- Next: begin Milestone 2 with the deployable CDK stack skeleton and assertion tests, without adding domain logic.

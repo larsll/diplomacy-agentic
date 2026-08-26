@@ -1,0 +1,4 @@
+-e ./engine/vendor/pydip
+mypy==1.18.2
+pytest==9.1.1
+ruff==0.12.12

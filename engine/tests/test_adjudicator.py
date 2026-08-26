@@ -1,0 +1,296 @@
+import pytest
+
+from engine.adjudicator import (
+    IllegalOrderError,
+    adjudicate_adjustments,
+    adjudicate_movement,
+    adjudicate_retreats,
+    initialize_standard_game,
+    lambda_handler,
+    validate_order,
+)
+
+
+def test_initialize_standard_game_has_all_starting_units() -> None:
+    state = initialize_standard_game()
+
+    assert state["map"] == "standard"
+    assert state["phase"] == "1901-SPRING-MOVEMENT"
+    assert len(state["units"]) == 22
+    assert {unit["power"] for unit in state["units"]} == {
+        "AUSTRIA",
+        "ENGLAND",
+        "FRANCE",
+        "GERMANY",
+        "ITALY",
+        "RUSSIA",
+        "TURKEY",
+    }
+
+
+def test_validate_order_rejects_illegal_move() -> None:
+    state = initialize_standard_game()
+
+    with pytest.raises(IllegalOrderError):
+        validate_order(
+            state,
+            "ENGLAND",
+            {"type": "MOVE", "location": "Liverpool", "destination": "Paris"},
+        )
+
+
+def test_adjudicate_movement_defaults_omitted_units_to_hold() -> None:
+    state = initialize_standard_game()
+
+    result = adjudicate_movement(
+        state,
+        {"ENGLAND": [{"type": "MOVE", "location": "Liverpool", "destination": "Wales"}]},
+    )
+
+    assert len(result["units"]) == 22
+    assert result["dislodged"] == []
+    assert result["phase"] == "1901-FALL-MOVEMENT"
+    assert {
+        (unit["power"], unit["type"], unit["location"])
+        for unit in result["units"]
+        if unit["power"] == "ENGLAND"
+    } == {
+        ("ENGLAND", "FLEET", "Edinburgh Coast"),
+        ("ENGLAND", "FLEET", "London Coast"),
+        ("ENGLAND", "ARMY", "Wales"),
+    }
+
+
+def test_adjudicate_movement_rejects_duplicate_unit_orders() -> None:
+    state = initialize_standard_game()
+    order = {"type": "HOLD", "location": "Liverpool"}
+
+    with pytest.raises(IllegalOrderError, match="Multiple orders"):
+        adjudicate_movement(state, {"ENGLAND": [order, order]})
+
+
+def test_adjudicate_movement_resolves_equal_strength_bounce() -> None:
+    state = initialize_standard_game()
+
+    result = adjudicate_movement(
+        state,
+        {
+            "FRANCE": [{"type": "MOVE", "location": "Marseilles", "destination": "Burgundy"}],
+            "GERMANY": [{"type": "MOVE", "location": "Munich", "destination": "Burgundy"}],
+        },
+    )
+
+    occupied = {(unit["power"], unit["location"]) for unit in result["units"]}
+    assert ("FRANCE", "Marseilles") in occupied
+    assert ("GERMANY", "Munich") in occupied
+    assert ("FRANCE", "Burgundy") not in occupied
+    assert ("GERMANY", "Burgundy") not in occupied
+
+
+def test_adjudicate_movement_serializes_dislodgement_and_retreat_options() -> None:
+    state = {
+        **initialize_standard_game(),
+        "units": [
+            {"power": "FRANCE", "type": "ARMY", "location": "Burgundy"},
+            {"power": "GERMANY", "type": "ARMY", "location": "Munich"},
+            {"power": "GERMANY", "type": "ARMY", "location": "Ruhr"},
+        ],
+    }
+
+    result = adjudicate_movement(
+        state,
+        {
+            "GERMANY": [
+                {"type": "MOVE", "location": "Munich", "destination": "Burgundy"},
+                {
+                    "type": "SUPPORT",
+                    "location": "Ruhr",
+                    "source": "Munich",
+                    "destination": "Burgundy",
+                },
+            ]
+        },
+    )
+
+    assert {unit["location"] for unit in result["units"]} == {"Burgundy", "Ruhr"}
+    assert result["dislodged"] == [
+        {
+            "power": "FRANCE",
+            "type": "ARMY",
+            "location": "Burgundy",
+            "retreatOptions": ["Belgium", "Gascony", "Marseilles", "Paris", "Picardy"],
+        }
+    ]
+    assert result["phase"] == "1901-SPRING-RETREAT"
+
+
+def test_adjudicate_retreats_moves_to_legal_destination() -> None:
+    state = {
+        **_state_with_dislodged_french_army(),
+        "phase": "1901-SPRING-RETREAT",
+    }
+
+    result = adjudicate_retreats(
+        state,
+        {"FRANCE": [{"type": "RETREAT", "location": "Burgundy", "destination": "Paris"}]},
+    )
+
+    assert ("FRANCE", "Paris") in {(unit["power"], unit["location"]) for unit in result["units"]}
+    assert result["dislodged"] == []
+    assert result["phase"] == "1901-FALL-MOVEMENT"
+
+
+def test_adjudicate_retreats_rejects_illegal_destination() -> None:
+    state = {
+        **_state_with_dislodged_french_army(),
+        "phase": "1901-SPRING-RETREAT",
+    }
+
+    with pytest.raises(IllegalOrderError):
+        adjudicate_retreats(
+            state,
+            {"FRANCE": [{"type": "RETREAT", "location": "Burgundy", "destination": "Munich"}]},
+        )
+
+
+def test_adjudicate_retreats_defaults_omitted_order_to_disband() -> None:
+    state = {
+        **_state_with_dislodged_french_army(),
+        "phase": "1901-FALL-RETREAT",
+    }
+
+    result = adjudicate_retreats(state, {})
+
+    assert all(unit["power"] != "FRANCE" for unit in result["units"])
+    assert result["dislodged"] == []
+    assert result["phase"] == "1901-WINTER-ADJUSTMENT"
+
+
+def test_adjudicate_retreats_disbands_units_on_destination_collision() -> None:
+    state = {
+        **initialize_standard_game(),
+        "phase": "1901-SPRING-RETREAT",
+        "units": [],
+        "dislodged": [
+            {
+                "power": "FRANCE",
+                "type": "ARMY",
+                "location": "Burgundy",
+                "retreatOptions": ["Gascony"],
+            },
+            {
+                "power": "GERMANY",
+                "type": "ARMY",
+                "location": "Paris",
+                "retreatOptions": ["Gascony"],
+            },
+        ],
+    }
+
+    result = adjudicate_retreats(
+        state,
+        {
+            "FRANCE": [{"type": "RETREAT", "location": "Burgundy", "destination": "Gascony"}],
+            "GERMANY": [{"type": "RETREAT", "location": "Paris", "destination": "Gascony"}],
+        },
+    )
+
+    assert result["units"] == []
+
+
+def test_adjudicate_adjustments_updates_ownership_and_builds_at_home_center() -> None:
+    state = {
+        **initialize_standard_game(),
+        "phase": "1901-WINTER-ADJUSTMENT",
+        "units": [
+            {"power": "GERMANY", "type": "ARMY", "location": "Holland"},
+            {"power": "GERMANY", "type": "ARMY", "location": "Munich"},
+            {"power": "GERMANY", "type": "FLEET", "location": "Kiel Coast"},
+        ],
+    }
+
+    result = adjudicate_adjustments(
+        state,
+        {"GERMANY": [{"type": "BUILD", "unitType": "ARMY", "location": "Berlin"}]},
+    )
+
+    assert result["supplyCenters"]["GERMANY"] == ["Berlin", "Holland", "Kiel", "Munich"]
+    assert result["adjustmentCounts"]["GERMANY"] == 1
+    assert result["phase"] == "1902-SPRING-MOVEMENT"
+    assert ("GERMANY", "ARMY", "Berlin") in {
+        (unit["power"], unit["type"], unit["location"]) for unit in result["units"]
+    }
+
+
+def test_adjudicate_adjustments_rejects_illegal_build_location() -> None:
+    state = {
+        **initialize_standard_game(),
+        "phase": "1901-WINTER-ADJUSTMENT",
+        "units": [
+            {"power": "GERMANY", "type": "ARMY", "location": "Holland"},
+            {"power": "GERMANY", "type": "ARMY", "location": "Munich"},
+            {"power": "GERMANY", "type": "FLEET", "location": "Kiel Coast"},
+        ],
+    }
+
+    with pytest.raises(IllegalOrderError):
+        adjudicate_adjustments(
+            state,
+            {"GERMANY": [{"type": "BUILD", "unitType": "ARMY", "location": "Holland"}]},
+        )
+
+
+def test_adjudicate_adjustments_applies_deterministic_missing_disband() -> None:
+    state = {
+        **initialize_standard_game(),
+        "phase": "1901-WINTER-ADJUSTMENT",
+        "units": [
+            {"power": "FRANCE", "type": "FLEET", "location": "Mid-Atlantic Ocean"},
+            {"power": "FRANCE", "type": "ARMY", "location": "Paris"},
+            {"power": "FRANCE", "type": "ARMY", "location": "Marseilles"},
+        ],
+        "supplyCenters": {
+            **initialize_standard_game()["supplyCenters"],
+            "FRANCE": ["Marseilles", "Paris"],
+        },
+    }
+
+    result = adjudicate_adjustments(state, {})
+
+    assert result["adjustmentCounts"]["FRANCE"] == -1
+    assert {unit["location"] for unit in result["units"] if unit["power"] == "FRANCE"} == {
+        "Mid-Atlantic Ocean",
+        "Paris",
+    }
+
+
+def _state_with_dislodged_french_army() -> dict[str, object]:
+    return {
+        **initialize_standard_game(),
+        "units": [{"power": "GERMANY", "type": "ARMY", "location": "Burgundy"}],
+        "dislodged": [
+            {
+                "power": "FRANCE",
+                "type": "ARMY",
+                "location": "Burgundy",
+                "retreatOptions": ["Gascony", "Paris"],
+            }
+        ],
+    }
+
+
+def test_lambda_handler_dispatches_engine_actions() -> None:
+    state = lambda_handler({"action": "initialize"}, None)
+
+    assert lambda_handler(
+        {
+            "action": "validate_order",
+            "state": state,
+            "power": "ENGLAND",
+            "order": {"type": "MOVE", "location": "Liverpool", "destination": "Wales"},
+        },
+        None,
+    ) == {"valid": True}
+
+    with pytest.raises(ValueError, match="Unknown adjudicator action"):
+        lambda_handler({"action": "unknown"}, None)
