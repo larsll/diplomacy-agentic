@@ -1,0 +1,586 @@
+# AI Diplomacy Demo — Implementation Plan
+
+**Purpose:** A demo where 7 LLM agents (one per Great Power) play the board game Diplomacy through free-form negotiation, mediated by an orchestrator, with a deterministic engine handling order adjudication. Goal is to compare model behavior/strength across providers (Bedrock standard, Bedrock Mantle open-weight catalog), not to build a research-grade Diplomacy AI.
+
+**Stack:** AWS CDK (TypeScript), Step Functions, Lambda, DynamoDB, Cognito, API Gateway, Amazon Bedrock (`bedrock-runtime` + `bedrock-mantle`), `pydip` for adjudication, Cloudscape for the UI.
+
+**Region:** `eu-central-1`.
+
+This document is the build spec. Where a decision was made in scoping, it's stated as a decision, not a question. Anything still open is called out explicitly in §12.
+
+---
+
+## 1. Architecture Summary
+
+Two separated concerns, deliberately kept apart:
+
+- **Negotiation** — pure LLM-to-LLM communication, mediated by an orchestrator (agents never talk directly to each other; they emit `send_message` actions that the orchestrator routes). This is where model comparison happens.
+- **Adjudication** — deterministic, rules-exact resolution of simultaneous orders via `pydip`. Never delegated to an LLM.
+
+A single **Step Functions state machine** drives one game from start to resolution across seasons/years. Execution is headless and fast; the Cloudscape UI is a **replay viewer** over a persisted, frame-by-frame transcript in DynamoDB — not a live socket into an in-progress game.
+
+```
+┌─────────────┐     ┌──────────────────┐     ┌────────────────┐
+│  Cloudscape │────▶│  API Gateway +    │────▶│  Step Functions │
+│  (New Game, │     │  Lambda (config   │     │  state machine  │
+│  Replay)    │◀────│  merge/validate)  │     │  (the game)     │
+└─────────────┘     └──────────────────┘     └───────┬────────┘
+                                                       │
+                          ┌────────────────────────────┼─────────────────┐
+                          ▼                            ▼                 ▼
+                  ┌───────────────┐          ┌──────────────────┐ ┌─────────────┐
+                  │ Model Adapter │          │  pydip engine     │ │ DynamoDB    │
+                  │ Lambda(s)     │          │  Lambda (tool)    │ │ (frames,    │
+                  │ (Bedrock,     │          │                   │ │ config,     │
+                  │  Mantle)      │          └──────────────────┘ │ spend)      │
+                  └───────────────┘                                └─────────────┘
+```
+
+---
+
+## 2. Repository Structure
+
+```
+ai-diplomacy/
+├── .devcontainer/
+│   ├── devcontainer.json
+│   └── Dockerfile
+├── .github/
+│   ├── workflows/
+│   │   └── pr-checks.yml          # Level 0-2 tests, lint, cdk synth + cdk-nag, cdk diff comment
+│   ├── dependabot.yml
+│   └── CODEOWNERS
+├── cdk/
+│   ├── bin/ai-diplomacy.ts
+│   ├── lib/
+│   │   ├── data-stack.ts          # DynamoDB tables, SSM params
+│   │   ├── engine-stack.ts        # pydip Lambda (container image)
+│   │   ├── agent-stack.ts         # model adapter Lambdas
+│   │   ├── orchestration-stack.ts # Step Functions state machine
+│   │   ├── api-stack.ts           # API Gateway + Lambdas + Cognito
+│   │   ├── web-stack.ts           # S3 + CloudFront for Cloudscape SPA
+│   │   └── pipeline-stack.ts      # CDK Pipelines (CodePipeline+CodeBuild), GitHub source
+│   └── test/                      # aws-cdk-lib/assertions tests (Level 1)
+├── engine/                        # forked+ported pydip, wrapped for Lambda
+│   ├── vendor/pydip/              # forked source (MIT — retain original LICENSE.txt + copyright notice), ported to Python 3.12
+│   ├── adjudicator.py
+│   ├── map_render.py              # static adjacency text + dynamic state text
+│   ├── Dockerfile
+│   └── tests/
+│       ├── test_datc_cases.py     # Level 0 — includes the fork's own inherited DATC suite, run first
+│       └── test_map_render.py     # Level 0, snapshot tests
+├── agents/                        # model adapter Lambda(s)
+│   ├── adapter_bedrock_runtime.py
+│   ├── adapter_bedrock_mantle.py
+│   ├── prompts/
+│   │   ├── rules_layer.md         # shared, static
+│   │   └── persona_template.md    # neutral, per-power fill-in
+│   ├── schema/orders.json         # tool-use schema for orders + messages
+│   └── tests/
+│       ├── fixtures/              # recorded cassette responses (Level 2)
+│       └── test_adapters.py
+├── config/
+│   ├── default-game-config.json
+│   ├── model-catalog.json         # hardcoded provider/model list + pricing
+│   ├── game-config.schema.json    # JSON Schema for validation
+│   └── tests/test_config_merge.py # Level 0
+├── orchestration/
+│   ├── statemachine.asl.json
+│   ├── jsonata/                   # extracted expressions, unit-testable standalone
+│   └── tests/
+│       ├── test_jsonata_expressions.py  # Level 0
+│       ├── mock-config.json             # AWS Step Functions Local mocks
+│       └── test_statemachine_flow.py    # Level 1
+├── api/
+│   ├── create_game.py             # merge + validate + StartExecution
+│   ├── get_game.py
+│   ├── list_frames.py             # paginated frame reader
+│   └── tests/test_api_handlers.py # Level 1, moto-backed
+├── web/                           # React + Cloudscape SPA
+│   ├── src/pages/NewGame.tsx
+│   ├── src/pages/Replay.tsx
+│   ├── src/pages/Scoreboard.tsx
+│   └── src/pages/__tests__/       # React Testing Library
+├── scripts/
+│   └── smoke-test.sh              # Level 3, manual/scheduled only
+├── .eslintrc.cjs / .prettierrc    # TS/JS lint (cdk/, web/)
+├── pyproject.toml                 # ruff + mypy + pytest config (engine/, agents/, api/)
+├── .pre-commit-config.yaml
+├── AGENTS.md                      # tool-agnostic agent instructions, source of truth (§18)
+├── CLAUDE.md                      # "@AGENTS.md" import + Claude-specific notes
+├── PROGRESS.md                    # short append-only session log (§18)
+└── docs/checklists/
+    └── code-review.md             # shared, tool-agnostic review checklist (§15, §18)
+```
+
+---
+
+## 3. Data Models
+
+### 3.1 `GameConfig` (partial overrides merged onto defaults)
+
+```json
+{
+  "map": "standard",
+  "powers": {
+    "ENGLAND": { "provider": "bedrock", "modelId": "anthropic.claude-sonnet-5", "promptOverride": null },
+    "FRANCE":  { "provider": "bedrock-mantle", "modelId": "qwen.qwen3-32b" },
+    "GERMANY": { "provider": "bedrock-mantle", "modelId": "deepseek.v3.2" },
+    "ITALY":   { "provider": "bedrock", "modelId": "amazon.nova-pro" },
+    "AUSTRIA": { "provider": "bedrock-mantle", "modelId": "zai.glm-4.7" },
+    "RUSSIA":  { "provider": "bedrock", "modelId": "anthropic.claude-haiku-4-5" },
+    "TURKEY":  { "provider": "bedrock-mantle", "modelId": "moonshotai.kimi-k2.5" }
+  },
+  "timing": {
+    "maxNegotiationRounds": 4,
+    "maxMessagesPerAgentPerRound": 3,
+    "orderRetryLimit": 2,
+    "modelCallTimeoutSeconds": 30,
+    "negotiateOnRetreatsAndBuilds": false
+  },
+  "budget": {
+    "maxSpendUsd": 5.00
+  },
+  "promptVersion": "v1"
+}
+```
+
+Validation rules (JSON Schema, `config/game-config.schema.json`):
+- `powers` must cover exactly the 7 standard powers, each `modelId` must exist in `model-catalog.json`.
+- `maxNegotiationRounds` ∈ [1, 10], `maxMessagesPerAgentPerRound` ∈ [1, 10], `orderRetryLimit` ∈ [0, 5].
+- `maxSpendUsd` > 0.
+
+### 3.2 DynamoDB Tables
+
+**`Games`** table:
+| PK | SK | attributes |
+|---|---|---|
+| `GAME#<gameId>` | `META` | resolvedConfig (full, post-merge), status (`RUNNING`\|`COMPLETE`\|`BUDGET_STOPPED`), createdAt, createdBy (Cognito sub), totalSpendUsd (atomic counter) |
+
+**`Frames`** table — the replay transcript, one item per event, in play order:
+| PK | SK | attributes |
+|---|---|---|
+| `GAME#<gameId>` | `FRAME#00001` ... `FRAME#NNNNN` | `type`, `phase` (e.g. `1901-SPRING-NEGOTIATION-R2`), `timestamp`, `payload` |
+
+`type` ∈ `MESSAGE`, `ORDER_SUBMITTED`, `RESOLUTION`, `NARRATION`, `BOARD_STATE`, `DEGRADED_EVENT`, `GUARDRAIL_INTERVENTION`, `BUDGET_STOPPED`, `ABORTED`, `GAME_END`.
+
+Example payloads:
+```json
+// MESSAGE
+{ "from": "FRANCE", "to": "ENGLAND", "body": "..." }   // to: "PUBLIC" for press
+
+// DEGRADED_EVENT
+{ "power": "FRANCE", "reason": "ILLEGAL_ORDER" | "MALFORMED_OUTPUT" | "TIMEOUT", "fallback": "HOLD", "detail": "..." }
+
+// RESOLUTION
+{ "phase": "1901-SPRING", "unitResults": [...], "dislodged": [...] }
+
+// BOARD_STATE
+{ "units": [...], "supplyCenters": {...} }
+
+// NARRATION
+{ "phase": "1901-SPRING", "text": "..." }
+
+// GUARDRAIL_INTERVENTION
+{ "power": "TURKEY", "reason": "INSULTS" | "VIOLENCE" | "SEXUAL" | "HATE" | "CUSTOM_WORD_FILTER", "action": "BLOCKED" | "MASKED" }
+```
+
+Frame numbering is monotonic per game (use a DynamoDB atomic counter or the Step Functions execution's internal step count). Replay UI queries `Frames` by `PK=GAME#<id>` sorted by `SK`, paginated — this gives message-by-message playback for free.
+
+**`ModelPricing`** — small static table (or just bundled JSON, loaded into Lambda env/layer) mapping `modelId` → `{ inputPer1k, outputPer1k }` in USD, used for spend tracking.
+
+**Billing mode: On-Demand for both tables.** Stated explicitly so nobody defaults to Provisioned — the frame-sequence counter is a single hot item during concurrent per-round writes (7 agents writing `MESSAGE` frames in the same round), and On-Demand sidesteps needing to reason about capacity planning at MVP scale.
+
+**Retention: deferred to future work, not MVP.** No TTL is implemented initially — games accumulate indefinitely. Tracked explicitly in §12 as a known gap rather than an oversight; a DynamoDB native TTL attribute on `Games`/`Frames` items is a small, low-risk addition whenever it becomes a real cleanup concern.
+
+---
+
+## 4. Engine Integration (`pydip` — forked and ported)
+
+**Fork, don't `pip install`.** `taparkins/pydip` is small (single package, no heavy dependencies visible, `setup.py`/`setup.cfg`, ~57 commits) but old and unmaintained against current Python — treat it as a one-time fork into your own GitHub org, not a live upstream dependency. This also gives you a place to fix anything DATC-related you find along the way without waiting on an inactive upstream.
+
+- **License confirmed: MIT** (Copyright 2017 Aric Parkinson) — permissive, no restriction on forking, modifying, or shipping in a public repo/blog/talk. Retain the original `LICENSE.txt` and copyright notice in the fork per MIT's terms (a `NOTICE`/`THIRD_PARTY_LICENSES.md` at the repo root referencing it is sufficient). No relation to `DIPlib`/`PyDIP` (Apache 2.0, unrelated image-analysis library) as clarified previously.
+- **Porting step, before anything else touches this code:** fork into `engine/vendor/pydip/`, run its own bundled `pytest` suite (it already tests against the DATC cases) under Python 3.12 as the very first action — this tells you immediately how much porting work actually exists, rather than guessing. Given the repo's small size and lack of heavy dependencies, expect this to mostly be syntax/stdlib-deprecation fixes rather than a structural rewrite, but verify rather than assume.
+- Package the ported fork inside a container-image Lambda (`engine/Dockerfile`) — no networking needed, pure computation.
+- `engine/adjudicator.py` exposes a single handler: given current game state (as the ported library expects it) + a dict of orders per power, run adjudication, return the resolution + new state + list of DATC-relevant events (dislodgements, bounces, retreat options).
+- `engine/map_render.py` has two functions:
+  - `render_static_map(map_name="standard") -> str` — adjacency graph as compact text, computed once and cached (this becomes part of the shared rules layer in the system prompt, §5).
+  - `render_dynamic_state(game_state) -> str` — current units, supply center ownership, dislodged units + retreat options, as compact text for the per-round user turn.
+- Validate a candidate order against the engine's legal-move check **before** accepting it from an agent — this is what powers the retry loop in §6.
+- **Test first:** once ported, run the inherited DATC suite plus any additional known-tricky cases (convoy paradox, support cut, etc.) to confirm the fork behaves as expected in this environment before wiring it into Step Functions. This de-risks the single biggest correctness dependency in the whole project.
+
+---
+
+## 5. Prompt Design
+
+Two layers, assembled per agent call:
+
+**Shared rules layer** (identical across all 7 powers, static per game — cache-friendly):
+- Diplomacy rules primer (movement, support, convoy, retreats, builds — the standard rules, not persona)
+- The static map adjacency text from `render_static_map()`
+- The message-sending protocol (private vs. `PUBLIC` press)
+- The output schema description (paired with enforced tool-use, not relied on alone — see below)
+
+**Persona layer** (per power, from `prompts/persona_template.md`, filled in with country name and historical starting position — **kept structurally neutral/identical across powers** so model comparisons aren't confounded by personality differences). `promptOverride` on a given power (from `GameConfig`) is appended after this neutral template — used either to tune personality deliberately for a specific run, or to patch a model-specific quirk (e.g. "do not attempt convoys through non-adjacent sea zones").
+
+**Dynamic content** (assembled fresh every call, not in the system prompt): current round's inbox, prior public press, `render_dynamic_state()` output. Goes in the user turn, not the system prompt, so the system prompt stays cacheable.
+
+**Structured output — enforced, not requested.** Use Bedrock Converse `toolConfig` (forced tool-use) for both the `submit_orders` and `send_message` actions, on every provider path (this works uniformly across `bedrock-runtime` and `bedrock-mantle` since both go through Converse-compatible surfaces). A malformed tool call is a distinct, catchable exception — not something to regex out of prose.
+
+### 5.1 Guardrails — tuned for negotiation, not generic content moderation
+
+Apply a Bedrock Guardrail to the `send_message` content specifically (agent-to-agent negotiation text), attached via `guardrailIdentifier`/`guardrailVersion` on the Converse call. The tuning here needs to be deliberate, because Diplomacy's fiction is built on threats of war, betrayal, and invasion — a Guardrail configured with default/strict settings will fight the game itself:
+
+- **Violence filter: set low/off, or scoped narrowly.** "I will attack your fleet in the North Sea" and "prepare for war if you cross into Burgundy" are the entire point of the game and must not be blocked as violent content. This is the filter most likely to cause false positives here and needs the most deliberate tuning down.
+- **Hate speech / sexual content filters: keep at standard/strict.** No legitimate reason for either to appear in-game negotiation.
+- **Insults filter: medium.** Tough, adversarial negotiation language ("your alliance with Turkey is a mistake you'll regret") should pass; explicit personal profanity/abuse should not. This is the filter that most directly maps to the instruction "tough language is fine, no explicit profanities."
+- Consider a small custom **word filter** for explicit profanity as a belt-and-suspenders layer alongside the content filter, since word-level filters are more predictable than a content classifier for this specific, narrow requirement.
+- **Log interventions as their own frame type** (`GUARDRAIL_INTERVENTION`, alongside `from`/`to`/reason) rather than silently dropping or rewriting the message — consistent with how `DEGRADED_EVENT` makes model misbehavior visible in the replay rather than hiding it. This also gives you a second, useful signal distinct from rules-compliance: "did this model try to say something it shouldn't," which is a legitimate axis for the model comparison you're running.
+- Apply the Guardrail on the way out (agent-generated content) — no need to re-apply on the way in, since inbound messages were already filtered when they were generated by their sender.
+
+---
+
+## 6. Model Adapter Layer
+
+One Lambda per provider path (or one Lambda with a provider switch — start with a switch, split later if needed):
+
+- `adapter_bedrock_runtime.py` — standard Bedrock catalog (Claude, Nova, Llama, Mistral, etc.) via `bedrock-runtime` Converse API.
+- `adapter_bedrock_mantle.py` — open-weight catalog (Qwen, DeepSeek, GLM, Kimi, etc.) via `bedrock-mantle` endpoint.
+
+Both expose the same interface to the orchestrator:
+
+```python
+def invoke_agent(power: str, model_id: str, provider: str, system_prompt: str,
+                  user_content: str, tool_schema: dict, timeout_s: int) -> AgentResponse
+```
+
+`AgentResponse` = `{ tool_calls, raw_usage: {input_tokens, output_tokens}, latency_ms }` or raises `AgentTimeoutError` / `AgentMalformedOutputError`.
+
+Model catalog (`config/model-catalog.json`) is hardcoded — a curated list of `{provider, modelId, displayName, inputPricePer1k, outputPricePer1k}`. This feeds both the Cloudscape "New Game" model picker and the spend-tracking table. No live `ListFoundationModels` calls — avoids mid-demo surprises from an unavailable model.
+
+**IAM scoping generated from the catalog, not hand-maintained.** The adapter Lambdas' execution role needs `bedrock:InvokeModel` / `bedrock:InvokeModelWithResponseStream` resource ARNs covering every `modelId` actually present in `model-catalog.json` — write a small CDK-time step that reads the catalog JSON and generates the IAM statement's resource list from it, rather than hand-writing/maintaining a separate ARN list that will silently drift the first time someone adds a model to the catalog without updating IAM. A `cdk-nag` finding here (overly broad `bedrock:*` resource) is a signal this generation step is missing, not something to suppress.
+
+**Prerequisite, not code — do this before first deploy:** Bedrock model access is opt-in per account/region/model. Every model in the catalog must be explicitly granted access (console or `PutModelInvocationLoggingConfiguration`-adjacent access request flow) for `eu-central-1` before anything will invoke — this doesn't surface as a CDK/deploy-time error, it surfaces as `AccessDeniedException` at runtime, which is a bad way to discover it mid-demo. Worth a short checklist item in the repo README, and ideally a one-time verification script that calls each catalog model with a trivial prompt and reports which ones 403.
+
+**Known tool-use reliability considerations across the catalog** — worth capturing here since you'll be discovering the specifics empirically via the Level 2 fixture-capture step (§13):
+- Anthropic Claude and Amazon Nova have the most mature, well-tested forced tool-use support on Bedrock — treat these as the reliability baseline.
+- Meta Llama (3.1+) and Mistral Large support function calling but have historically been less consistent with strict schema adherence than Claude/Nova, particularly under forced (not just offered) tool-use.
+- Several Mantle-catalog models are explicitly agentic/tool-use-focused by design (Qwen3, Kimi K2, MiniMax M2) and tend to perform well here — but verify per model rather than assuming from the marketing.
+- **Reasoning/"thinking" models are the specific risk case** — DeepSeek R1-style and other chain-of-thought-native models sometimes interleave reasoning content with tool-call content in ways that can trip a naive strict-schema parser, even when the underlying Converse-compatible API separates reasoning blocks from tool-use blocks. Test each reasoning-capable model individually in the Level 2 fixture step before adding it to the "official" curated catalog — a model that can't reliably emit clean tool calls will just show up as permanently degraded, which isn't a fair model comparison, it's an unhandled schema-parsing edge case.
+
+---
+
+## 7. Step Functions State Machine
+
+**Workflow type: Standard**, not Express. Decided explicitly — Standard gives visual execution history (genuinely useful for demoing "here's what actually happened") and exactly-once semantics, both of which matter more here than Express's lower per-execution cost, given games are long-running (many phases, many model calls) rather than high-frequency. Billing is per-state-transition, factor this into the cost estimate in §8.
+
+Execution input = the fully resolved `GameConfig` (post-merge, post-validation — merging/validation happens in the API Lambda, **not** in the state machine).
+
+High-level flow, one iteration per season/phase:
+
+```
+StartGame (init board via pydip, write initial BOARD_STATE frame)
+  → Loop over phases [1901-SPRING, 1901-FALL, 1902-SPRING, ...] until game-end condition:
+      → NegotiationRounds (Map state, up to $.timing.maxNegotiationRounds):
+          → Round N: Map over 7 powers (concurrent) → invoke_agent → write MESSAGE frames
+          → Choice: all powers signaled ready OR round == maxNegotiationRounds → exit loop
+      → OrdersPhase: Map over 7 powers (concurrent):
+          → invoke_agent (submit_orders, forced tool-use)
+          → Validate order against engine
+          → Choice: valid → accept | invalid → retry (up to $.timing.orderRetryLimit) → still invalid → DEGRADED_EVENT + fallback HOLD
+          → Catch: AgentTimeoutError → DEGRADED_EVENT (reason=TIMEOUT) + fallback HOLD
+      → AdjudicateOrders (pydip Lambda) → write RESOLUTION + BOARD_STATE frames
+      → NarrateResolution (narrator model call, see §7.2) → write NARRATION frame
+      → RetreatsPhase (if any dislodged units): single decision pass per affected power, no multi-round negotiation (per $.timing.negotiateOnRetreatsAndBuilds, default false) — same retry/degraded handling as OrdersPhase
+      → BuildsPhase (Winter): same pattern, single pass
+      → CheckSpend: read running totalSpendUsd from Games table → Choice: over $.budget.maxSpendUsd → BUDGET_STOPPED frame + end execution
+      → CheckWinCondition: a power controls majority of supply centers (18 of 34, standard map), OR configurable max-year cutoff reached → GAME_END frame
+```
+
+### 7.1 Throttling vs. degradation — two different failure classes, handled at two different layers
+
+These were previously conflated under one retry mechanism. They need to be separate:
+
+- **Throttling (`ThrottlingException`/HTTP 429 from Bedrock)** is an infrastructure-level, transient condition — it says nothing about model quality and must **never** count toward the compliance/degradation metric. Handle it with a native Step Functions **`Retry`** block on every model-invoking Task state (`ErrorEquals: ["Bedrock.ThrottlingException", "States.Timeout"]` for the throttling case specifically, `IntervalSeconds`, `BackoffRate`, `MaxAttempts` — e.g. 2s/2.0/4). This retry is silent and doesn't write a `DEGRADED_EVENT` frame.
+- **Model-quality failures** (illegal order, malformed tool call, genuine timeout after the throttling retries are exhausted) are the existing business-level `Catch` → retry-with-correction → `DEGRADED_EVENT` + fallback-to-hold path from §7 above. These *do* count toward the compliance metric.
+- Practically: the `Retry` block sits closer to the Task state (handles the transient AWS-side condition first), and only an error that survives it reaches the `Catch` block that drives the degraded-event logic. Getting this ordering right is what keeps a busy provider from being wrongly logged as "this model can't follow instructions."
+
+### 7.2 Narrator agent (restored to MVP, not a stretch goal)
+
+A lightweight additional model call after each `AdjudicateOrders` step: given the structured `RESOLUTION` payload (unit results, dislodgements, bounces), generate a short natural-language news-bulletin summary for that phase. Written as its own `NARRATION` frame type, shown inline in the Replay view. Cheap (one call per phase, not per power, not per round), and it's the single biggest lever for making the plain frame log watchable in a live demo rather than reading like a structured log. Use a single fixed, cheap model for this role (it isn't part of the model comparison) — a small Bedrock or Mantle model is fine.
+
+Implementation notes:
+- Use **JSONata** expressions against `$states.input` / `$states.result` for all Choice/Map conditions — this is what makes the timing config genuinely data-driven instead of hardcoded into the ASL.
+- Every model-invoking Task state gets both a `Retry` block (throttling, §7.1) and a `Catch` for `AgentTimeoutError`/`AgentMalformedOutputError` routing to the degraded-event + hold path, plus a `TimeoutSeconds` set from `$.timing.modelCallTimeoutSeconds`.
+- Spend tracking: each `invoke_agent` Task's Lambda writes its own token usage back to `Games.totalSpendUsd` via atomic `UpdateItem` (`ADD totalSpendUsd :cost`) immediately after the call, using the static pricing table — don't defer this to end-of-round, so the budget check is always reading a current number.
+- Frame sequence numbers: maintain a simple atomic counter item (`GAME#<id>` / `SEQ`) in the `Games` table, incremented via `UpdateItem` by whichever Lambda writes a frame — guarantees strictly ordered `FRAME#NNNNN` keys even with concurrent writes from the Map states.
+- **Abort control:** expose `StopExecution` via a small API Lambda (`POST /games/{gameId}/abort`, §8) and a corresponding button in the Cloudscape Replay/live-status view, so a misbehaving or runaway game can be killed manually during a live demo rather than waiting it out. On abort, write a final `ABORTED` frame so the transcript reflects it was a manual stop, not a natural game end.
+
+---
+
+## 8. API Layer
+
+- `POST /games` (`api/create_game.py`): fetch default config from SSM, deep-merge with the partial `GameConfig` body, validate against `game-config.schema.json`, **run the pre-flight cost estimate** (below), write `Games` META item, `StartExecution` on the state machine with the resolved config as input, return `gameId`.
+- `GET /games/{gameId}`: return META item (status, resolved config, spend so far).
+- `GET /games/{gameId}/frames?cursor=...`: paginated frame reader, used by the replay viewer.
+- `GET /games`: list games (for a game history view).
+- `POST /games/{gameId}/abort`: calls `StopExecution` on the game's state machine execution; writes an `ABORTED` frame. Manual operator control for a live demo — cheap insurance against a stuck loop, runaway cost, or an agent doing something you'd rather stop mid-game.
+- All routes behind a Cognito User Pool authorizer.
+- **CORS:** API Gateway needs an explicit CORS configuration (allowed origin = the CloudFront/custom domain serving the Cloudscape SPA, allowed headers including the Cognito auth header) — set this up in `api-stack.ts` from the start rather than discovering it as the first bug when wiring up the UI.
+
+**Pre-flight cost estimate (in `create_game`, before `StartExecution`):** using the resolved `GameConfig`'s power roster and timing settings, plus rough token estimates per phase (negotiation rounds × 7 powers × avg tokens, orders × 7, retreats/builds as needed) and the static pricing table, compute an estimated cost range for the game. If `budget.maxSpendUsd` is unrealistically low for the chosen roster (game would almost certainly hit `BUDGET_STOPPED` immediately) or suspiciously high relative to the actual expected cost, return a warning in the `create_game` response rather than silently proceeding — the UI can surface this as a confirmation step ("this configuration is estimated to cost ~$X–Y, continue?") rather than a hard block, keeping it lightweight.
+
+---
+
+## 9. Cognito
+
+- One User Pool, **admin-created users only** (no self-signup) — appropriate for an internal demo.
+- App client for the Cloudscape SPA (Authorization Code + PKCE via Hosted UI, or a simple email/password form calling `InitiateAuth` directly — either is fine, Hosted UI is less code).
+- Skip Identity Pool unless/until the SPA needs to call AWS services directly instead of going through the API Gateway — start without it.
+- If using Hosted UI with a custom domain (§10), configure the Cognito domain accordingly so the login flow doesn't bounce through the default `*.auth.eu-central-1.amazoncognito.com` domain.
+
+---
+
+## 10. Cloudscape UI
+
+Three pages, minimum:
+
+1. **New Game** — form mirroring `GameConfig`: a table/cards picker per power (provider + model dropdown from `model-catalog.json`), a settings panel for `timing` fields, a budget field, and the cost-estimate confirmation from §8. Only shows overrides the user actually sets (Cloudscape `Form` + `ColumnLayout` + `Table`); submits partial JSON to `POST /games`.
+2. **Replay** — message-by-message playback over `GET /games/{id}/frames`: play/pause/step/speed controls, a running log panel (messages, orders, resolutions, and `NARRATION` frames in order), a `DEGRADED_EVENT` frame renders as a visible badge/alert inline (e.g. Cloudscape `StatusIndicator` in `warning` state) tied to the offending power, an **Abort** button calling `POST /games/{id}/abort` while a game is `RUNNING`. Board state panel updates on `BOARD_STATE` frames (start with a structured table of units/supply-centers per power — a graphical map is a stretch goal, not MVP).
+3. **Scoreboard** — per game (or aggregated across games by model): supply-center trajectory per power, and the compliance metric from `DEGRADED_EVENT` counts (illegal order / malformed output / timeout, broken out — throttling retries per §7.1 are explicitly excluded from this count). This is both "who's winning" and "who's rules-compliant," per the agreed MVP metrics.
+
+### 10.1 Custom Domain
+
+CDK wiring for a custom domain on both the SPA and the API:
+
+- **Route53 + ACM**: a hosted zone (existing or created) and an ACM certificate (must be issued in `us-east-1` specifically for CloudFront regardless of the stack's primary region, since CloudFront only accepts certs from that region — a common CDK gotcha worth calling out explicitly).
+- **CloudFront**: attach the custom domain + certificate to the distribution serving the Cloudscape SPA (`web-stack.ts`), with a Route53 `ARecord`/`AaaaRecord` alias pointing at it.
+- **API Gateway**: a regional custom domain name (`eu-central-1` cert this time, separate from the CloudFront one) mapped to the API, with its own Route53 alias record — e.g. `app.yourdomain.tld` for the SPA, `api.yourdomain.tld` for the API.
+- This needs an actual domain name and either an existing Route53 hosted zone or a decision to create one — supply the domain via CDK context/stage config (`dev` can run on default CloudFront/API Gateway domains without any of this; reserve the custom domain for the `demo` stage) rather than making it universal from day one.
+
+---
+
+## 11. Build Order (suggested milestones for Claude Code)
+
+0. **Bootstrap — human-only manual steps (§18.7) + agent workflow setup (§18)**, done *before* any of the milestones below. Nothing in Milestones 1–9 is safe to hand to an agent until the repo, scoped tokens, `cdk bootstrap`, and `AGENTS.md` exist — this is genuinely first, not a formality.
+1. **Engine fork, port, and validation** — fork `taparkins/pydip` into `engine/vendor/pydip/`, run its inherited pytest/DATC suite under Python 3.12 to scope the actual porting work, fix what's found, then extend with the wrapper (`adjudicator.py`, `map_render.py`) and additional DATC smoke tests — standalone, no AWS yet.
+2. **CDK skeleton** — empty stacks (`data-stack`, `engine-stack`, `agent-stack`, `orchestration-stack`, `api-stack`, `web-stack`), deployable end-to-end with placeholder Lambdas, to prove the plumbing before adding logic.
+3. **Data layer** — `Games`/`Frames` tables, `model-catalog.json`, `default-game-config.json`, JSON Schema validation, `create_game` Lambda (merge + validate + `StartExecution` against a stub state machine).
+4. **Model adapters** — both Bedrock paths, forced tool-use schema, unit-tested against each configured model with a trivial prompt before wiring into the state machine.
+5. **Prompt assembly** — rules layer + persona template + override injection, dynamic state rendering from `pydip`.
+6. **State machine** — build phase by phase: negotiation rounds → orders + retry/degraded → adjudication → retreats/builds → spend check → win condition. Test each phase in isolation (Step Functions local testing / targeted executions) before chaining.
+7. **Cognito + API Gateway wiring.**
+8. **Cloudscape SPA** — New Game form first (unblocks manual end-to-end testing), then Replay, then Scoreboard.
+9. **End-to-end run** — one full game, small negotiation-round cap, cheap models, to validate the whole pipeline before scaling up model variety/rounds.
+
+---
+
+## 12. Explicitly Open / Deferred (not blocking MVP)
+
+- Graphical map rendering in Replay (structured table view is MVP; SVG/graphic map is a stretch goal).
+- Live/streaming replay of an in-progress game (AppSync/WebSocket) — MVP is post-hoc replay only.
+- "Alliance durability" / "betrayal" metrics — deferred; MVP scoreboard is win progress + rules-compliance only, per the agreed scope.
+- Prompt caching optimization — apply once cost/latency is measured, not upfront.
+- Multiple map variants beyond `standard`.
+- Cross-account/multi-tenant concerns — this is a single-account internal demo.
+- **Data retention / TTL on `Games` and `Frames` items** — deliberately deferred, not an oversight. No cleanup mechanism ships in MVP; revisit with a DynamoDB native TTL attribute once retention becomes an actual concern rather than a hypothetical one.
+
+---
+
+## 13. Testing Strategy
+
+Layered pyramid, heaviest at the bottom. The layering exists because the system deliberately separates deterministic logic (engine, config, prompt assembly, orchestration control-flow) from the parts that call live models — the former is fully testable without AWS credentials or spend, and should be the bulk of the suite.
+
+**Level 0 — pure logic, fully local, no AWS, no Docker. Run on every commit / pre-commit.**
+- `engine/tests/test_datc_cases.py` — the DATC test cases (convoy paradox, support cut, retreats, etc.) as fixed input→expected-output pairs against the `pydip` wrapper. The single most important suite in the repo; this is the game's ground truth.
+- `engine/tests/test_map_render.py` — snapshot tests for `render_static_map` / `render_dynamic_state` against stored fixtures. Catches accidental format drift in what agents actually see.
+- `config/tests/test_config_merge.py` — battery of partial `GameConfig` overrides (valid, invalid, edge cases like `maxNegotiationRounds: 0`) against the deep-merge + JSON Schema validation logic.
+- `orchestration/jsonata/` + `orchestration/tests/test_jsonata_expressions.py` — every Choice/Map condition extracted as a standalone string and tested against sample `$states.input` shapes with a JSONata library directly, before it's embedded in the ASL. Cheapest place to catch a wrong path expression.
+
+**Level 1 — AWS-shaped but mocked/local. Run on every commit.**
+- `api/tests/test_api_handlers.py` — `moto` for a fully in-memory DynamoDB; real `boto3` calls in the handlers, no network, no cost.
+- `cdk/test/` — `aws-cdk-lib/assertions` (`Template.fromStack(...)`) against synthesized CloudFormation: table key schemas, IAM least-privilege, presence of `Catch` blocks on Task states. Runs as part of `cdk synth`, catches infra regressions before any real deploy.
+- `orchestration/tests/test_statemachine_flow.py` — **AWS Step Functions Local** (Docker image `amazon/aws-stepfunctions-local`) running the real ASL with `mock-config.json` supplying canned/sequenced Task responses (e.g. two validation failures then a success) to deterministically exercise the retry → degraded-event → hold path and the budget Choice branch. Needs Docker, not AWS credentials.
+
+**Level 2 — model adapters, deterministic via recorded fixtures. Run on every commit.**
+- `agents/tests/fixtures/` — a small cassette library of real captured responses per provider family (successful tool call, malformed tool call, timeout), captured once from a live run and replayed forever after.
+- `agents/tests/test_adapters.py` — injects the fixtures through the adapter's `invoke_agent(...)` interface. This is the only reliable way to unit-test the retry-then-degrade logic on demand, since a live model can't be told to misbehave to order.
+
+**Level 3 — live smoke test. NOT run on every commit — manual or scheduled only.**
+- `scripts/smoke-test.sh` — one real deployed execution against a dev/sandbox stage: cheapest catalog models, `maxNegotiationRounds: 1`, a small `maxSpendUsd` cap. Asserts the resulting `Frames` sequence is structurally sane end-to-end (frame types in order, a `GAME_END` frame exists). Costs real money; gated in a separate, non-default CI job.
+
+**Level 4 — provider conformance canary. Scheduled, not per-commit.**
+- A small job sending one fixed prompt to every model in `model-catalog.json`, asserting the tool call still parses. Exists to catch a provider silently changing tool-call format underneath you — genuinely useful given the Bedrock-standard + Mantle + multi-family spread, but a canary, not a gate.
+
+**UI:**
+- `web/src/pages/__tests__/` — React Testing Library against Cloudscape components with mocked API responses, fully local.
+- A Playwright/Cypress pass against a real dev stage is a reasonable stretch goal, not MVP.
+
+**In CI, practically:** two jobs. A fast one (Levels 0–2, every push, no real AWS credentials needed) and a slow/manual one (Levels 3–4, needs real credentials and budget, run pre-release or on a schedule — see §17).
+
+---
+
+## 14. Development Environment — Devcontainer
+
+Given the mix of CDK (TypeScript), Lambda code (Python), a container-image Lambda (`pydip`), Step Functions Local, and `moto` — a devcontainer keeps this reproducible and gives an agentic coding tool (Claude Code) a consistent, sandboxed place to run bash, tests, and `cdk synth` without touching the host machine.
+
+`.devcontainer/devcontainer.json` should provide:
+- **Node LTS** (CDK CLI, `aws-cdk-lib`, the React/Cloudscape web app)
+- **Python 3.12** (engine/, agents/, api/ — matches current Bedrock/Lambda runtime support)
+- **Docker-in-Docker feature** — required for the `pydip` container-image Lambda build, Step Functions Local, and `moto`'s Docker-backed extras
+- **AWS CLI v2 + CDK CLI**, plus a mounted (not baked-in) `~/.aws` for credentials — never bake credentials into the image
+- Pre-installed: `ruff`, `black`, `mypy`, `eslint`, `prettier`, `pre-commit` (so the same tools run identically for a human or for Claude Code)
+- VS Code extensions list: Python, ESLint, Prettier, AWS Toolkit, CDK snippets, GitHub Pull Requests — this fits your existing WSL + VS Code + Dev Containers workflow directly, this project's devcontainer just points at GitHub instead of Azure DevOps as the source remote.
+
+**Network egress for agentic use:** since Claude Code will have bash access inside this container, consider restricting outbound network to what's actually needed — package registries (npm, PyPI), AWS endpoints, and Bedrock — rather than leaving it wide open. This is a standard hardening step for any devcontainer an agent drives autonomously, independent of anything specific to this project.
+
+**`CLAUDE.md` at the repo root** should capture, tersely: the architecture summary (§1), the "do not drift from these" list (§13 in the original doc — key design decisions), how to run each test level, and the one-line command for `cdk synth` / `cdk diff`. This is what keeps a Claude Code session grounded across many separate invocations without re-deriving context each time.
+
+---
+
+## 15. Linting, Formatting, and Code Review Rules
+
+**Python** (`engine/`, `agents/`, `api/`):
+- `ruff` for linting (fast, replaces flake8 + isort + several plugins in one tool)
+- `black` for formatting (or `ruff format`, now equivalent — pick one, don't run both)
+- `mypy` for type checking — worth being strict here specifically because `GameConfig` and `Frame` payloads flow through many layers; catching a shape mismatch at type-check time is cheaper than at a Step Functions failure three phases into a game.
+
+**TypeScript** (`cdk/`, `web/`):
+- `eslint` (`@typescript-eslint` + the CDK-specific plugin if you want it) + `prettier`.
+
+**Infrastructure-specific:**
+- **`cdk-nag`** — run as part of `cdk synth` in CI, applying AWS Solutions or well-architected rule packs against every stack. This is the single highest-leverage linting addition for a CDK project: it catches things generic linters can't (overly broad IAM, missing encryption, public S3 buckets) before a stack is ever deployed. Treat findings as build-breaking for anything touching Cognito, DynamoDB, or the API Gateway authorizer; suppress with an explicit, commented justification for anything deliberately out of scope for a demo (e.g. no WAF).
+
+**Pre-commit hooks** (`.pre-commit-config.yaml`): `ruff`, `black`/`ruff format`, `mypy` (on changed files), `eslint`/`prettier`, plus the full Level 0 test suite — all fast enough to run on every commit locally, catching issues before they ever reach CI.
+
+**Code review, given Claude Code is doing a meaningful share of the implementation:** rather than relying on prose review comments alone, define a `/code-review` custom skill or slash command (matching the pattern already in use for `/qa-gate-review`) that checks a fixed list before any PR is considered done:
+- Every new Task state in the ASL has a `Catch` and a `TimeoutSeconds`.
+- Every DynamoDB write that should be atomic (spend counter, frame sequence) actually uses `UpdateItem`/`ADD`, not a read-modify-write.
+- No adapter code parses model output from free text where forced tool-use was specified.
+- `cdk-nag` findings are either resolved or have an explicit, justified suppression.
+- New config fields are reflected in `game-config.schema.json` and the default config, not just consumed ad hoc.
+
+This turns code review into something checkable rather than purely a matter of the reviewer's attention — useful in general, and particularly useful when a fair share of the diffs are agent-authored.
+
+---
+
+## 16. Build: Locally vs. Pipeline
+
+**Stage parameterization (required for the pipeline in §16 to actually promote anything):** `cdk/bin/ai-diplomacy.ts` defines explicit `dev` and `demo` stage instantiations of the app's stacks — same account/region (`eu-central-1`) is fine for this project's scale, distinguished by a stack-name suffix/prefix and stage-specific config (e.g. `dev` uses default CloudFront/API Gateway domains and a low `maxSpendUsd` ceiling on anything run there; `demo` uses the custom domain from §10.1 and Cognito users provisioned for actual demo attendees). Pass the stage name down through CDK context so each stack can branch on it rather than duplicating stack definitions.
+
+**Local (inner loop, inside the devcontainer):**
+- All of Level 0–2 testing, `cdk synth`, `cdk diff`, `cdk-nag` checks — fast, free, no shared-state risk.
+- `cdk deploy` to a **personal/sandbox stack** (suffix stack names with a developer identifier, e.g. `AiDiplomacy-lars-dev`) for iterating against real AWS services (actually invoking Bedrock, actually running Step Functions) without affecting a shared environment.
+- This is also where Claude Code should be doing the bulk of its iteration — fast feedback, no pipeline round-trip, no risk to a shared demo environment.
+
+**Split responsibility between GitHub and AWS — don't duplicate the same job in both places:**
+
+**GitHub owns PR-time feedback (fast, cheap, no deploy credentials):**
+- `.github/workflows/pr-checks.yml` (GitHub Actions) runs on every PR: Level 0–2 tests, lint (`ruff`/`black`/`mypy`, `eslint`/`prettier`), `cdk synth` + `cdk-nag`, and a `cdk diff` posted as a PR comment for human review of infra changes before merge.
+- This workflow needs **no deploy permissions** — at most a read-only AWS role via GitHub's native OIDC provider (no stored access keys) if `cdk diff` needs to compare against a real deployed stack; otherwise it can run entirely against synthesized templates with no AWS calls at all.
+- Branch protection requires this workflow to pass before merge. Add `CODEOWNERS` and Dependabot (`.github/dependabot.yml`) here too — both are naturally GitHub-native and add little value pushed into the AWS side.
+- This is the tier that should catch almost everything, since it's the cheapest and fastest feedback loop — the AWS-side pipeline below should feel like a formality by the time it runs, not where problems are first discovered.
+
+**AWS CodePipeline + CodeBuild owns deployment orchestration (runs after merge to `main`):**
+- Use the **CDK Pipelines** construct library (`aws-cdk-lib/pipelines`), not a hand-rolled `aws-codepipeline` construct — it's a self-mutating CodePipeline (the pipeline redeploys itself when its own definition changes) purpose-built for exactly this "CodePipeline + CodeBuild, sourced from GitHub" shape, and needs far less boilerplate than assembling `CodePipeline`/`CodeBuildAction` by hand.
+- Source: `CodePipelineSource.connection(...)` via a **CodeStar Connection** (the GitHub App-based integration) — no GitHub PAT or webhook secret to manage or rotate.
+- Don't blindly trust that GitHub Actions already gated this: the CodeBuild synth/test stage should **independently re-run** Level 0–1 tests + `cdk synth` + `cdk-nag` before deploying anything, since a push to `main` could in principle bypass PR checks (admin merge, direct push) — belt and suspenders, not redundant busywork.
+- Pipeline stages: `Build&Test` (CodeBuild: Level 0–1 tests, synth, `cdk-nag`) → deploy to `dev` → `SmokeTest` (CodeBuild running `scripts/smoke-test.sh`, Level 3 — small/cheap config, tiny `maxSpendUsd`) → **manual approval action** → deploy to `demo`.
+- The manual approval gate before `demo` matters specifically because a deploy can change the model roster or config defaults that cost real money the moment someone runs a game afterward — don't let that go out unattended.
+- Level 4 (provider conformance canary) runs on its own **EventBridge-scheduled** CodeBuild project, independent of the deploy pipeline, and only alerts (e.g. via SNS) — it shouldn't gate a deploy.
+- Cognito user creation for the `demo` stage is a manual or pipeline-scripted step (a small CodeBuild action calling `AdminCreateUser`), not exposed via self-signup — consistent with §9.
+
+---
+
+## 17. Key Design Decisions to Preserve (do not silently drift from these)
+
+- Adjudication is **never** delegated to an LLM — `pydip` is the sole source of truth for legality and resolution.
+- Persona prompts are **structurally neutral** across powers by default, so model comparisons aren't confounded by personality. Deviating from this (e.g. giving one power a distinct personality) should be an explicit, logged `promptOverride`, not a baked-in default.
+- Config merge/validation happens **once, in the API layer**, before the state machine starts — the state machine consumes a fully-resolved config and never merges anything mid-execution.
+- "Degraded" and "rules-compliant" are the **same underlying signal** (reason-coded), not two separate metrics.
+- Orders and messages are extracted via **forced tool-use**, never parsed from free text.
+- **Deception between agents is the game, not a bug.** An agent bluffing, misleading, or breaking a stated commitment to another agent is expected, in-fiction behavior central to Diplomacy — it must never be treated as a prompt-injection vulnerability, a safety failure, or something to "fix" via prompt tuning. The Guardrail in §5.1 and the degraded-event logic in §7.1 exist to catch tone/format/rules problems, not strategic dishonesty between powers.
+
+---
+
+## 18. Agentic Development Workflow
+
+**This is Milestone 0 (§11) — run before any code milestone, not a process afterthought.** An agent's context resets between sessions; the only things that actually persist are what's committed to the repo (git history, issues, plain files) and whatever a specific tool's proprietary memory feature retains. The design principle throughout this section: treat the repo itself as the only durable memory, and treat any tool-specific memory feature (Claude Code's auto-memory, Copilot's session state) as a nice-to-have accelerant, never a dependency — this is what keeps the workflow genuinely agnostic between Claude Code, Copilot, or anything else.
+
+### 18.1 Instruction file — `AGENTS.md`, not a tool-specific file
+
+`AGENTS.md` at the repo root is the current cross-tool convention — read natively by Copilot, Cursor, Codex, and most other coding agents. Claude Code's native support for it is inconsistently reported as of mid-2026, so the safe approach that works regardless: put everything in `AGENTS.md`, and add a one-line `CLAUDE.md` that imports it. Keep the root file to ~20–30 lines — pointers to this plan and to `docs/checklists/`, not restated documentation; padding it with duplicated prose measurably hurts agent performance.
+
+```markdown
+# AGENTS.md
+
+## Project
+AI Diplomacy demo — 7 LLM agents play Diplomacy via AWS CDK, Step Functions, Bedrock.
+Full spec: ai-diplomacy-implementation-plan.md (this repo's docs/ or root).
+
+## Build & test
+- CDK: cd cdk && npm install && npm test && npx cdk synth
+- Python (Level 0-1, no AWS creds needed): pytest engine/ agents/ api/ config/ orchestration/
+- Step Functions Local + moto tests need Docker — see orchestration/tests/README.md
+
+## Before marking any task done
+- Cite passing test output for the specific test file(s) named in the task's acceptance criteria.
+- Run docs/checklists/code-review.md against your own diff before opening a PR.
+
+## Rules that must not be silently changed
+See "Key Design Decisions to Preserve" in the implementation plan. Most important:
+adjudication is never delegated to an LLM; personas stay neutral across powers by default;
+config merges happen once, in the API layer; degraded/compliance is one signal, not two;
+tool-use is forced, never parsed from free text.
+
+## Do not touch without explicit human approval
+- .github/workflows/, repo Settings, branch protection.
+- cdk/lib/pipeline-stack.ts changes affecting the `demo` stage.
+```
+
+```markdown
+# CLAUDE.md
+@AGENTS.md
+
+Claude-specific: run the /code-review command (.claude/commands/code-review.md,
+mirrors docs/checklists/code-review.md) before opening a PR.
+```
+
+### 18.2 Task tracking — GitHub Issues + a Project board
+
+Genuinely agnostic since any CLI-driven agent reaches GitHub via `gh` or a GitHub MCP server, and GitHub's own Copilot Coding Agent is driven by issue assignment natively. Turn §11's milestone list into one issue per milestone, broken into checkbox sub-tasks sized to fit a single agent session (roughly: one issue → one PR → one CI run). A Kanban Project board (Todo / In Progress / Review / Done) gives a human the same view without opening a terminal.
+
+### 18.3 Definition of done — ties to §13, not to the agent's own say-so
+
+Agents are prone to reporting a task complete based on the code looking plausible, not on verified execution. Every issue's acceptance criteria should name the specific test file(s) from §13 that must pass, and the PR-checks workflow (§16) is what actually enforces this — not the agent's own claim. Example: the `pydip` port task's acceptance criteria is "the inherited DATC pytest suite passes under Python 3.12, output shown in the PR" — independently checkable, not "porting is complete."
+
+### 18.4 Commit and session discipline
+
+Small, frequent, logically-scoped commits referencing the issue number are what let *any* future session — same tool or different — resume exactly where things left off from `git log`, the current diff, and the linked issue alone. Add a short append-only `PROGRESS.md` at the root, updated at the end of each session — not a duplicate of the issues, but a place for the "why" that doesn't fit a commit message (a design tradeoff made mid-session, a workaround, something to revisit). It's the fastest thing for a cold-start session to skim before diving into git log or issues.
+
+### 18.5 Shared checklists as plain markdown, not tool-specific commands
+
+Keep the `/code-review` checklist's actual content in `docs/checklists/code-review.md` (from §15), referenced from `AGENTS.md`. Claude Code can wrap it in a slash command (`.claude/commands/code-review.md`) as a thin convenience layer; Copilot or anything else just gets pointed at the same file. One source of truth, optional thin tool-specific entry points.
+
+### 18.6 Credential boundaries for agent-driven work
+
+- **Devcontainer AWS credentials** are scoped to a role/user limited to the `dev`/sandbox stack's resources — an agent iterating locally should structurally be unable to touch the `demo` stage or run up cost beyond a small ceiling, mirroring the per-game spend guardrail applied to the build process itself.
+- **The GitHub token an agent authenticates with should be scoped to exactly this one repository** (§18.7 below), with write access to code/issues/PRs but explicitly *not* to repo Settings, Secrets, or Actions-write — an agent should never be able to alter its own CI gates or repo security settings.
+
+### 18.7 Manual Bootstrap Steps (human-only — do these before Milestone 1)
+
+These specifically require a human identity, account-level judgment, or a one-time interactive handshake — none of them should be delegated to an agent, and several fail silently or confusingly at a much later point if skipped rather than erroring immediately:
+
+1. **Create the GitHub repository itself.** Not delegated — this is the human decision of where the project lives and under which account/org.
+2. **Set branch protection on `main`**: require PR review, require the `pr-checks.yml` status check to pass, disallow force-push and direct pushes. Done with your own admin-level access, not the agent's scoped token.
+3. **Mint a fine-grained GitHub Personal Access Token, scoped to exactly this one repository** — this is the direct answer to "agents can work in the single repo only." Grant the minimum the agent actually needs: Contents (read/write), Issues (read/write), Pull requests (read/write), Actions (**read-only**), Metadata (read, mandatory). Explicitly withhold Administration, Secrets, and Actions-write — an agent should never be able to modify its own CI checks or repo settings. Set an explicit expiry (fine-grained PATs support up to a year) and put the rotation date somewhere you'll actually see it. This is the credential Claude Code, Copilot CLI, or any CLI-driven agent authenticates with (`gh auth login --with-token`) inside the devcontainer.
+   - Note: if you instead use GitHub's own **Copilot Coding Agent** (cloud-run, driven by issue assignment) rather than a local CLI agent, its access is scoped by the repository installation itself, not a PAT you mint — a different but equally single-repo-scoped mechanism.
+4. **Run `cdk bootstrap`** for the AWS account/region (`eu-central-1`) — one-time, with your own elevated credentials, not the agent's sandbox role. Creates the CDKToolkit stack, the S3 asset staging bucket, and the ECR repository the container-image (pydip engine) Lambda needs. Every `cdk deploy` afterward, agent-run or not, depends on this having already happened.
+5. **Create the scoped AWS IAM role/user for agent-driven sandbox deploys** (§18.6), limited to the `dev` stack's resources, and mount its credentials into the devcontainer (`~/.aws`, never baked into the image, never committed).
+6. **Authorize the CodeStar Connection** from AWS to GitHub. CDK can create the `Connection` resource, but it comes up `PENDING` — a human has to go into the AWS Console (Developer Tools → Settings → Connections) and complete the GitHub OAuth handshake once. This step cannot be automated or handed to an agent; it requires your actual GitHub identity authorizing AWS's GitHub App.
+7. **Request/enable Bedrock model access** for every model in `model-catalog.json`, in `eu-central-1`, via the AWS console — per §6, this is per-account/region/model and doesn't surface as a deploy-time error if missed, only as a confusing runtime `AccessDeniedException`.
+8. **If using the custom domain (§10.1):** confirm domain ownership and either delegate DNS to a new Route53 hosted zone or confirm an existing one — inherently a registrar/human action.
+9. **Create the actual Cognito user(s)** for yourself and any demo attendees (`AdminCreateUser`) — no self-signup, per §9.
+10. **Add yourself (and any other reviewers) to `CODEOWNERS`** and as required PR reviewers on the branch protection rule — a human-identity decision, not a placeholder to fill in later.
+
+None of these are individually large, but several — `cdk bootstrap`, the CodeStar authorization, Bedrock model access — fail in confusing, late-discovered ways if skipped rather than erroring up front. They're also, not coincidentally, exactly the actions that require a human's actual identity and judgment rather than a credential an agent could hold — a reasonable dividing line to keep in mind as the project grows past this initial list.
