@@ -11,6 +11,7 @@ describe.each(["dev", "demo"] as const)("%s application stage", (stageName) => {
     const stage = new AiDiplomacyStage(app, stageName, {
       env: { account: "111111111111", region: "eu-central-1" },
       stageName,
+      bundlePythonDependencies: false,
     });
 
     expect(stage.applicationStacks).toHaveLength(6);
@@ -33,6 +34,7 @@ describe.each(["dev", "demo"] as const)("%s data stack", (stageName) => {
     const stage = new AiDiplomacyStage(app, stageName, {
       env: { account: "111111111111", region: "eu-central-1" },
       stageName,
+      bundlePythonDependencies: false,
     });
     const template = Template.fromStack(stage.applicationStacks[0]);
 
@@ -58,6 +60,7 @@ describe.each(["dev", "demo"] as const)("%s game creation infrastructure", (stag
     const stage = new AiDiplomacyStage(app, stageName, {
       env: { account: "111111111111", region: "eu-central-1" },
       stageName,
+      bundlePythonDependencies: false,
     });
 
     const orchestrationTemplate = Template.fromStack(stage.applicationStacks[3]);
@@ -78,34 +81,71 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
     const stage = new AiDiplomacyStage(app, stageName, {
       env: { account: "111111111111", region: "eu-central-1" },
       stageName,
+      bundlePythonDependencies: false,
     });
     const template = Template.fromStack(stage.applicationStacks[2]);
 
-    template.resourceCountIs("AWS::Lambda::Function", 1);
-    template.hasResourceProperties("AWS::Lambda::Function", {
-      Handler: "agents.handler.lambda_handler",
-      Runtime: "python3.14",
-    });
+    template.resourceCountIs("AWS::IAM::Policy", 7);
     template.hasResourceProperties("AWS::IAM::Policy", {
       PolicyDocument: {
         Statement: [
           {
             Action: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
             Effect: "Allow",
-            Resource: Match.arrayWith(
-              ["anthropic.claude-sonnet-5", "anthropic.claude-haiku-4-5", "amazon.nova-pro"].map(
-                (modelId) =>
-                  Match.objectLike({
-                    "Fn::Join": [
-                      "",
-                      Match.arrayWith([Match.stringLikeRegexp(`foundation-model/${modelId}$`)]),
-                    ],
-                  }),
-              ),
-            ),
+            Resource: Match.objectLike({
+              "Fn::Join": ["", Match.arrayWith([Match.stringLikeRegexp("foundation-model/.*")])],
+            }),
           },
         ],
       },
+    });
+  });
+
+  test("provisions managed Harness execution with private AgentCore Memory", () => {
+    const app = new App();
+    const stage = new AiDiplomacyStage(app, stageName, {
+      env: { account: "111111111111", region: "eu-central-1" },
+      stageName,
+      bundlePythonDependencies: false,
+    });
+    const template = Template.fromStack(stage.applicationStacks[2]);
+
+    template.resourceCountIs("AWS::BedrockAgentCore::Memory", 1);
+    template.hasResourceProperties("AWS::BedrockAgentCore::Memory", {
+      EventExpiryDuration: 30,
+    });
+    template.resourceCountIs("AWS::BedrockAgentCore::Harness", 7);
+    template.hasResourceProperties("AWS::BedrockAgentCore::Harness", {
+      Memory: {
+        AgentCoreMemoryConfiguration: {
+          MessagesCount: 20,
+        },
+      },
+      Model: {
+        BedrockModelConfig: {
+          ModelId: "anthropic.claude-haiku-4-5",
+        },
+      },
+      Tools: Match.arrayWith([
+        {
+          Type: "inline_function",
+          Name: "submit_orders",
+          Config: {
+            InlineFunction: Match.objectLike({
+              Description: "Submit the power's orders for the current phase.",
+            }),
+          },
+        },
+        {
+          Type: "inline_function",
+          Name: "send_message",
+          Config: {
+            InlineFunction: Match.objectLike({
+              Description: "Send one private or public negotiation message.",
+            }),
+          },
+        },
+      ]),
     });
   });
 });
@@ -116,6 +156,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
     const stage = new AiDiplomacyStage(app, stageName, {
       env: { account: "111111111111", region: "eu-central-1" },
       stageName,
+      bundlePythonDependencies: false,
     });
     const engineTemplate = Template.fromStack(stage.applicationStacks[1]);
     const orchestrationTemplate = Template.fromStack(stage.applicationStacks[3]);

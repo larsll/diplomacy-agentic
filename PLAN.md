@@ -145,7 +145,7 @@ ai-diplomacy/
 ```
 
 Validation rules (JSON Schema, `config/game-config.schema.json`):
-- `powers` must cover exactly the 7 standard powers, each `modelId` must exist in `model-catalog.json`.
+- `powers` must cover exactly the 7 standard powers. Provider/model assignments are deployment configuration and must match the stage's default configuration; per-game overrides may set only `promptOverride`.
 - `maxNegotiationRounds` ∈ [1, 10], `maxMessagesPerAgentPerRound` ∈ [1, 10], `orderRetryLimit` ∈ [0, 5].
 - `maxSpendUsd` > 0.
 
@@ -222,7 +222,7 @@ Two layers, assembled per agent call:
 
 **Persona layer** (per power, from `prompts/persona_template.md`, filled in with country name and historical starting position — **kept structurally neutral/identical across powers** so model comparisons aren't confounded by personality differences). `promptOverride` on a given power (from `GameConfig`) is appended after this neutral template — used either to tune personality deliberately for a specific run, or to patch a model-specific quirk (e.g. "do not attempt convoys through non-adjacent sea zones").
 
-**Dynamic content** (assembled fresh every call, not in the system prompt): current round's inbox, prior public press, `render_dynamic_state()` output. Goes in the user turn, not the system prompt, so the system prompt stays cacheable.
+**Dynamic content** (assembled fresh every call, not in the system prompt): current round's inbox, prior public press, `render_dynamic_state()` output. Step Functions retrieves the calling power's private inbox plus public press from authoritative game records and injects that scoped context into each Harness turn; agents never read DynamoDB directly. It goes in the user turn, not the system prompt, so the system prompt stays cacheable.
 
 **Structured output — enforced, not requested.** Configure the AgentCore Harness with the `submit_orders` and `send_message` tools for every turn and require the appropriate action. A malformed tool call is a distinct, catchable failure — not something to regex out of prose.
 
@@ -241,25 +241,27 @@ Apply a Bedrock Guardrail to the `send_message` content specifically (agent-to-a
 
 ## 6. AgentCore Harness and Memory
 
-The MVP uses **AgentCore Harness** as the managed agent loop. Step Functions invokes one Harness turn per power decision, supplying the selected standard Bedrock model, neutral system prompt, dynamic board/press context, and the one required tool action. Harness owns the agent loop, tool execution protocol, and session context; Step Functions owns game-phase sequencing and all business decisions.
+The MVP uses **AgentCore Harness** as the managed agent loop. Harness model and system-prompt configuration are static, so CDK provisions exactly seven Harnesses, one for each standard power. Each Harness uses that power's model from the stage deployment configuration, receives the same neutral persona structure with its power filled in, and exposes the same inline tools. Step Functions selects the Harness by power and supplies dynamic board/press context for each turn. A nation's base model or system prompt changes only through deployment configuration and redeploy. Game creation may customize timing and budget; `promptOverride` is supplemental turn context and never replaces the deployed neutral system prompt. Harness owns the agent loop, tool execution protocol, and session context; Step Functions owns game-phase sequencing and all business decisions.
 
 **Private memory is mandatory.** Create one AgentCore Memory store with strict per-power namespaces:
 
-- `actorId = GAME#<gameId>#POWER#<power>` isolates a power's memory from every other power.
-- `sessionId = GAME#<gameId>` groups its turns within one game.
+- `actorId = GAME#<gameId>#POWER#<power>` is passed at Harness invocation time and isolates a power's memory from every other power.
+- `sessionId = GAME#<gameId>` is passed at Harness invocation time and groups its turns within one game.
 - Short-term memory retains the turn transcript for that power: prompt context, tool action, and returned tool payload.
 - Long-term memory retains explicit strategy summaries, commitments, risks, and observations across sessions. It must never contain hidden chain-of-thought; agents write concise, intentional strategic notes instead.
 - The Harness receives only its own memory namespace plus public board state and public press. It never receives another power's private press, transcript, or strategy memory.
 
 The current direct `bedrock-runtime` adapter and prompt builder remain useful reference/test code while the Harness interface is evaluated, but are not the MVP execution path. Do not add further Step Functions wiring to that Lambda.
 
-**Tool authority:** Harness tools may request messages and candidate orders, but cannot adjudicate. A controlled pydip Lambda remains the only order-validation and adjudication authority. Harness also does not receive direct DynamoDB write access; Step Functions or dedicated application handlers persist frames and game status.
+**Tool authority:** Configure `send_message` and `submit_orders` as Harness inline intent tools. `send_message` returns a proposed `{to, body}` message; `submit_orders` returns candidate orders. Harness cannot adjudicate, route messages, or write DynamoDB. Step Functions validates recipients, applies the outgoing-message guardrail, persists/routs messages, validates candidate orders through pydip, and writes replay frames. A controlled pydip Lambda remains the only order-validation and adjudication authority.
+
+**Message access:** Harness receives its inbox and public press as scoped turn context, rather than calling a read tool on every turn. A read-only `get_inbox` tool is deferred until AgentCore Gateway is introduced; it must derive the requesting power from the Harness actor identity server-side and may never accept another power as an input.
 
 **Observability:** attach AgentCore tracing to Harness invocations for debugging and evaluation. Keep traces and private memory separate from replay data. The replay UI reads only explicit `Frames` records.
 
-Model catalog (`config/model-catalog.json`) is hardcoded — a curated list of `{provider, modelId, displayName, inputPricePer1k, outputPricePer1k}`. This feeds both the Cloudscape "New Game" model picker and the spend-tracking table. No live `ListFoundationModels` calls — avoids mid-demo surprises from an unavailable model.
+Model catalog (`config/model-catalog.json`) is hardcoded — a curated list of `{provider, modelId, displayName, inputPricePer1k, outputPricePer1k}`. It feeds deployment-time national Harness assignment and the spend-tracking table. No live `ListFoundationModels` calls — avoids mid-demo surprises from an unavailable model.
 
-**IAM scoping generated from the catalog, not hand-maintained.** The Harness execution configuration must authorize only the `modelId` values present in `model-catalog.json`, plus the narrowly scoped AgentCore Memory access required by its per-power namespace. The CDK implementation must derive model permissions from the catalog instead of maintaining a drift-prone second list. A `cdk-nag` finding for broad model access is a signal this generation step is missing, not something to suppress.
+**IAM scoping generated from deployment configuration, not hand-maintained.** Each national Harness execution role must authorize only its configured `modelId`; CDK derives all seven roles from the stage default configuration. The shared Memory store receives dynamic actor/session IDs only at invocation time. A `cdk-nag` finding for broad model access is a signal this generation step is missing, not something to suppress.
 
 **Prerequisite, not code — do this before first deploy:** Bedrock model access is opt-in per account/region/model. Every model in the catalog must be explicitly granted access (console or `PutModelInvocationLoggingConfiguration`-adjacent access request flow) for `eu-central-1` before anything will invoke — this doesn't surface as a CDK/deploy-time error, it surfaces as `AccessDeniedException` at runtime, which is a bad way to discover it mid-demo. Worth a short checklist item in the repo README, and ideally a one-time verification script that calls each catalog model with a trivial prompt and reports which ones 403.
 
@@ -366,7 +368,7 @@ CDK wiring for a custom domain on both the SPA and the API:
 1. **Engine fork, port, and validation** — fork `taparkins/pydip` into `engine/vendor/pydip/`, run its inherited pytest/DATC suite under Python 3.14 to scope the actual porting work, fix what's found, then extend with the wrapper (`adjudicator.py`, `map_render.py`) and additional DATC smoke tests — standalone, no AWS yet.
 2. **CDK skeleton** — empty stacks (`data-stack`, `engine-stack`, `agent-stack`, `orchestration-stack`, `api-stack`, `web-stack`), deployable end-to-end with placeholder Lambdas, to prove the plumbing before adding logic.
 3. **Data layer** — `Games`/`Frames` tables, `model-catalog.json`, `default-game-config.json`, JSON Schema validation, `create_game` Lambda (merge + validate + `StartExecution` against a stub state machine).
-4. **AgentCore foundation** — prove AgentCore Harness + Memory in a sandbox: create the Harness configuration from one curated model, create a private memory store, invoke a forced tool action, and verify per-power memory isolation. Do not proceed until the exact supported CDK/IaC path and runtime APIs are validated.
+4. **AgentCore foundation** — prove AgentCore Harness + Memory in a sandbox: create the seven national Harness configurations from the stage deployment defaults, create a shared private memory store, invoke a forced tool action with dynamic actor/session IDs, and verify per-power memory isolation. Do not proceed until the exact supported CDK/IaC path and runtime APIs are validated.
 5. **Prompt and tool assembly** — port the rules layer, neutral persona template, override injection, dynamic pydip state rendering, and forced-tool contracts into Harness configuration.
 6. **State machine** — build phase by phase: negotiation rounds through Harness → orders + retry/degraded → adjudication → retreats/builds → spend check → win condition. Test each phase in isolation (Step Functions local testing / targeted executions) before chaining.
 7. **Cognito + API Gateway wiring.**
@@ -384,7 +386,7 @@ CDK wiring for a custom domain on both the SPA and the API:
 - Multiple map variants beyond `standard`.
 - Cross-account/multi-tenant concerns — this is a single-account internal demo.
 - **Data retention / TTL on `Games` and `Frames` items** — deliberately deferred, not an oversight. No cleanup mechanism ships in MVP; revisit with a DynamoDB native TTL attribute once retention becomes an actual concern rather than a hypothetical one.
-- AgentCore Gateway and Identity are deferred. Harness + Memory are MVP requirements; add Gateway only if the pydip/API tool boundary cannot be expressed safely without it.
+- AgentCore Gateway and Identity are deferred. Harness + Memory and the `send_message` / `submit_orders` inline intent tools are MVP requirements. Add Gateway when an agent-initiated, read-only `get_inbox` refresh or another safely scoped service tool becomes necessary.
 
 ---
 

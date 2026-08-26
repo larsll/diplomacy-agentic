@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { StageStack, StageStackProps } from "./stage-stack";
 
 export interface ApiStackProps extends StageStackProps {
+  readonly bundlePythonDependencies?: boolean;
   readonly defaultGameConfigParameter: ssm.IStringParameter;
   readonly gamesTable: dynamodb.ITable;
   readonly gameStateMachine: sfn.IStateMachine;
@@ -19,10 +20,16 @@ export class ApiStack extends StageStack {
   public constructor(scope: Construct, id: string, props: ApiStackProps) {
     super(scope, id, props);
 
-    const validationDependencies = new PythonLayerVersion(this, "ValidationDependencies", {
-      entry: join(__dirname, "../../api/layer"),
-      compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
-    });
+    const layerEntry = join(__dirname, "../../api/layer");
+    const validationDependencies = props.bundlePythonDependencies
+      ? new PythonLayerVersion(this, "ValidationDependencies", {
+          entry: layerEntry,
+          compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
+        })
+      : new lambda.LayerVersion(this, "ValidationDependencies", {
+          code: lambda.Code.fromAsset(layerEntry),
+          compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
+        });
     const createGame = new lambda.Function(this, "CreateGame", {
       runtime: lambda.Runtime.PYTHON_3_14,
       handler: "api.create_game.lambda_handler",

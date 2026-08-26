@@ -24,6 +24,7 @@ def merge_game_config(
     default_config = defaults or _read_json("default-game-config.json")
     resolved = _deep_merge(default_config, override or {})
     _validate(resolved)
+    _validate_deployment_models(default_config, resolved)
     return cast(dict[str, Any], resolved)
 
 
@@ -57,4 +58,19 @@ def _validate(config: Mapping[str, Any]) -> None:
     if invalid_powers:
         raise InvalidGameConfigError(
             f"Unknown provider/model selection for: {', '.join(sorted(invalid_powers))}"
+        )
+
+
+def _validate_deployment_models(
+    deployment_config: Mapping[str, Any], resolved_config: Mapping[str, Any]
+) -> None:
+    changed_powers = [
+        power
+        for power, selection in resolved_config["powers"].items()
+        if selection["provider"] != deployment_config["powers"][power]["provider"]
+        or selection["modelId"] != deployment_config["powers"][power]["modelId"]
+    ]
+    if changed_powers:
+        raise InvalidGameConfigError(
+            f"Model selection is configured at deployment for: {', '.join(sorted(changed_powers))}"
         )

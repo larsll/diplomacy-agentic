@@ -10,6 +10,7 @@ import { DeploymentStageName, StageStack } from "./stage-stack";
 import { WebStack } from "./web-stack";
 
 export interface AiDiplomacyStageProps extends StageProps {
+  readonly bundlePythonDependencies?: boolean;
   readonly env?: Environment;
   readonly stageName: DeploymentStageName;
 }
@@ -45,6 +46,7 @@ export class AiDiplomacyStage extends Stage {
       env: props.env,
       stackName: `AiDiplomacy-Api-${props.stageName}`,
       stageName: props.stageName,
+      bundlePythonDependencies: props.bundlePythonDependencies ?? true,
       defaultGameConfigParameter: dataStack.defaultGameConfigParameter,
       gamesTable: dataStack.gamesTable,
       gameStateMachine: orchestrationStack.gameStateMachine,

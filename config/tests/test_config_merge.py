@@ -24,6 +24,7 @@ def test_partial_override_is_deeply_merged_with_defaults() -> None:
         {"budget": {"maxSpendUsd": 0}},
         {"powers": {"ENGLAND": {"modelId": "missing-model"}}},
         {"powers": {"ENGLAND": {"provider": "bedrock-mantle"}}},
+        {"powers": {"ENGLAND": {"modelId": "amazon.nova-pro"}}},
     ],
 )
 def test_invalid_overrides_are_rejected(override: dict[str, object]) -> None:
