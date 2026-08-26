@@ -130,7 +130,8 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
           "",
           Match.arrayWith([
             Match.stringLikeRegexp(".*InitializeBoard.*\\$\\.gameState.*"),
-            Match.stringLikeRegexp('.*"action":"initialize".*'),
+            Match.stringLikeRegexp('.*"action":"initialize".*WriteInitialBoardState.*'),
+            Match.stringLikeRegexp(".*FRAME#00001.*BOARD_STATE.*"),
           ]),
         ],
       }),

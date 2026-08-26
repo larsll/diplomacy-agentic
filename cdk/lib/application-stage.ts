@@ -39,6 +39,7 @@ export class AiDiplomacyStage extends Stage {
       stackName: `AiDiplomacy-Orchestration-${props.stageName}`,
       stageName: props.stageName,
       engineFunction: engineStack.engineFunction,
+      framesTable: dataStack.framesTable,
     });
     const apiStack = new ApiStack(this, "Api", {
       env: props.env,

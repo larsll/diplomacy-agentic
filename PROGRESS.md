@@ -56,3 +56,6 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 - Next: commit the initialization phase, then persist the initial `BOARD_STATE` frame before adding negotiation and orders phases.
 - Deployment validation: deployed all six `dev` stacks to the bootstrapped `eu-central-1` account only; no `demo` stack was selected. CloudFormation created the data tables and SSM parameter, engine image Lambda, adapter Lambda, initialization state machine, and API Lambda successfully.
 - Live smoke validation: started one no-cost initialization-only Step Functions execution. It completed with `SUCCEEDED`, confirming the deployed state machine invoked the engine and returned an initial board state.
+- Added the `WriteInitialBoardState` phase after initialization. It conditionally writes `GAME#<gameId> / FRAME#00001` to Frames with type `BOARD_STATE`, the initialized phase, execution timestamp, and raw pydip state payload; future concurrent frame writes will use the planned atomic sequence counter.
+- Validation: `npm test` in `cdk` passes 10 assertions; CDK build, lint, format checks, and synthesis pass.
+- Next: commit initial frame persistence, then build negotiation and orders phases in Milestone 6.
