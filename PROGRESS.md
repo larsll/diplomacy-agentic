@@ -50,3 +50,6 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 - Validation: `pytest agents -q` passes 4 tests; Ruff lint/format and strict mypy pass for `agents`.
 - Review: no prompt is parsed as structured output; the existing forced-tool-use adapter boundary remains the sole structured-output path. No orchestration, AWS, or configuration-surface checklist items apply to this pure prompt-assembly slice.
 - Next: commit Milestone 5, then build the state machine phase by phase in Milestone 6.
+- Began Milestone 6 with the `InitializeBoard` phase: the state machine now invokes the image-based deterministic pydip Lambda with `action: initialize` and stores the returned board state at `$.gameState`.
+- Validation: `npm test --prefix cdk` passes 10 assertions; `pytest engine/tests -q` passes 18 tests; Ruff lint/format and strict mypy pass for `engine`; CDK build, lint, format checks, and synthesis pass.
+- Next: commit the initialization phase, then persist the initial `BOARD_STATE` frame before adding negotiation and orders phases.

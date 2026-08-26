@@ -21,7 +21,7 @@ describe.each(["dev", "demo"] as const)("%s application stage", (stageName) => {
       true,
     );
 
-    for (const stack of [stage.applicationStacks[1], stage.applicationStacks[5]]) {
+    for (const stack of [stage.applicationStacks[5]]) {
       expect(Template.fromStack(stack).toJSON().Resources ?? {}).toEqual({});
     }
   });
@@ -106,6 +106,34 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
           },
         ],
       },
+    });
+  });
+});
+
+describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stageName) => {
+  test("initializes the board through the deterministic engine", () => {
+    const app = new App();
+    const stage = new AiDiplomacyStage(app, stageName, {
+      env: { account: "111111111111", region: "eu-central-1" },
+      stageName,
+    });
+    const engineTemplate = Template.fromStack(stage.applicationStacks[1]);
+    const orchestrationTemplate = Template.fromStack(stage.applicationStacks[3]);
+
+    engineTemplate.resourceCountIs("AWS::Lambda::Function", 1);
+    engineTemplate.hasResourceProperties("AWS::Lambda::Function", {
+      PackageType: "Image",
+    });
+    orchestrationTemplate.hasResourceProperties("AWS::StepFunctions::StateMachine", {
+      DefinitionString: Match.objectLike({
+        "Fn::Join": [
+          "",
+          Match.arrayWith([
+            Match.stringLikeRegexp(".*InitializeBoard.*\\$\\.gameState.*"),
+            Match.stringLikeRegexp(".*:states:::lambda:invoke.*"),
+          ]),
+        ],
+      }),
     });
   });
 });

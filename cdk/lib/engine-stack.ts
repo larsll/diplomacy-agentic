@@ -1,9 +1,17 @@
+import * as lambda from "aws-cdk-lib/aws-lambda";
 import { Construct } from "constructs";
+import { join } from "node:path";
 
 import { StageStack, StageStackProps } from "./stage-stack";
 
 export class EngineStack extends StageStack {
+  public readonly engineFunction: lambda.DockerImageFunction;
+
   public constructor(scope: Construct, id: string, props: StageStackProps) {
     super(scope, id, props);
+
+    this.engineFunction = new lambda.DockerImageFunction(this, "Engine", {
+      code: lambda.DockerImageCode.fromImageAsset(join(__dirname, "../../engine")),
+    });
   }
 }
