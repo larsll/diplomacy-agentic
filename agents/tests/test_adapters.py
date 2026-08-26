@@ -3,7 +3,8 @@ from unittest.mock import Mock
 import pytest
 
 from agents.adapter_bedrock_runtime import invoke_agent as invoke_runtime_agent
-from agents.adapter_types import AgentMalformedOutputError
+from agents.adapter_types import AgentMalformedOutputError, AgentResponse
+from agents.handler import lambda_handler
 
 
 def test_adapter_forces_tool_use_and_returns_only_tool_calls() -> None:
@@ -65,3 +66,41 @@ def test_adapter_rejects_prose_without_a_forced_tool_call() -> None:
             timeout_s=30,
             client=client,
         )
+
+
+def test_handler_assembles_negotiation_prompt_and_selects_message_schema(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    invoke_agent = Mock(
+        return_value=AgentResponse(
+            tool_calls=[{"name": "send_message", "input": {"to": "ENGLAND"}}],
+            raw_usage={"input_tokens": 12, "output_tokens": 4},
+            latency_ms=35,
+        )
+    )
+    monkeypatch.setattr("agents.handler.invoke_runtime_agent", invoke_agent)
+
+    response = lambda_handler(
+        {
+            "action": "send_message",
+            "power": "FRANCE",
+            "provider": "bedrock",
+            "modelId": "anthropic.claude-sonnet-5",
+            "gameState": {
+                "map": "standard",
+                "phase": "1901-SPRING-MOVEMENT",
+                "units": [],
+                "supplyCenters": {},
+            },
+            "inbox": [{"from": "ENGLAND", "to": "FRANCE", "body": "Shall we ally?"}],
+            "publicPress": [],
+            "promptOverride": "Prefer concise messages.",
+            "timeoutSeconds": 30,
+        },
+        None,
+    )
+
+    assert response["tool_calls"][0]["name"] == "send_message"
+    assert invoke_agent.call_args.kwargs["tool_schema"]["name"] == "send_message"
+    assert "You are FRANCE." in invoke_agent.call_args.kwargs["system_prompt"]
+    assert "ENGLAND -> FRANCE: Shall we ally?" in invoke_agent.call_args.kwargs["user_content"]

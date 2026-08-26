@@ -59,3 +59,6 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 - Added the `WriteInitialBoardState` phase after initialization. It conditionally writes `GAME#<gameId> / FRAME#00001` to Frames with type `BOARD_STATE`, the initialized phase, execution timestamp, and raw pydip state payload; future concurrent frame writes will use the planned atomic sequence counter.
 - Validation: `npm test` in `cdk` passes 10 assertions; CDK build, lint, format checks, and synthesis pass.
 - Next: commit initial frame persistence, then build negotiation and orders phases in Milestone 6.
+- Added the orchestration-facing adapter event contract: callers provide game state, press context, resolved power config, and an action name; the adapter Lambda assembles prompts and loads the matching forced-tool schema itself.
+- Validation: `pytest agents -q` passes 5 tests; Ruff lint/format and strict mypy pass for `agents`.
+- Next: commit the adapter event contract, then wire its `send_message` action into the negotiation Map state.

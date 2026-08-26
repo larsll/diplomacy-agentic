@@ -6,7 +6,7 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from engine.map_render import render_dynamic_state, render_static_map
 
@@ -48,6 +48,15 @@ def assemble_prompt(
         ]
     )
     return AgentPrompt(system_prompt="\n\n".join(system_parts), user_content=user_content)
+
+
+def load_action_schema(action: str) -> dict[str, Any]:
+    """Return one forced-tool schema by its action name."""
+    schemas = json.loads(_read_asset("schema/actions.json"))
+    for schema in schemas:
+        if schema["name"] == action:
+            return cast(dict[str, Any], schema)
+    raise ValueError(f"Unsupported action: {action}")
 
 
 def _read_asset(relative_path: str) -> str:
