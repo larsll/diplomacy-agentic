@@ -23,6 +23,7 @@ The complete build specification and preserved design decisions are in `PLAN.md`
 - Merge and validate configuration once in the API layer before state-machine execution.
 - Treat degraded behavior and rules compliance as one reason-coded signal.
 - Extract messages and orders through forced tool use; never parse them from free text.
+- Use AgentCore Harness + private per-power AgentCore Memory for agent execution; keep Step Functions and pydip authoritative for game state and rules.
 - Strategic deception between agents is expected game behavior, not a safety failure.
 
 ## Approval required

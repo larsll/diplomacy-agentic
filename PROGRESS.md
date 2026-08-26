@@ -62,3 +62,7 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 - Added the orchestration-facing adapter event contract: callers provide game state, press context, resolved power config, and an action name; the adapter Lambda assembles prompts and loads the matching forced-tool schema itself.
 - Validation: `pytest agents -q` passes 5 tests; Ruff lint/format and strict mypy pass for `agents`.
 - Next: commit the adapter event contract, then wire its `send_message` action into the negotiation Map state.
+- Replanned the agent architecture after confirming the product goal is to evaluate AgentCore, not merely call Bedrock from Lambda. MVP now requires AgentCore Harness + private AgentCore Memory; Step Functions retains phase control and pydip remains the sole rules authority.
+- Decision: use Harness, the managed AgentCore loop, rather than Runtime as the primary execution layer. Retain the direct adapter and prompt code only as reusable reference/test material; do not add further direct-adapter Step Functions wiring.
+- Replanning blocker: CDK/Jest cannot currently write temporary asset/cache files under `/tmp` (`UNKNOWN` / OS error `-122`), so the cleanup validation must be rerun after the workspace temporary-storage issue is resolved.
+- Next: commit the architecture replan, then run an AgentCore Harness + Memory sandbox and IaC capability spike before resuming negotiation orchestration.

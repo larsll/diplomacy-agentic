@@ -1,8 +1,8 @@
 # AI Diplomacy Demo — Implementation Plan
 
-**Purpose:** A demo where 7 LLM agents (one per Great Power) play the board game Diplomacy through free-form negotiation, mediated by an orchestrator, with a deterministic engine handling order adjudication. The MVP compares standard Amazon Bedrock models, not a research-grade Diplomacy AI.
+**Purpose:** A demo where 7 managed AI agents (one per Great Power) play the board game Diplomacy through free-form negotiation, mediated by an orchestrator, with a deterministic engine handling order adjudication. The MVP evaluates Amazon Bedrock AgentCore Harness and private AgentCore Memory while comparing standard Amazon Bedrock models; it is not a research-grade Diplomacy AI.
 
-**Stack:** AWS CDK (TypeScript), Step Functions, Lambda, DynamoDB, Cognito, API Gateway, Amazon Bedrock (`bedrock-runtime`), `pydip` for adjudication, Cloudscape for the UI.
+**Stack:** AWS CDK (TypeScript), Step Functions, Lambda, DynamoDB, Cognito, API Gateway, Amazon Bedrock AgentCore Harness + Memory, Amazon Bedrock models, `pydip` for adjudication, Cloudscape for the UI.
 
 **Region:** `eu-central-1`.
 
@@ -29,9 +29,9 @@ A single **Step Functions state machine** drives one game from start to resoluti
                           ┌────────────────────────────┼─────────────────┐
                           ▼                            ▼                 ▼
                   ┌───────────────┐          ┌──────────────────┐ ┌─────────────┐
-                  │ Model Adapter │          │  pydip engine     │ │ DynamoDB    │
-                  │ Lambda(s)     │          │  Lambda (tool)    │ │ (frames,    │
-                  │ (Bedrock)     │          │                   │ │ config,     │
+                  │ AgentCore     │          │  pydip engine     │ │ DynamoDB    │
+                  │ Harness +     │          │  Lambda (tool)    │ │ (frames,    │
+                  │ Memory        │          │                   │ │ config,     │
                   └───────────────┘          └──────────────────┘ │ spend)      │
                                                                    └─────────────┘
 ```
@@ -55,7 +55,7 @@ ai-diplomacy/
 │   ├── lib/
 │   │   ├── data-stack.ts          # DynamoDB tables, SSM params
 │   │   ├── engine-stack.ts        # pydip Lambda (container image)
-│   │   ├── agent-stack.ts         # model adapter Lambdas
+│   │   ├── agent-stack.ts         # AgentCore Harness + Memory resources
 │   │   ├── orchestration-stack.ts # Step Functions state machine
 │   │   ├── api-stack.ts           # API Gateway + Lambdas + Cognito
 │   │   ├── web-stack.ts           # S3 + CloudFront for Cloudscape SPA
@@ -69,8 +69,8 @@ ai-diplomacy/
 │   └── tests/
 │       ├── test_datc_cases.py     # Level 0 — includes the fork's own inherited DATC suite, run first
 │       └── test_map_render.py     # Level 0, snapshot tests
-├── agents/                        # model adapter Lambda(s)
-│   ├── adapter_bedrock_runtime.py
+├── agents/                        # Harness prompts, tool contracts, and test helpers
+│   ├── adapter_bedrock_runtime.py # retained as a local/reference adapter, not MVP execution
 │   ├── prompts/
 │   │   ├── rules_layer.md         # shared, static
 │   │   └── persona_template.md    # neutral, per-power fill-in
@@ -224,7 +224,7 @@ Two layers, assembled per agent call:
 
 **Dynamic content** (assembled fresh every call, not in the system prompt): current round's inbox, prior public press, `render_dynamic_state()` output. Goes in the user turn, not the system prompt, so the system prompt stays cacheable.
 
-**Structured output — enforced, not requested.** Use Bedrock Converse `toolConfig` (forced tool-use) for both the `submit_orders` and `send_message` actions. A malformed tool call is a distinct, catchable exception — not something to regex out of prose.
+**Structured output — enforced, not requested.** Configure the AgentCore Harness with the `submit_orders` and `send_message` tools for every turn and require the appropriate action. A malformed tool call is a distinct, catchable failure — not something to regex out of prose.
 
 ### 5.1 Guardrails — tuned for negotiation, not generic content moderation
 
@@ -239,24 +239,31 @@ Apply a Bedrock Guardrail to the `send_message` content specifically (agent-to-a
 
 ---
 
-## 6. Model Adapter Layer
+## 6. AgentCore Harness and Memory
 
-The MVP uses one adapter Lambda for the standard Bedrock catalog (Claude and Nova) through the `bedrock-runtime` Converse API. It exposes this interface to the orchestrator:
+The MVP uses **AgentCore Harness** as the managed agent loop. Step Functions invokes one Harness turn per power decision, supplying the selected standard Bedrock model, neutral system prompt, dynamic board/press context, and the one required tool action. Harness owns the agent loop, tool execution protocol, and session context; Step Functions owns game-phase sequencing and all business decisions.
 
-```python
-def invoke_agent(power: str, model_id: str, provider: str, system_prompt: str,
-                  user_content: str, tool_schema: dict, timeout_s: int) -> AgentResponse
-```
+**Private memory is mandatory.** Create one AgentCore Memory store with strict per-power namespaces:
 
-`AgentResponse` = `{ tool_calls, raw_usage: {input_tokens, output_tokens}, latency_ms }` or raises `AgentTimeoutError` / `AgentMalformedOutputError`.
+- `actorId = GAME#<gameId>#POWER#<power>` isolates a power's memory from every other power.
+- `sessionId = GAME#<gameId>` groups its turns within one game.
+- Short-term memory retains the turn transcript for that power: prompt context, tool action, and returned tool payload.
+- Long-term memory retains explicit strategy summaries, commitments, risks, and observations across sessions. It must never contain hidden chain-of-thought; agents write concise, intentional strategic notes instead.
+- The Harness receives only its own memory namespace plus public board state and public press. It never receives another power's private press, transcript, or strategy memory.
+
+The current direct `bedrock-runtime` adapter and prompt builder remain useful reference/test code while the Harness interface is evaluated, but are not the MVP execution path. Do not add further Step Functions wiring to that Lambda.
+
+**Tool authority:** Harness tools may request messages and candidate orders, but cannot adjudicate. A controlled pydip Lambda remains the only order-validation and adjudication authority. Harness also does not receive direct DynamoDB write access; Step Functions or dedicated application handlers persist frames and game status.
+
+**Observability:** attach AgentCore tracing to Harness invocations for debugging and evaluation. Keep traces and private memory separate from replay data. The replay UI reads only explicit `Frames` records.
 
 Model catalog (`config/model-catalog.json`) is hardcoded — a curated list of `{provider, modelId, displayName, inputPricePer1k, outputPricePer1k}`. This feeds both the Cloudscape "New Game" model picker and the spend-tracking table. No live `ListFoundationModels` calls — avoids mid-demo surprises from an unavailable model.
 
-**IAM scoping generated from the catalog, not hand-maintained.** The adapter Lambdas' execution role needs `bedrock:InvokeModel` / `bedrock:InvokeModelWithResponseStream` resource ARNs covering every `modelId` actually present in `model-catalog.json` — write a small CDK-time step that reads the catalog JSON and generates the IAM statement's resource list from it, rather than hand-writing/maintaining a separate ARN list that will silently drift the first time someone adds a model to the catalog without updating IAM. A `cdk-nag` finding here (overly broad `bedrock:*` resource) is a signal this generation step is missing, not something to suppress.
+**IAM scoping generated from the catalog, not hand-maintained.** The Harness execution configuration must authorize only the `modelId` values present in `model-catalog.json`, plus the narrowly scoped AgentCore Memory access required by its per-power namespace. The CDK implementation must derive model permissions from the catalog instead of maintaining a drift-prone second list. A `cdk-nag` finding for broad model access is a signal this generation step is missing, not something to suppress.
 
 **Prerequisite, not code — do this before first deploy:** Bedrock model access is opt-in per account/region/model. Every model in the catalog must be explicitly granted access (console or `PutModelInvocationLoggingConfiguration`-adjacent access request flow) for `eu-central-1` before anything will invoke — this doesn't surface as a CDK/deploy-time error, it surfaces as `AccessDeniedException` at runtime, which is a bad way to discover it mid-demo. Worth a short checklist item in the repo README, and ideally a one-time verification script that calls each catalog model with a trivial prompt and reports which ones 403.
 
-**Known tool-use reliability considerations across the catalog** — worth capturing here since you'll be discovering the specifics empirically via the Level 2 fixture-capture step (§13):
+**Known tool-use reliability considerations across the catalog** — capture them through Harness conformance fixtures in Level 2 (§13):
 - Anthropic Claude and Amazon Nova have the most mature, well-tested forced tool-use support on Bedrock — treat these as the reliability baseline.
 - Meta Llama (3.1+) and Mistral Large support function calling but have historically been less consistent with strict schema adherence than Claude/Nova, particularly under forced (not just offered) tool-use.
 - Mantle support is deferred from MVP. Add it only when the AWS SDK publishes a compatible service model, after per-model forced-tool-use conformance tests pass.
@@ -274,11 +281,11 @@ High-level flow, one iteration per season/phase:
 ```
 StartGame (init board via pydip, write initial BOARD_STATE frame)
   → Loop over phases [1901-SPRING, 1901-FALL, 1902-SPRING, ...] until game-end condition:
-      → NegotiationRounds (Map state, up to $.timing.maxNegotiationRounds):
-          → Round N: Map over 7 powers (concurrent) → invoke_agent → write MESSAGE frames
+        → NegotiationRounds (Map state, up to $.timing.maxNegotiationRounds):
+          → Round N: Map over 7 powers (concurrent) → invoke AgentCore Harness → write MESSAGE frames
           → Choice: all powers signaled ready OR round == maxNegotiationRounds → exit loop
       → OrdersPhase: Map over 7 powers (concurrent):
-          → invoke_agent (submit_orders, forced tool-use)
+          → invoke AgentCore Harness (submit_orders, forced tool-use)
           → Validate order against engine
           → Choice: valid → accept | invalid → retry (up to $.timing.orderRetryLimit) → still invalid → DEGRADED_EVENT + fallback HOLD
           → Catch: AgentTimeoutError → DEGRADED_EVENT (reason=TIMEOUT) + fallback HOLD
@@ -305,7 +312,7 @@ A lightweight additional model call after each `AdjudicateOrders` step: given th
 Implementation notes:
 - Use **JSONata** expressions against `$states.input` / `$states.result` for all Choice/Map conditions — this is what makes the timing config genuinely data-driven instead of hardcoded into the ASL.
 - Every model-invoking Task state gets both a `Retry` block (throttling, §7.1) and a `Catch` for `AgentTimeoutError`/`AgentMalformedOutputError` routing to the degraded-event + hold path, plus a `TimeoutSeconds` set from `$.timing.modelCallTimeoutSeconds`.
-- Spend tracking: each `invoke_agent` Task's Lambda writes its own token usage back to `Games.totalSpendUsd` via atomic `UpdateItem` (`ADD totalSpendUsd :cost`) immediately after the call, using the static pricing table — don't defer this to end-of-round, so the budget check is always reading a current number.
+- Spend tracking: the Harness-invocation accounting handler writes token usage back to `Games.totalSpendUsd` via atomic `UpdateItem` (`ADD totalSpendUsd :cost`) immediately after each agent turn, using the static pricing table — don't defer this to end-of-round, so the budget check is always reading a current number.
 - Frame sequence numbers: maintain a simple atomic counter item (`GAME#<id>` / `SEQ`) in the `Games` table, incremented via `UpdateItem` by whichever Lambda writes a frame — guarantees strictly ordered `FRAME#NNNNN` keys even with concurrent writes from the Map states.
 - **Abort control:** expose `StopExecution` via a small API Lambda (`POST /games/{gameId}/abort`, §8) and a corresponding button in the Cloudscape Replay/live-status view, so a misbehaving or runaway game can be killed manually during a live demo rather than waiting it out. On abort, write a final `ABORTED` frame so the transcript reflects it was a manual stop, not a natural game end.
 
@@ -359,9 +366,9 @@ CDK wiring for a custom domain on both the SPA and the API:
 1. **Engine fork, port, and validation** — fork `taparkins/pydip` into `engine/vendor/pydip/`, run its inherited pytest/DATC suite under Python 3.14 to scope the actual porting work, fix what's found, then extend with the wrapper (`adjudicator.py`, `map_render.py`) and additional DATC smoke tests — standalone, no AWS yet.
 2. **CDK skeleton** — empty stacks (`data-stack`, `engine-stack`, `agent-stack`, `orchestration-stack`, `api-stack`, `web-stack`), deployable end-to-end with placeholder Lambdas, to prove the plumbing before adding logic.
 3. **Data layer** — `Games`/`Frames` tables, `model-catalog.json`, `default-game-config.json`, JSON Schema validation, `create_game` Lambda (merge + validate + `StartExecution` against a stub state machine).
-4. **Model adapters** — standard Bedrock path, forced tool-use schema, unit-tested against each configured model with a trivial prompt before wiring into the state machine. Mantle support is future work.
-5. **Prompt assembly** — rules layer + persona template + override injection, dynamic state rendering from `pydip`.
-6. **State machine** — build phase by phase: negotiation rounds → orders + retry/degraded → adjudication → retreats/builds → spend check → win condition. Test each phase in isolation (Step Functions local testing / targeted executions) before chaining.
+4. **AgentCore foundation** — prove AgentCore Harness + Memory in a sandbox: create the Harness configuration from one curated model, create a private memory store, invoke a forced tool action, and verify per-power memory isolation. Do not proceed until the exact supported CDK/IaC path and runtime APIs are validated.
+5. **Prompt and tool assembly** — port the rules layer, neutral persona template, override injection, dynamic pydip state rendering, and forced-tool contracts into Harness configuration.
+6. **State machine** — build phase by phase: negotiation rounds through Harness → orders + retry/degraded → adjudication → retreats/builds → spend check → win condition. Test each phase in isolation (Step Functions local testing / targeted executions) before chaining.
 7. **Cognito + API Gateway wiring.**
 8. **Cloudscape SPA** — New Game form first (unblocks manual end-to-end testing), then Replay, then Scoreboard.
 9. **End-to-end run** — one full game, small negotiation-round cap, cheap models, to validate the whole pipeline before scaling up model variety/rounds.
@@ -377,6 +384,7 @@ CDK wiring for a custom domain on both the SPA and the API:
 - Multiple map variants beyond `standard`.
 - Cross-account/multi-tenant concerns — this is a single-account internal demo.
 - **Data retention / TTL on `Games` and `Frames` items** — deliberately deferred, not an oversight. No cleanup mechanism ships in MVP; revisit with a DynamoDB native TTL attribute once retention becomes an actual concern rather than a hypothetical one.
+- AgentCore Gateway and Identity are deferred. Harness + Memory are MVP requirements; add Gateway only if the pydip/API tool boundary cannot be expressed safely without it.
 
 ---
 
@@ -395,9 +403,9 @@ Layered pyramid, heaviest at the bottom. The layering exists because the system 
 - `cdk/test/` — `aws-cdk-lib/assertions` (`Template.fromStack(...)`) against synthesized CloudFormation: table key schemas, IAM least-privilege, presence of `Catch` blocks on Task states. Runs as part of `cdk synth`, catches infra regressions before any real deploy.
 - `orchestration/tests/test_statemachine_flow.py` — **AWS Step Functions Local** (Docker image `amazon/aws-stepfunctions-local`) running the real ASL with `mock-config.json` supplying canned/sequenced Task responses (e.g. two validation failures then a success) to deterministically exercise the retry → degraded-event → hold path and the budget Choice branch. Needs Docker, not AWS credentials.
 
-**Level 2 — model adapters, deterministic via recorded fixtures. Run on every commit.**
-- `agents/tests/fixtures/` — a small cassette library of real captured responses per provider family (successful tool call, malformed tool call, timeout), captured once from a live run and replayed forever after.
-- `agents/tests/test_adapters.py` — injects the fixtures through the adapter's `invoke_agent(...)` interface. This is the only reliable way to unit-test the retry-then-degrade logic on demand, since a live model can't be told to misbehave to order.
+**Level 2 — AgentCore Harness and Memory, deterministic where possible. Run on every commit.**
+- `agents/tests/fixtures/` — Harness request/response fixtures for successful tool calls, malformed tool calls, timeouts, and private-memory isolation.
+- `agents/tests/test_adapters.py` — validates the reusable prompt/tool contract. AgentCore sandbox integration tests verify Harness tool invocation and that one power cannot retrieve another power's memory.
 
 **Level 3 — live smoke test. NOT run on every commit — manual or scheduled only.**
 - `scripts/smoke-test.sh` — one real deployed execution against a dev/sandbox stage: cheapest catalog models, `maxNegotiationRounds: 1`, a small `maxSpendUsd` cap. Asserts the resulting `Frames` sequence is structurally sane end-to-end (frame types in order, a `GAME_END` frame exists). Costs real money; gated in a separate, non-default CI job.
@@ -495,6 +503,7 @@ This turns code review into something checkable rather than purely a matter of t
 - Config merge/validation happens **once, in the API layer**, before the state machine starts — the state machine consumes a fully-resolved config and never merges anything mid-execution.
 - "Degraded" and "rules-compliant" are the **same underlying signal** (reason-coded), not two separate metrics.
 - Orders and messages are extracted via **forced tool-use**, never parsed from free text.
+- AgentCore Harness + Memory are the MVP agent execution and persistence layer. Memory is private by `gameId` and power; `pydip`, Step Functions state, and replay frames remain authoritative game records.
 - **Deception between agents is the game, not a bug.** An agent bluffing, misleading, or breaking a stated commitment to another agent is expected, in-fiction behavior central to Diplomacy — it must never be treated as a prompt-injection vulnerability, a safety failure, or something to "fix" via prompt tuning. The Guardrail in §5.1 and the degraded-event logic in §7.1 exist to catch tone/format/rules problems, not strategic dishonesty between powers.
 
 ---
