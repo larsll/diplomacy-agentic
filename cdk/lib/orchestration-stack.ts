@@ -18,6 +18,7 @@ export class OrchestrationStack extends StageStack {
     const initializeBoard = new sfnTasks.LambdaInvoke(this, "InitializeBoard", {
       lambdaFunction: props.engineFunction,
       payload: sfn.TaskInput.fromObject({ action: "initialize" }),
+      payloadResponseOnly: true,
       resultPath: "$.gameState",
     });
     this.gameStateMachine = new sfn.StateMachine(this, "GameStateMachine", {
