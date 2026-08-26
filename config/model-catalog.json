@@ -1,0 +1,9 @@
+[
+  {"provider": "bedrock", "modelId": "anthropic.claude-sonnet-5", "displayName": "Claude Sonnet 5", "inputPricePer1k": 0.003, "outputPricePer1k": 0.015},
+  {"provider": "bedrock", "modelId": "anthropic.claude-haiku-4-5", "displayName": "Claude Haiku 4.5", "inputPricePer1k": 0.001, "outputPricePer1k": 0.005},
+  {"provider": "bedrock", "modelId": "amazon.nova-pro", "displayName": "Amazon Nova Pro", "inputPricePer1k": 0.0008, "outputPricePer1k": 0.0032},
+  {"provider": "bedrock-mantle", "modelId": "qwen.qwen3-32b", "displayName": "Qwen3 32B", "inputPricePer1k": 0.0003, "outputPricePer1k": 0.0006},
+  {"provider": "bedrock-mantle", "modelId": "deepseek.v3.2", "displayName": "DeepSeek V3.2", "inputPricePer1k": 0.0003, "outputPricePer1k": 0.0009},
+  {"provider": "bedrock-mantle", "modelId": "zai.glm-4.7", "displayName": "GLM 4.7", "inputPricePer1k": 0.0004, "outputPricePer1k": 0.0012},
+  {"provider": "bedrock-mantle", "modelId": "moonshotai.kimi-k2.5", "displayName": "Kimi K2.5", "inputPricePer1k": 0.0005, "outputPricePer1k": 0.0015}
+]

@@ -34,3 +34,9 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 - Next: review and commit Milestone 2 before adding data-layer resources in Milestone 3.
 - Explicitly included Node and Jest ambient types in the CDK TypeScript project so editor diagnostics resolve Jest globals such as `describe`, `test`, and `expect` consistently.
 - Validation: `npm run build --prefix cdk` passes after the type-configuration change.
+- Completed Milestone 3 data layer: added protected on-demand `Games` and `Frames` DynamoDB tables plus a stage-scoped SSM default game-config parameter.
+- Added the curated model catalog, default configuration, JSON Schema validation, and deep merge; configuration is resolved and validated once at the API boundary before orchestration starts.
+- Added a Python 3.14 `create_game` Lambda and stub Step Functions workflow. The handler persists the `META` record before `StartExecution`, returns a catalog-priced pre-flight cost range and budget warning, and receives least-privilege DynamoDB, SSM, and Step Functions grants.
+- Validation: `pytest api config -q` passes 6 tests; Ruff lint/format and strict mypy pass for `api` and `config`; CDK tests pass 6 assertions; CDK build, lint, format checks, and synthesis pass; `git diff --check` passes.
+- Review: no applicable correctness, orchestration, configuration, AWS/security, or validation blockers under `docs/checklists/code-review.md`. Model invocation, retries, and terminal frame behavior remain deferred to later milestones; this state machine is intentionally a stub.
+- Next: commit Milestone 3, then begin model adapters in Milestone 4.

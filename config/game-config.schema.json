@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["map", "powers", "timing", "budget", "promptVersion"],
+  "properties": {
+    "map": {"const": "standard"},
+    "powers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["AUSTRIA", "ENGLAND", "FRANCE", "GERMANY", "ITALY", "RUSSIA", "TURKEY"],
+      "properties": {
+        "AUSTRIA": {"$ref": "#/$defs/power"}, "ENGLAND": {"$ref": "#/$defs/power"},
+        "FRANCE": {"$ref": "#/$defs/power"}, "GERMANY": {"$ref": "#/$defs/power"},
+        "ITALY": {"$ref": "#/$defs/power"}, "RUSSIA": {"$ref": "#/$defs/power"},
+        "TURKEY": {"$ref": "#/$defs/power"}
+      }
+    },
+    "timing": {"type": "object", "additionalProperties": false, "required": ["maxNegotiationRounds", "maxMessagesPerAgentPerRound", "orderRetryLimit", "modelCallTimeoutSeconds", "negotiateOnRetreatsAndBuilds"], "properties": {"maxNegotiationRounds": {"type": "integer", "minimum": 1, "maximum": 10}, "maxMessagesPerAgentPerRound": {"type": "integer", "minimum": 1, "maximum": 10}, "orderRetryLimit": {"type": "integer", "minimum": 0, "maximum": 5}, "modelCallTimeoutSeconds": {"type": "integer", "minimum": 1}, "negotiateOnRetreatsAndBuilds": {"type": "boolean"}}},
+    "budget": {"type": "object", "additionalProperties": false, "required": ["maxSpendUsd"], "properties": {"maxSpendUsd": {"type": "number", "exclusiveMinimum": 0}}},
+    "promptVersion": {"type": "string", "minLength": 1}
+  },
+  "$defs": {"power": {"type": "object", "additionalProperties": false, "required": ["provider", "modelId", "promptOverride"], "properties": {"provider": {"enum": ["bedrock", "bedrock-mantle"]}, "modelId": {"type": "string", "minLength": 1}, "promptOverride": {"type": ["string", "null"]}}}}
+}

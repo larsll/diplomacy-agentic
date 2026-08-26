@@ -6,7 +6,7 @@ import { ApiStack } from "./api-stack";
 import { DataStack } from "./data-stack";
 import { EngineStack } from "./engine-stack";
 import { OrchestrationStack } from "./orchestration-stack";
-import { DeploymentStageName, StageStack, StageStackProps } from "./stage-stack";
+import { DeploymentStageName, StageStack } from "./stage-stack";
 import { WebStack } from "./web-stack";
 
 export interface AiDiplomacyStageProps extends StageProps {
@@ -14,29 +14,51 @@ export interface AiDiplomacyStageProps extends StageProps {
   readonly stageName: DeploymentStageName;
 }
 
-type StackConstructor = new (scope: Construct, id: string, props: StageStackProps) => StageStack;
-
-const STACKS: ReadonlyArray<readonly [string, StackConstructor]> = [
-  ["Data", DataStack],
-  ["Engine", EngineStack],
-  ["Agent", AgentStack],
-  ["Orchestration", OrchestrationStack],
-  ["Api", ApiStack],
-  ["Web", WebStack],
-];
-
 export class AiDiplomacyStage extends Stage {
   public readonly applicationStacks: readonly StageStack[];
 
   public constructor(scope: Construct, id: string, props: AiDiplomacyStageProps) {
     super(scope, id, props);
-    this.applicationStacks = STACKS.map(
-      ([name, StackType]) =>
-        new StackType(this, name, {
-          env: props.env,
-          stackName: `AiDiplomacy-${name}-${props.stageName}`,
-          stageName: props.stageName,
-        }),
-    );
+    const dataStack = new DataStack(this, "Data", {
+      env: props.env,
+      stackName: `AiDiplomacy-Data-${props.stageName}`,
+      stageName: props.stageName,
+    });
+    const engineStack = new EngineStack(this, "Engine", {
+      env: props.env,
+      stackName: `AiDiplomacy-Engine-${props.stageName}`,
+      stageName: props.stageName,
+    });
+    const agentStack = new AgentStack(this, "Agent", {
+      env: props.env,
+      stackName: `AiDiplomacy-Agent-${props.stageName}`,
+      stageName: props.stageName,
+    });
+    const orchestrationStack = new OrchestrationStack(this, "Orchestration", {
+      env: props.env,
+      stackName: `AiDiplomacy-Orchestration-${props.stageName}`,
+      stageName: props.stageName,
+    });
+    const apiStack = new ApiStack(this, "Api", {
+      env: props.env,
+      stackName: `AiDiplomacy-Api-${props.stageName}`,
+      stageName: props.stageName,
+      defaultGameConfigParameter: dataStack.defaultGameConfigParameter,
+      gamesTable: dataStack.gamesTable,
+      gameStateMachine: orchestrationStack.gameStateMachine,
+    });
+    const webStack = new WebStack(this, "Web", {
+      env: props.env,
+      stackName: `AiDiplomacy-Web-${props.stageName}`,
+      stageName: props.stageName,
+    });
+    this.applicationStacks = [
+      dataStack,
+      engineStack,
+      agentStack,
+      orchestrationStack,
+      apiStack,
+      webStack,
+    ];
   }
 }

@@ -21,8 +21,57 @@ describe.each(["dev", "demo"] as const)("%s application stage", (stageName) => {
       true,
     );
 
-    for (const stack of stage.applicationStacks) {
+    for (const stack of [
+      stage.applicationStacks[1],
+      stage.applicationStacks[2],
+      stage.applicationStacks[5],
+    ]) {
       expect(Template.fromStack(stack).toJSON().Resources ?? {}).toEqual({});
     }
+  });
+});
+
+describe.each(["dev", "demo"] as const)("%s data stack", (stageName) => {
+  test("stores games and replay frames in on-demand composite-key tables", () => {
+    const app = new App();
+    const stage = new AiDiplomacyStage(app, stageName, {
+      env: { account: "111111111111", region: "eu-central-1" },
+      stageName,
+    });
+    const template = Template.fromStack(stage.applicationStacks[0]);
+
+    template.resourceCountIs("AWS::DynamoDB::Table", 2);
+    template.resourceCountIs("AWS::SSM::Parameter", 1);
+    template.hasResourceProperties("AWS::DynamoDB::Table", {
+      BillingMode: "PAY_PER_REQUEST",
+      KeySchema: [
+        { AttributeName: "PK", KeyType: "HASH" },
+        { AttributeName: "SK", KeyType: "RANGE" },
+      ],
+      AttributeDefinitions: [
+        { AttributeName: "PK", AttributeType: "S" },
+        { AttributeName: "SK", AttributeType: "S" },
+      ],
+    });
+  });
+});
+
+describe.each(["dev", "demo"] as const)("%s game creation infrastructure", (stageName) => {
+  test("starts games through a stub state machine", () => {
+    const app = new App();
+    const stage = new AiDiplomacyStage(app, stageName, {
+      env: { account: "111111111111", region: "eu-central-1" },
+      stageName,
+    });
+
+    const orchestrationTemplate = Template.fromStack(stage.applicationStacks[3]);
+    const apiTemplate = Template.fromStack(stage.applicationStacks[4]);
+
+    orchestrationTemplate.resourceCountIs("AWS::StepFunctions::StateMachine", 1);
+    apiTemplate.resourceCountIs("AWS::Lambda::Function", 1);
+    apiTemplate.hasResourceProperties("AWS::Lambda::Function", {
+      Handler: "api.create_game.lambda_handler",
+      Runtime: "python3.14",
+    });
   });
 });

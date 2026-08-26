@@ -1,0 +1,21 @@
+{
+  "map": "standard",
+  "powers": {
+    "AUSTRIA": {"provider": "bedrock-mantle", "modelId": "zai.glm-4.7", "promptOverride": null},
+    "ENGLAND": {"provider": "bedrock", "modelId": "anthropic.claude-sonnet-5", "promptOverride": null},
+    "FRANCE": {"provider": "bedrock-mantle", "modelId": "qwen.qwen3-32b", "promptOverride": null},
+    "GERMANY": {"provider": "bedrock-mantle", "modelId": "deepseek.v3.2", "promptOverride": null},
+    "ITALY": {"provider": "bedrock", "modelId": "amazon.nova-pro", "promptOverride": null},
+    "RUSSIA": {"provider": "bedrock", "modelId": "anthropic.claude-haiku-4-5", "promptOverride": null},
+    "TURKEY": {"provider": "bedrock-mantle", "modelId": "moonshotai.kimi-k2.5", "promptOverride": null}
+  },
+  "timing": {
+    "maxNegotiationRounds": 4,
+    "maxMessagesPerAgentPerRound": 3,
+    "orderRetryLimit": 2,
+    "modelCallTimeoutSeconds": 30,
+    "negotiateOnRetreatsAndBuilds": false
+  },
+  "budget": {"maxSpendUsd": 5.0},
+  "promptVersion": "v1"
+}
