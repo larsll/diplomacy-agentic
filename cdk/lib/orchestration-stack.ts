@@ -233,7 +233,7 @@ export class OrchestrationStack extends StageStack {
         "gameId.$": "$.gameId",
         "gameState.$": "$.gameState",
         "config.$": "$.config",
-        attempt: 0,
+        attemptState: { attempt: 0 },
       },
       maxConcurrency: 7,
       resultPath: "$.orderResults",
@@ -359,10 +359,9 @@ export class OrchestrationStack extends StageStack {
       .when(hasSubmitOrdersCall, extractOrders)
       .otherwise(markMissingSubmitOrders);
     const incrementOrderAttempt = new sfn.Pass(this, "IncrementOrderAttempt", {
-      parameters: { "attempt.$": "States.MathAdd($.attempt, 1)" },
-      resultPath: "$.attempt",
+      parameters: { "attempt.$": "States.MathAdd($.attemptState.attempt, 1)" },
+      resultPath: "$.attemptState",
     });
-    markMissingSubmitOrders.next(incrementOrderAttempt);
     const chooseOrdersFallback = new sfn.Choice(this, "ChooseOrdersFallback")
       .when(
         sfn.Condition.stringEquals("$.error.Error", "MissingSubmitOrders"),
@@ -371,7 +370,10 @@ export class OrchestrationStack extends StageStack {
       .otherwise(writeOrdersIllegal);
     const evaluateOrderRetry = new sfn.Choice(this, "EvaluateOrderRetry")
       .when(
-        sfn.Condition.numberLessThanJsonPath("$.attempt", "$.config.timing.orderRetryLimit"),
+        sfn.Condition.numberLessThanEqualsJsonPath(
+          "$.attemptState.attempt",
+          "$.config.timing.orderRetryLimit",
+        ),
         retryOrdersHarness,
       )
       .otherwise(chooseOrdersFallback);
@@ -380,6 +382,7 @@ export class OrchestrationStack extends StageStack {
       resultPath: "$.error",
     });
     incrementOrderAttempt.next(evaluateOrderRetry);
+    markMissingSubmitOrders.next(incrementOrderAttempt);
     extractOrders.next(validateOrders);
     validateOrders.next(writeOrderSubmitted).next(markOrdersAccepted);
     retryOrdersHarness.next(checkSubmitOrdersCall);

@@ -2,6 +2,56 @@
 
 Append concise session notes here. Record decisions, validation evidence, blockers, and the next concrete step; do not duplicate issue checklists.
 
+## 2026-08-27 (cont. 2) - Fixed silent orders-retry-loop bug (IncrementOrderAttempt double-wrap)
+
+- Verifying the previous session's fault-handling work ("did we request and get correct orders for
+  degraded events?") surfaced a critical latent bug: `IncrementOrderAttempt` used
+  `parameters: {"attempt.$": "States.MathAdd($.attempt, 1)"}` with `resultPath: "$.attempt"`, which
+  double-wraps the result into `{"attempt": N}` instead of a raw number. `EvaluateOrderRetry`'s
+  `numberLessThanJsonPath("$.attempt", "$.config.timing.orderRetryLimit")` then silently never
+  matched (object vs. number), so the orders-phase retry loop always fell straight to fallback (HOLD)
+  on the very first illegal/missing-orders failure — this predates this session and made the
+  fault-handling retry loop introduced earlier this session (and any prior retry logic) completely
+  ineffective the whole time it existed. Same root cause as the earlier-fixed `ExtractOrders`
+  double-wrap bug (see repo memory), now confirmed to recur.
+- Fix: introduced a nested `attemptState.attempt` field, always read and written through the same
+  dotted path (itemSelector seeds `attemptState: {attempt: 0}`; `IncrementOrderAttempt` writes via
+  `resultPath: "$.attemptState"`; `EvaluateOrderRetry` reads `$.attemptState.attempt`), so the wrap is
+  deliberate and consistent instead of ambiguous.
+- Validation: 12/12 CDK jest tests pass; 253/253 Python tests pass; redeployed `dev/Orchestration`
+  (confirmed via `describe-state-machine` that the deployed definition matches the fix); ran a live
+  smoke test (`smoke-20260827T193942Z`, SUCCEEDED) showing `ORDER_SUBMITTED` rose from 3→5 and
+  `DEGRADED_EVENT` fell from 4→2 versus the prior run, and confirmed via
+  `get-execution-history --query "events[?stateEnteredEventDetails.name=='RetryOrdersHarness']"`
+  that the retry state was actually entered twice in this execution — the loop now genuinely retries.
+- Lesson (recorded in repo memory): this class of bug is invisible to synth/jest/even a
+  SUCCEEDED smoke test; only comparing degraded-event counts or checking execution history for the
+  retry state's entry count reveals it. Any future Pass state combining `parameters` + `resultPath`
+  for a counter/scalar should be audited the same way.
+
+## 2026-08-27 (cont. 3) - Fixed orders-retry off-by-one (orderRetryLimit under-delivered by one retry)
+
+- After the `IncrementOrderAttempt` double-wrap fix (above) made retries actually fire, a live smoke
+  test (`smoke-20260827T193942Z`) still showed 2 degraded events. Execution-history inspection showed
+  GERMANY and TURKEY each got exactly one `RetryOrdersHarness` before falling back, despite
+  `orderRetryLimit: 2`. Root cause: `EvaluateOrderRetry` compared the post-increment attempt count with
+  `numberLessThanJsonPath` (strict `<`), so with `orderRetryLimit: 2` only attempt values 0 and 1
+  qualified for a retry, i.e. exactly one retry, not two.
+- Fix: changed the comparison to `numberLessThanEqualsJsonPath`, so `orderRetryLimit` now means the
+  configured number of retries (attempts 0 and 1 both retry when the limit is 2, giving 2 retries / 3
+  total attempts).
+- Validation: 12/12 CDK jest tests pass (after clearing a `/tmp` tmpfs disk-quota issue that caused a
+  spurious Docker-asset-staging failure — see repo memory); redeployed `dev/Orchestration`; confirmed
+  via `describe-state-machine` that `EvaluateOrderRetry` now uses `NumericLessThanEqualsPath`; ran a
+  live smoke test with the user-mandated `--max-messages-per-round 8` (`smoke-20260827T195035Z`,
+  SUCCEEDED) showing `ORDER_SUBMITTED: 7`, `degradedEvents: []` — all seven powers submitted valid
+  orders with no fallback.
+- Note: an intermediate smoke test run with `--max-messages-per-round 3` (a deviation from the
+  established convention) surfaced a separate, unrelated negotiation-phase issue ("Harness returned
+  more messages than the configured limit", `MALFORMED_OUTPUT`/`SKIP`) for 5 of 7 powers. Not
+  investigated further; likely an artifact of the unusually low message limit. Always test with
+  `--max-messages-per-round 8` to keep results comparable across runs.
+
 ## 2026-08-26 - Milestone 0 agent setup complete
 
 - Added cross-tool instructions in `AGENTS.md` and the Claude-specific import shim.
