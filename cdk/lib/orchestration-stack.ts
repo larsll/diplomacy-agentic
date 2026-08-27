@@ -347,23 +347,34 @@ export class OrchestrationStack extends StageStack {
       resultPath: "$.error",
     });
     const markMissingSubmitOrders = new sfn.Pass(this, "MarkMissingSubmitOrders", {
-      parameters: { Cause: "Harness turn did not include a submit_orders tool call" },
+      parameters: {
+        Error: "MissingSubmitOrders",
+        Cause:
+          "You did not call submit_orders this turn. Call submit_orders with exactly one " +
+          "order for every unit you control.",
+      },
       resultPath: "$.error",
     });
     const checkSubmitOrdersCall = new sfn.Choice(this, "CheckSubmitOrdersCall")
       .when(hasSubmitOrdersCall, extractOrders)
       .otherwise(markMissingSubmitOrders);
-    markMissingSubmitOrders.next(writeOrdersMalformed);
     const incrementOrderAttempt = new sfn.Pass(this, "IncrementOrderAttempt", {
       parameters: { "attempt.$": "States.MathAdd($.attempt, 1)" },
       resultPath: "$.attempt",
     });
+    markMissingSubmitOrders.next(incrementOrderAttempt);
+    const chooseOrdersFallback = new sfn.Choice(this, "ChooseOrdersFallback")
+      .when(
+        sfn.Condition.stringEquals("$.error.Error", "MissingSubmitOrders"),
+        writeOrdersMalformed,
+      )
+      .otherwise(writeOrdersIllegal);
     const evaluateOrderRetry = new sfn.Choice(this, "EvaluateOrderRetry")
       .when(
         sfn.Condition.numberLessThanJsonPath("$.attempt", "$.config.timing.orderRetryLimit"),
         retryOrdersHarness,
       )
-      .otherwise(writeOrdersIllegal);
+      .otherwise(chooseOrdersFallback);
     validateOrders.addCatch(incrementOrderAttempt, {
       errors: ["IllegalOrderError"],
       resultPath: "$.error",

@@ -98,16 +98,23 @@ def validate_orders(
     """Validate every order a power submitted for the current movement phase."""
     game_map, players = _reconstruct_position(state)
     seen_units: set[Unit] = set()
-    try:
-        for order in orders:
+    for order in orders:
+        try:
             command = _build_command(game_map, players, power, order)
-            if command.unit in seen_units:
-                raise IllegalOrderError(
-                    f"Multiple orders submitted for {power} unit at {command.unit.position}"
-                )
-            seen_units.add(command.unit)
-    except (AssertionError, KeyError, StopIteration, TypeError) as error:
-        raise IllegalOrderError(f"Illegal order set for {power}: {orders}") from error
+        except (AssertionError, KeyError, StopIteration, TypeError) as error:
+            target = order.get("destination") or order.get("source")
+            raise IllegalOrderError(
+                f"Your {order.get('type')} order for the unit at '{order.get('location')}' "
+                f"targeting '{target}' is illegal. Check that 'location' names a territory "
+                "you occupy, that the destination is adjacent and legal for that unit type, "
+                "and that any supported or convoyed unit is named correctly in 'source'."
+            ) from error
+        if command.unit in seen_units:
+            raise IllegalOrderError(
+                f"Multiple orders submitted for {power} unit at {command.unit.position}. "
+                "Submit exactly one order per unit you control."
+            )
+        seen_units.add(command.unit)
 
 
 def _normalize_orders_by_power(

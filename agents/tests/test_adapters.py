@@ -239,7 +239,7 @@ def test_harness_bridge_orders_retry_prompt_states_the_rejection_reason(
     )
 
     prompt = harness_client.invoke_harness.call_args.kwargs["messages"][0]["content"][0]["text"]
-    assert "rejected as illegal: Illegal order set for FRANCE" in prompt
+    assert "rejected: Illegal order set for FRANCE" in prompt
 
 
 def test_harness_bridge_translates_throttling(monkeypatch: pytest.MonkeyPatch) -> None:

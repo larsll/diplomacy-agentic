@@ -165,3 +165,39 @@ Append concise session notes here. Record decisions, validation evidence, blocke
   specifically what was wrong with its last submission (e.g. "Your move was illegal: <reason>. Please
   submit a corrected, fully legal order set.") for the illegal-order and missing-submit_orders retry
   paths, not just the existing generic retry reason text.
+
+## 2026-08-27 (cont.) - Fault-handling retry loop for missing-submit_orders + per-order illegal messages
+
+- Extended the orders-phase retry loop (`incrementOrderAttempt`/`evaluateOrderRetry`/`retryOrdersHarness`
+  in `cdk/lib/orchestration-stack.ts`) to also cover the "harness turn had no `submit_orders` call" case,
+  not just illegal orders. `MarkMissingSubmitOrders` now sets `$.error = {Error: "MissingSubmitOrders",
+  Cause: "..."}` and feeds into the same retry loop as illegal orders; a new `ChooseOrdersFallback`
+  Choice state routes retry-exhaustion to the correct terminal frame (`WriteOrdersMalformed` vs
+  `WriteOrdersIllegal`) based on `$.error.Error`, so both failure modes get a bounded number of retries
+  with an actionable prompt before falling back to HOLD.
+- Made `validate_orders` (`engine/adjudicator.py`) raise a specific, actionable message per illegal
+  order (naming the order type, location, and destination/source, and what to check) instead of
+  dumping the raw exception/order list — this message flows straight into the retry prompt via
+  `$.error.Cause` -> `retryReason`.
+- Generalized the retry notice text in `agents/harness_bridge.py`'s `_render_orders_context` from
+  "rejected as illegal" (which was wrong for the missing-submit_orders case) to "rejected: {reason}".
+- Found and fixed a real bug while live-validating: `config/model-catalog.json`'s Haiku 4.5 entry was
+  `global.anthropic.claude-haiku-4-5`, missing the `-20251001-v1:0` suffix required by the actual
+  Bedrock inference profile ID (confirmed via `aws bedrock list-inference-profiles`), causing every
+  harness call to fail with `ValidationException: The provided model identifier is invalid.`. Fixed in
+  `config/model-catalog.json` and `config/default-game-config.json`, redeployed `dev/Data` + `dev/Agent`.
+- Investigated turning on Claude's extended thinking per the user's request, but did not enable it:
+  Claude Haiku 4.5 only supports *manual* extended thinking, and manual-mode thinking only allows
+  `tool_choice: "auto"|"none"` — forcing a specific tool (which this codebase's forced-tool-use
+  architecture requires for `submit_orders`/`send_message`) returns a 400 error when manual thinking is
+  on. Only *adaptive* thinking (available on Claude Sonnet 5 and newer, on by default there) supports
+  forced tool use. User chose to keep the Haiku 4.5 default and leave thinking off for now; revisit
+  thinking only alongside a move to an adaptive-thinking-capable model.
+- Validation: 253 Python tests + 12 CDK jest tests pass; redeployed `dev/Engine`, `dev/Agent`,
+  `dev/Orchestration`, `dev/Data`. Live smoke test (`smoke-20260827T192654Z`, 3 negotiation rounds, 8
+  messages/power, Haiku 4.5) reached `SUCCEEDED`, with 4 `DEGRADED_EVENT`s each carrying a specific
+  per-order illegal-order message (confirming both the message clarity fix and that the retry loop ran
+  before falling back to HOLD).
+- Next: fault-handling for retreats/builds phases (currently only orders-phase has a retry loop);
+  consider whether repeated illegal orders from a weak/cheap model warrant switching that power to a
+  stronger model rather than just retrying with the same one.

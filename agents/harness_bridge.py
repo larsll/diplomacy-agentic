@@ -108,8 +108,8 @@ def _render_orders_context(event: Mapping[str, Any]) -> str:
     retry_reason = event.get("retryReason")
     if retry_reason:
         notice = (
-            "Your previous order set was rejected as illegal: "
-            f"{retry_reason}. Call submit_orders again with a corrected, fully legal order set."
+            f"Your previous submission was rejected: {retry_reason} Call submit_orders again "
+            "with a corrected, fully legal order set for every unit you control."
         )
     return f"{notice}\n\nCurrent authoritative game state:\n" + json.dumps(
         event["gameState"], sort_keys=True

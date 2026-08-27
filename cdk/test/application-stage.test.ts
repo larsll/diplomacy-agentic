@@ -199,7 +199,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
       },
       Model: {
         BedrockModelConfig: {
-          ModelId: "global.anthropic.claude-haiku-4-5",
+          ModelId: "global.anthropic.claude-haiku-4-5-20251001-v1:0",
         },
       },
       Tools: Match.arrayWith([
@@ -228,7 +228,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
       {
         Model: {
           BedrockModelConfig: {
-            ModelId: "global.anthropic.claude-haiku-4-5",
+            ModelId: "global.anthropic.claude-haiku-4-5-20251001-v1:0",
           },
         },
       },
@@ -341,13 +341,13 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
               ".*ORDER_SUBMITTED.*MarkOrdersAccepted.*WriteOrdersIllegal.*",
             ),
             Match.stringLikeRegexp(
-              ".*ILLEGAL_ORDER.*HOLD.*MarkOrdersIllegalFallback.*WriteOrdersTimeout.*",
+              ".*ILLEGAL_ORDER.*HOLD.*MarkOrdersIllegalFallback.*WriteOrdersMalformed.*",
             ),
             Match.stringLikeRegexp(
-              ".*TIMEOUT.*HOLD.*MarkOrdersTimeoutFallback.*WriteOrdersMalformed.*",
+              ".*MALFORMED_OUTPUT.*HOLD.*MarkOrdersMalformedFallback.*WriteOrdersTimeout.*",
             ),
             Match.stringLikeRegexp(
-              ".*MALFORMED_OUTPUT.*HOLD.*MarkOrdersMalformedFallback.*AdjudicateOrders.*",
+              ".*TIMEOUT.*HOLD.*MarkOrdersTimeoutFallback.*AdjudicateOrders.*",
             ),
             Match.stringLikeRegexp(".*adjudicate_movement.*orderResults.*"),
           ]),
