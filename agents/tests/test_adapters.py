@@ -242,6 +242,51 @@ def test_harness_bridge_orders_retry_prompt_states_the_rejection_reason(
     assert "rejected: Illegal order set for FRANCE" in prompt
 
 
+def test_harness_bridge_surfaces_diary_entry_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": [
+            {
+                "contentBlockStart": {
+                    "contentBlockIndex": 0,
+                    "start": {"toolUse": {"toolUseId": "tool-1", "name": "diary_entry"}},
+                }
+            },
+            {
+                "contentBlockDelta": {
+                    "contentBlockIndex": 0,
+                    "delta": {
+                        "toolUse": {
+                            "input": '{"summary":"Held the line.","plan":"Ally with GERMANY."}'
+                        }
+                    },
+                }
+            },
+        ]
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+
+    response = harness_lambda_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "phase": "diary",
+            "gameState": {"map": "standard", "phase": "1901-FALL-MOVEMENT"},
+        },
+        None,
+    )
+
+    assert response["diaryEntry"] == {
+        "id": "tool-1",
+        "name": "diary_entry",
+        "input": {"summary": "Held the line.", "plan": "Ally with GERMANY."},
+    }
+    prompt = harness_client.invoke_harness.call_args.kwargs["messages"][0]["content"][0]["text"]
+    assert "call diary_entry to privately record" in prompt
+    assert "never seen by other powers" in prompt
+
+
 def test_harness_bridge_translates_throttling(monkeypatch: pytest.MonkeyPatch) -> None:
     harness_client = Mock()
     harness_client.invoke_harness.side_effect = ClientError(

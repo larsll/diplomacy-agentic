@@ -26,6 +26,9 @@ def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, int | b
         if tool_name == "submit_orders":
             ready = True
             continue
+        if tool_name == "diary_entry":
+            # Offered on every Harness turn; only meaningful during the dedicated diary phase.
+            continue
         if tool_name != "send_message":
             raise ValueError(f"Negotiation turn returned an unknown tool call: {tool_name}")
         message = tool_call.get("input")

@@ -354,7 +354,16 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
             Match.stringLikeRegexp(
               ".*TIMEOUT.*HOLD.*MarkOrdersTimeoutFallback.*AdjudicateOrders.*",
             ),
-            Match.stringLikeRegexp(".*adjudicate_movement.*orderResults.*"),
+            Match.stringLikeRegexp(".*adjudicate_movement.*orderResults.*WriteResolutionFrames.*DiaryPhase.*"),
+            Match.stringLikeRegexp(
+              ".*RESOLUTION.*orderResults.*BOARD_STATE.*InvokeDiaryHarness.*WriteDiaryTimeout.*WriteDiaryMalformed.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*CheckDiaryEntryCall.*turn\\.diaryEntry.*WriteDiaryEntry.*SkipDiaryEntry.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*DIARY_ENTRY.*turn\\.diaryEntry\\.input\\.summary.*turn\\.diaryEntry\\.input\\.plan.*WriteDiaryTimeout.*",
+            ),
           ]),
         ],
       }),

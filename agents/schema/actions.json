@@ -38,5 +38,17 @@
     "name": "send_message",
     "description": "Send one private or public negotiation message.",
     "inputSchema": {"type": "object", "required": ["to", "body"], "properties": {"to": {"type": "string"}, "body": {"type": "string"}}}
+  },
+  {
+    "name": "diary_entry",
+    "description": "Privately record what happened this phase and your plan for the next round of negotiation. Never seen by other powers.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["summary", "plan"],
+      "properties": {
+        "summary": {"type": "string", "description": "What happened this phase and why it matters."},
+        "plan": {"type": "string", "description": "Your strategy and intentions for the upcoming negotiation round."}
+      }
+    }
   }
 ]

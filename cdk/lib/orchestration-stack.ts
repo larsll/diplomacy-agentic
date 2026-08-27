@@ -419,7 +419,90 @@ export class OrchestrationStack extends StageStack {
       payloadResponseOnly: true,
       resultPath: sfn.JsonPath.DISCARD,
     });
-    finishNegotiation.next(ordersPhase).next(adjudicateOrders).next(writeResolutionFrames);
+    const diaryPhase = new sfn.Map(this, "DiaryPhase", {
+      itemsPath: "$.harnesses",
+      itemSelector: {
+        "harnessArn.$": "$$.Map.Item.Value.harnessArn",
+        "power.$": "$$.Map.Item.Value.power",
+        "gameId.$": "$.gameId",
+        "gameState.$": "$.gameState",
+        "config.$": "$.config",
+      },
+      maxConcurrency: 7,
+      resultPath: "$.diaryResults",
+    });
+    const invokeDiaryHarness = new sfnTasks.LambdaInvoke(this, "InvokeDiaryHarness", {
+      lambdaFunction: props.harnessBridge,
+      payload: sfn.TaskInput.fromObject({
+        "harnessArn.$": "$.harnessArn",
+        "gameId.$": "$.gameId",
+        "power.$": "$.power",
+        "gameState.$": "$.gameState",
+        phase: "diary",
+      }),
+      payloadResponseOnly: true,
+      resultPath: "$.turn",
+      taskTimeout: sfn.Timeout.at("$.config.timing.modelCallTimeoutSeconds"),
+    });
+    const hasDiaryEntryCall = sfn.Condition.isPresent("$.turn.diaryEntry");
+    const writeDiaryEntry = new sfnTasks.LambdaInvoke(this, "WriteDiaryEntry", {
+      lambdaFunction: frameWriter,
+      payload: sfn.TaskInput.fromObject({
+        "gameId.$": "$.gameId",
+        frame: {
+          type: "DIARY_ENTRY",
+          "phase.$": "$.gameState.phase",
+          "timestamp.$": "$$.State.EnteredTime",
+          payload: {
+            "power.$": "$.power",
+            "summary.$": "$.turn.diaryEntry.input.summary",
+            "plan.$": "$.turn.diaryEntry.input.plan",
+          },
+        },
+      }),
+      payloadResponseOnly: true,
+      resultPath: sfn.JsonPath.DISCARD,
+    });
+    const degradedDiaryFrameWriter = (id: string, reason: string): sfnTasks.LambdaInvoke =>
+      new sfnTasks.LambdaInvoke(this, id, {
+        lambdaFunction: frameWriter,
+        payload: sfn.TaskInput.fromObject({
+          "gameId.$": "$.gameId",
+          frame: {
+            type: "DEGRADED_EVENT",
+            "phase.$": "$.gameState.phase",
+            "timestamp.$": "$$.State.EnteredTime",
+            payload: {
+              "power.$": "$.power",
+              reason,
+              fallback: "SKIP",
+              "detail.$": "$.error.Cause",
+            },
+          },
+        }),
+        payloadResponseOnly: true,
+        resultPath: sfn.JsonPath.DISCARD,
+      });
+    const writeDiaryTimeout = degradedDiaryFrameWriter("WriteDiaryTimeout", "TIMEOUT");
+    const writeDiaryMalformed = degradedDiaryFrameWriter("WriteDiaryMalformed", "MALFORMED_OUTPUT");
+    invokeDiaryHarness.addCatch(writeDiaryTimeout, {
+      errors: ["States.Timeout", "Sandbox.Timedout", "AgentTimeoutError"],
+      resultPath: "$.error",
+    });
+    invokeDiaryHarness.addCatch(writeDiaryMalformed, {
+      errors: ["AgentMalformedOutputError"],
+      resultPath: "$.error",
+    });
+    const skipDiaryEntry = new sfn.Pass(this, "SkipDiaryEntry");
+    const checkDiaryEntryCall = new sfn.Choice(this, "CheckDiaryEntryCall")
+      .when(hasDiaryEntryCall, writeDiaryEntry)
+      .otherwise(skipDiaryEntry);
+    diaryPhase.itemProcessor(invokeDiaryHarness.next(checkDiaryEntryCall));
+    finishNegotiation
+      .next(ordersPhase)
+      .next(adjudicateOrders)
+      .next(writeResolutionFrames)
+      .next(diaryPhase);
 
 
     const executionLogGroup = new logs.LogGroup(this, "GameStateMachineLogs", {

@@ -55,6 +55,25 @@ def test_build_report_renders_messages_and_orders() -> None:
     assert "!! GERMANY degraded (ILLEGAL_ORDER), fallback=HOLD: bad order" in report
 
 
+def test_build_report_renders_diary_entries() -> None:
+    frames = [
+        _INITIAL_BOARD,
+        {
+            "type": "DIARY_ENTRY",
+            "payload": {
+                "power": "FRANCE",
+                "summary": "Secured Burgundy uncontested.",
+                "plan": "Propose an alliance with GERMANY against ITALY.",
+            },
+        },
+    ]
+
+    report = build_report(frames)
+
+    assert "[FRANCE diary] Secured Burgundy uncontested." in report
+    assert "plan: Propose an alliance with GERMANY against ITALY." in report
+
+
 def test_build_report_summarizes_successful_move_and_bounce() -> None:
     resolved_board = {
         "type": "BOARD_STATE",
