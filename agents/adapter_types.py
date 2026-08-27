@@ -12,6 +12,10 @@ class AgentTimeoutError(TimeoutError):
     """Raised when a model invocation exceeds its configured timeout."""
 
 
+class BedrockThrottlingError(RuntimeError):
+    """Raised when Bedrock throttles an AgentCore Harness invocation."""
+
+
 @dataclass(frozen=True)
 class AgentResponse:
     """Normalized structured result from a model invocation."""

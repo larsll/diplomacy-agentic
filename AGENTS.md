@@ -10,6 +10,8 @@ The complete build specification and preserved design decisions are in `PLAN.md`
 - Python Levels 0-1: `pytest engine/ agents/ api/ config/ orchestration/`
 - Install all Python packages in `.venv`; never use global `pip`, `pip --user`, or globally installed Python tools.
 - Run Python tools by name (`pytest`, `ruff`, `mypy`, `pip`) after `.venv` is activated; VS Code terminals activate the selected workspace environment automatically.
+- In a persistent terminal, activate `.venv` once as a separate command. Run subsequent commands without a `source ... &&` prefix so command auto-approval remains stable.
+- Add `--no-cli-pager` to every `aws` CLI command so agent-run commands never open an interactive pager.
 - Step Functions Local and moto tests require Docker; see `orchestration/tests/README.md` when present.
 
 ## Before marking work done

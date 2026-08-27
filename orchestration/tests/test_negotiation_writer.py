@@ -1,0 +1,118 @@
+from typing import Any
+
+import boto3
+import pytest
+from moto import mock_aws
+
+from orchestration.negotiation_writer import lambda_handler
+
+
+def _create_table(dynamodb: Any, name: str) -> Any:
+    return dynamodb.create_table(
+        TableName=name,
+        KeySchema=[
+            {"AttributeName": "PK", "KeyType": "HASH"},
+            {"AttributeName": "SK", "KeyType": "RANGE"},
+        ],
+        AttributeDefinitions=[
+            {"AttributeName": "PK", "AttributeType": "S"},
+            {"AttributeName": "SK", "AttributeType": "S"},
+        ],
+        BillingMode="PAY_PER_REQUEST",
+    )
+
+
+@mock_aws
+def test_negotiation_writer_persists_ordered_message_frames(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    frames_table = _create_table(dynamodb, "frames")
+    _create_table(dynamodb, "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+
+    result = lambda_handler(
+        {
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "phase": "1901-SPRING-NEGOTIATION-R1",
+            "timestamp": "2026-08-27T00:00:00Z",
+            "maxMessages": 3,
+            "toolCalls": [
+                {
+                    "name": "send_message",
+                    "input": {"to": "ENGLAND", "body": "Let us cooperate."},
+                },
+                {
+                    "name": "send_message",
+                    "input": {"to": "PUBLIC", "body": "France seeks peace."},
+                },
+                {"name": "submit_orders", "input": {"orders": ["A PAR - BUR"]}},
+            ],
+        },
+        None,
+    )
+
+    items = frames_table.query(
+        KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("GAME#game-123")
+    )["Items"]
+    assert result == {"written": 2, "ready": True}
+    assert [item["SK"] for item in items] == ["FRAME#00001", "FRAME#00002"]
+    assert items[0]["payload"] == {
+        "from": "FRANCE",
+        "to": "ENGLAND",
+        "body": "Let us cooperate.",
+    }
+
+
+@mock_aws
+def test_negotiation_writer_treats_orders_only_as_readiness(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    frames_table = _create_table(dynamodb, "frames")
+    _create_table(dynamodb, "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+
+    result = lambda_handler(
+        {
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "phase": "1901-SPRING-NEGOTIATION-R1",
+            "timestamp": "2026-08-27T00:00:00Z",
+            "maxMessages": 8,
+            "toolCalls": [{"name": "submit_orders", "input": {"orders": ["A PAR - BUR"]}}],
+        },
+        None,
+    )
+
+    assert result == {"written": 0, "ready": True}
+    assert frames_table.scan()["Items"] == []
+
+
+@mock_aws
+def test_negotiation_writer_rejects_invalid_recipient(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    frames_table = _create_table(dynamodb, "frames")
+    _create_table(dynamodb, "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+
+    with pytest.raises(ValueError, match="Invalid message recipient"):
+        lambda_handler(
+            {
+                "gameId": "game-123",
+                "power": "FRANCE",
+                "phase": "1901-SPRING-NEGOTIATION-R1",
+                "timestamp": "2026-08-27T00:00:00Z",
+                "maxMessages": 3,
+                "toolCalls": [
+                    {
+                        "name": "send_message",
+                        "input": {"to": "ENGLAND", "body": "Let us cooperate."},
+                    },
+                    {"name": "send_message", "input": {"to": "FRANCE", "body": "Hello"}},
+                ],
+            },
+            None,
+        )
+
+    assert frames_table.scan()["Items"] == []

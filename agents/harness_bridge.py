@@ -7,22 +7,46 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 import boto3
+from botocore.exceptions import ClientError, ReadTimeoutError
+
+from agents.adapter_types import (
+    AgentMalformedOutputError,
+    AgentTimeoutError,
+    BedrockThrottlingError,
+)
 
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Run one Harness turn with private per-game, per-power memory identity."""
-    response = boto3.client("bedrock-agentcore").invoke_harness(
-        harnessArn=event["harnessArn"],
-        runtimeSessionId=_agentcore_session_id(event["gameId"]),
-        actorId=_agentcore_actor_id(event["gameId"], event["power"]),
-        messages=[
-            {
-                "role": "user",
-                "content": [{"text": _render_turn_context(event)}],
-            }
-        ],
-    )
-    return {"toolCalls": _collect_tool_calls(response["stream"])}
+    try:
+        response = boto3.client("bedrock-agentcore").invoke_harness(
+            harnessArn=event["harnessArn"],
+            runtimeSessionId=_agentcore_session_id(event["gameId"]),
+            actorId=_agentcore_actor_id(event["gameId"], event["power"]),
+            messages=[
+                {
+                    "role": "user",
+                    "content": [{"text": _render_turn_context(event)}],
+                }
+            ],
+        )
+    except ReadTimeoutError as error:
+        raise AgentTimeoutError("AgentCore Harness invocation timed out") from error
+    except ClientError as error:
+        error_code = error.response["Error"]["Code"]
+        if error_code in {"ThrottlingException", "TooManyRequestsException"}:
+            raise BedrockThrottlingError("AgentCore Harness invocation was throttled") from error
+        if error_code in {"ModelTimeoutException", "TimeoutException"}:
+            raise AgentTimeoutError("AgentCore Harness invocation timed out") from error
+        raise
+
+    try:
+        tool_calls = _collect_tool_calls(response["stream"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise AgentMalformedOutputError("Harness returned malformed tool use") from error
+    if not tool_calls:
+        raise AgentMalformedOutputError("Harness returned no tool use")
+    return {"toolCalls": tool_calls}
 
 
 def _agentcore_session_id(game_id: str) -> str:
@@ -49,7 +73,26 @@ def _sanitize_agentcore_id(value: str) -> str:
 
 
 def _render_turn_context(event: Mapping[str, Any]) -> str:
-    return "Current authoritative game state:\n" + json.dumps(event["gameState"], sort_keys=True)
+    round_number = int(event.get("round", 1))
+    inbox = event.get("inbox", [])
+    notice = "Negotiation is open; no orders have been executed."
+    if round_number > 1:
+        notice = (
+            "Other powers are still negotiating. Any orders submitted earlier have not been "
+            "executed. Continue negotiating using the received messages below."
+        )
+    messages = "\n".join(
+        f"{message['from']} -> {message['to']}: {message['body']}" for message in inbox
+    )
+    if not messages:
+        messages = "(none)"
+    return (
+        f"Negotiation round {round_number}. {notice}\n"
+        "Use send_message for private or public press. Call submit_orders when you are ready; "
+        "during negotiation it records readiness only and does not execute the orders.\n\n"
+        f"Received messages:\n{messages}\n\n"
+        "Current authoritative game state:\n" + json.dumps(event["gameState"], sort_keys=True)
+    )
 
 
 def _collect_tool_calls(stream: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:

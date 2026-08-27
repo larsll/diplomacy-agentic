@@ -98,19 +98,6 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
           {
             Action: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
             Effect: "Allow",
-            Resource: Match.objectLike({
-              "Fn::Join": ["", Match.arrayWith([Match.stringLikeRegexp("foundation-model/.*")])],
-            }),
-          },
-        ]),
-      },
-    });
-    template.hasResourceProperties("AWS::IAM::Policy", {
-      PolicyDocument: {
-        Statement: Match.arrayWith([
-          {
-            Action: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
-            Effect: "Allow",
             Resource: Match.arrayWith([
               Match.objectLike({
                 "Fn::Join": [
@@ -212,7 +199,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
       },
       Model: {
         BedrockModelConfig: {
-          ModelId: "global.anthropic.claude-haiku-4-5",
+          ModelId: "global.anthropic.claude-sonnet-5",
         },
       },
       Tools: Match.arrayWith([
@@ -236,11 +223,22 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
         },
       ]),
     });
+    template.resourcePropertiesCountIs(
+      "AWS::BedrockAgentCore::Harness",
+      {
+        Model: {
+          BedrockModelConfig: {
+            ModelId: "global.anthropic.claude-sonnet-5",
+          },
+        },
+      },
+      7,
+    );
   });
 });
 
 describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stageName) => {
-  test("initializes the board through the deterministic engine", () => {
+  test("initializes the board and invokes all seven national Harnesses", () => {
     const app = new App();
     const stage = new AiDiplomacyStage(app, stageName, {
       env: { account: "111111111111", region: "eu-central-1" },
@@ -253,6 +251,48 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
     engineTemplate.resourceCountIs("AWS::Lambda::Function", 1);
     engineTemplate.hasResourceProperties("AWS::Lambda::Function", {
       PackageType: "Image",
+    });
+    orchestrationTemplate.hasResourceProperties("AWS::Lambda::Function", {
+      Handler: "orchestration.frame_writer.lambda_handler",
+      Runtime: "python3.14",
+      Timeout: 30,
+    });
+    orchestrationTemplate.hasResourceProperties("AWS::Lambda::Function", {
+      Handler: "orchestration.negotiation_writer.lambda_handler",
+      Runtime: "python3.14",
+      Timeout: 30,
+    });
+    orchestrationTemplate.hasResourceProperties("AWS::Lambda::Function", {
+      Handler: "orchestration.negotiation_context.lambda_handler",
+      Runtime: "python3.14",
+      Timeout: 30,
+    });
+    orchestrationTemplate.hasResourceProperties("AWS::IAM::Policy", {
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          {
+            Action: "dynamodb:Query",
+            Effect: "Allow",
+            Resource: Match.anyValue(),
+          },
+        ]),
+      },
+    });
+    orchestrationTemplate.hasResourceProperties("AWS::IAM::Policy", {
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          {
+            Action: "dynamodb:BatchWriteItem",
+            Effect: "Allow",
+            Resource: Match.anyValue(),
+          },
+          {
+            Action: "dynamodb:UpdateItem",
+            Effect: "Allow",
+            Resource: Match.anyValue(),
+          },
+        ]),
+      },
     });
     orchestrationTemplate.hasResourceProperties("AWS::StepFunctions::StateMachine", {
       LoggingConfiguration: {
@@ -268,10 +308,26 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
           Match.arrayWith([
             Match.stringLikeRegexp(".*InitializeBoard.*\\$\\.gameState.*"),
             Match.stringLikeRegexp('.*"action":"initialize".*WriteInitialBoardState.*'),
-            Match.stringLikeRegexp(
-              ".*FRAME#00001.*BOARD_STATE.*InvokeFranceHarness.*TimeoutSecondsPath.*ResultPath.*",
+            Match.stringLikeRegexp(".*BOARD_STATE.*PrepareNegotiation.*AUSTRIA.*"),
+            ...["ENGLAND", "FRANCE", "GERMANY", "ITALY", "RUSSIA", "TURKEY"].map((power) =>
+              Match.stringLikeRegexp(`.*"power":"${power}".*`),
             ),
-            Match.stringLikeRegexp('.*"power":"FRANCE".*'),
+            Match.stringLikeRegexp(
+              ".*InitializeNegotiationRound.*NegotiationTurns.*LoadNegotiationContext.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*gameId.*power.*InvokeHarness.*BedrockThrottlingError.*States.Timeout.*MaxAttempts.*AgentTimeoutError.*AgentMalformedOutputError.*TimeoutSecondsPath.*ResultPath.*",
+            ),
+            Match.stringLikeRegexp(".*round.*inbox.*WriteNegotiationMessages.*States.TaskFailed.*"),
+            Match.stringLikeRegexp(
+              ".*maxMessagesPerAgentPerRound.*turn\.toolCalls.*WriteNegotiationMalformed.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*MALFORMED_OUTPUT.*MarkMalformedNotReady.*WriteNegotiationTimeout.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*TIMEOUT.*MarkTimeoutNotReady.*MaxConcurrency.*IncrementNegotiationRound.*States.MathAdd.*EvaluateNegotiation.*ready.*NumericGreaterThanEqualsPath.*FinishNegotiation.*",
+            ),
           ]),
         ],
       }),

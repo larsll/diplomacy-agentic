@@ -1,3 +1,4 @@
+import { Duration } from "aws-cdk-lib";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as sfn from "aws-cdk-lib/aws-stepfunctions";
 import * as sfnTasks from "aws-cdk-lib/aws-stepfunctions-tasks";
@@ -10,7 +11,8 @@ import { StageStack, StageStackProps } from "./stage-stack";
 export interface OrchestrationStackProps extends StageStackProps {
   readonly engineFunction: lambda.IFunction;
   readonly framesTable: dynamodb.ITable;
-  readonly franceHarnessArn: string;
+  readonly gamesTable: dynamodb.ITable;
+  readonly harnessArns: Readonly<Record<string, string>>;
   readonly harnessBridge: lambda.IFunction;
 }
 
@@ -29,6 +31,35 @@ export class OrchestrationStack extends StageStack {
     const frameWriter = new lambda.Function(this, "FrameWriter", {
       runtime: lambda.Runtime.PYTHON_3_14,
       handler: "orchestration.frame_writer.lambda_handler",
+      timeout: Duration.seconds(30),
+      code: lambda.Code.fromAsset(`${__dirname}/../..`, {
+        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**"],
+      }),
+      environment: {
+        FRAMES_TABLE_NAME: props.framesTable.tableName,
+        GAMES_TABLE_NAME: props.gamesTable.tableName,
+      },
+    });
+    props.framesTable.grant(frameWriter, "dynamodb:BatchWriteItem");
+    props.gamesTable.grant(frameWriter, "dynamodb:UpdateItem");
+    const negotiationWriter = new lambda.Function(this, "NegotiationWriter", {
+      runtime: lambda.Runtime.PYTHON_3_14,
+      handler: "orchestration.negotiation_writer.lambda_handler",
+      timeout: Duration.seconds(30),
+      code: lambda.Code.fromAsset(`${__dirname}/../..`, {
+        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**"],
+      }),
+      environment: {
+        FRAMES_TABLE_NAME: props.framesTable.tableName,
+        GAMES_TABLE_NAME: props.gamesTable.tableName,
+      },
+    });
+    props.framesTable.grant(negotiationWriter, "dynamodb:BatchWriteItem");
+    props.gamesTable.grant(negotiationWriter, "dynamodb:UpdateItem");
+    const negotiationContext = new lambda.Function(this, "NegotiationContext", {
+      runtime: lambda.Runtime.PYTHON_3_14,
+      handler: "orchestration.negotiation_context.lambda_handler",
+      timeout: Duration.seconds(30),
       code: lambda.Code.fromAsset(`${__dirname}/../..`, {
         exclude: [".git/**", ".venv/**", "cdk/**", "engine/**"],
       }),
@@ -36,13 +67,12 @@ export class OrchestrationStack extends StageStack {
         FRAMES_TABLE_NAME: props.framesTable.tableName,
       },
     });
-    props.framesTable.grantWriteData(frameWriter);
+    props.framesTable.grant(negotiationContext, "dynamodb:Query");
     const writeInitialBoardState = new sfnTasks.LambdaInvoke(this, "WriteInitialBoardState", {
       lambdaFunction: frameWriter,
       payload: sfn.TaskInput.fromObject({
         "gameId.$": "$.gameId",
         frame: {
-          sk: "FRAME#00001",
           type: "BOARD_STATE",
           "phase.$": "$.gameState.phase",
           "timestamp.$": "$$.State.EnteredTime",
@@ -52,25 +82,156 @@ export class OrchestrationStack extends StageStack {
       payloadResponseOnly: true,
       resultPath: sfn.JsonPath.DISCARD,
     });
-    const invokeFranceHarness = new sfnTasks.LambdaInvoke(this, "InvokeFranceHarness", {
-      lambdaFunction: props.harnessBridge,
-      payload: sfn.TaskInput.fromObject({
-        harnessArn: props.franceHarnessArn,
+    const prepareNegotiation = new sfn.Pass(this, "PrepareNegotiation", {
+      result: sfn.Result.fromArray(
+        Object.entries(props.harnessArns).map(([power, harnessArn]) => ({ power, harnessArn })),
+      ),
+      resultPath: "$.harnesses",
+    });
+    const initializeNegotiationRound = new sfn.Pass(this, "InitializeNegotiationRound", {
+      result: sfn.Result.fromObject({ round: 1 }),
+      resultPath: "$.negotiation",
+    });
+    const negotiationTurns = new sfn.Map(this, "NegotiationTurns", {
+      itemsPath: "$.harnesses",
+      itemSelector: {
+        "harnessArn.$": "$$.Map.Item.Value.harnessArn",
+        "power.$": "$$.Map.Item.Value.power",
         "gameId.$": "$.gameId",
-        power: "FRANCE",
         "gameState.$": "$.gameState",
+        "config.$": "$.config",
+        "round.$": "$.negotiation.round",
+      },
+      maxConcurrency: 7,
+      resultPath: "$.negotiationTurns",
+    });
+    const loadNegotiationContext = new sfnTasks.LambdaInvoke(this, "LoadNegotiationContext", {
+      lambdaFunction: negotiationContext,
+      payload: sfn.TaskInput.fromObject({
+        "gameId.$": "$.gameId",
+        "power.$": "$.power",
       }),
       payloadResponseOnly: true,
-      resultPath: "$.franceTurn",
+      resultPath: "$.context",
+    });
+    const invokeHarness = new sfnTasks.LambdaInvoke(this, "InvokeHarness", {
+      lambdaFunction: props.harnessBridge,
+      payload: sfn.TaskInput.fromObject({
+        "harnessArn.$": "$.harnessArn",
+        "gameId.$": "$.gameId",
+        "power.$": "$.power",
+        "gameState.$": "$.gameState",
+        "round.$": "$.round",
+        "inbox.$": "$.context.messages",
+      }),
+      payloadResponseOnly: true,
+      resultPath: "$.turn",
       taskTimeout: sfn.Timeout.at("$.config.timing.modelCallTimeoutSeconds"),
     });
+    invokeHarness.addRetry({
+      errors: ["BedrockThrottlingError", "States.Timeout"],
+      interval: Duration.seconds(2),
+      backoffRate: 2,
+      maxAttempts: 4,
+    });
+    const writeNegotiationMessages = new sfnTasks.LambdaInvoke(this, "WriteNegotiationMessages", {
+      lambdaFunction: negotiationWriter,
+      payload: sfn.TaskInput.fromObject({
+        "gameId.$": "$.gameId",
+        "power.$": "$.power",
+        "phase.$": "$.gameState.phase",
+        "timestamp.$": "$$.State.EnteredTime",
+        "maxMessages.$": "$.config.timing.maxMessagesPerAgentPerRound",
+        "toolCalls.$": "$.turn.toolCalls",
+      }),
+      payloadResponseOnly: true,
+      resultPath: "$.result",
+    });
+    const degradedFrameWriter = (id: string, reason: string): sfnTasks.LambdaInvoke =>
+      new sfnTasks.LambdaInvoke(this, id, {
+        lambdaFunction: frameWriter,
+        payload: sfn.TaskInput.fromObject({
+          "gameId.$": "$.gameId",
+          frame: {
+            type: "DEGRADED_EVENT",
+            "phase.$": "$.gameState.phase",
+            "timestamp.$": "$$.State.EnteredTime",
+            payload: {
+              "power.$": "$.power",
+              reason,
+              fallback: "SKIP",
+              "detail.$": "$.error.Cause",
+            },
+          },
+        }),
+        payloadResponseOnly: true,
+        resultPath: sfn.JsonPath.DISCARD,
+      });
+    const writeNegotiationTimeout = degradedFrameWriter("WriteNegotiationTimeout", "TIMEOUT");
+    const writeNegotiationMalformed = degradedFrameWriter(
+      "WriteNegotiationMalformed",
+      "MALFORMED_OUTPUT",
+    );
+    invokeHarness.addCatch(writeNegotiationTimeout, {
+      errors: ["States.Timeout", "AgentTimeoutError"],
+      resultPath: "$.error",
+    });
+    invokeHarness.addCatch(writeNegotiationMalformed, {
+      errors: ["AgentMalformedOutputError"],
+      resultPath: "$.error",
+    });
+    writeNegotiationMessages.addCatch(writeNegotiationMalformed, {
+      errors: ["States.TaskFailed"],
+      resultPath: "$.error",
+    });
+    const markTimeoutNotReady = new sfn.Pass(this, "MarkTimeoutNotReady", {
+      result: sfn.Result.fromObject({ written: 0, ready: false }),
+      resultPath: "$.result",
+    });
+    const markMalformedNotReady = new sfn.Pass(this, "MarkMalformedNotReady", {
+      result: sfn.Result.fromObject({ written: 0, ready: false }),
+      resultPath: "$.result",
+    });
+    writeNegotiationTimeout.next(markTimeoutNotReady);
+    writeNegotiationMalformed.next(markMalformedNotReady);
+    negotiationTurns.itemProcessor(
+      loadNegotiationContext.next(invokeHarness.next(writeNegotiationMessages)),
+    );
+    const finishNegotiation = new sfn.Succeed(this, "FinishNegotiation");
+    const allPowersReady = sfn.Condition.and(
+      ...Object.keys(props.harnessArns).map((_, index) =>
+        sfn.Condition.booleanEquals(`$.negotiationTurns[${index}].result.ready`, true),
+      ),
+    );
+    const incrementNegotiationRound = new sfn.Pass(this, "IncrementNegotiationRound", {
+      parameters: {
+        "round.$": "States.MathAdd($.negotiation.round, 1)",
+      },
+      resultPath: "$.negotiation",
+    });
+    const evaluateNegotiation = new sfn.Choice(this, "EvaluateNegotiation")
+      .when(allPowersReady, finishNegotiation)
+      .when(
+        sfn.Condition.numberGreaterThanEqualsJsonPath(
+          "$.negotiation.round",
+          "$.config.timing.maxNegotiationRounds",
+        ),
+        finishNegotiation,
+      )
+      .otherwise(incrementNegotiationRound);
+    negotiationTurns.next(evaluateNegotiation);
+    incrementNegotiationRound.next(negotiationTurns);
     const executionLogGroup = new logs.LogGroup(this, "GameStateMachineLogs", {
       retention: logs.RetentionDays.ONE_WEEK,
       removalPolicy: undefined,
     });
     this.gameStateMachine = new sfn.StateMachine(this, "GameStateMachine", {
       definitionBody: sfn.DefinitionBody.fromChainable(
-        initializeBoard.next(writeInitialBoardState).next(invokeFranceHarness),
+        initializeBoard
+          .next(writeInitialBoardState)
+          .next(prepareNegotiation)
+          .next(initializeNegotiationRound)
+          .next(negotiationTurns),
       ),
       tracingEnabled: true,
       logs: {

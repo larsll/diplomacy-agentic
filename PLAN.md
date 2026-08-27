@@ -132,7 +132,7 @@ ai-diplomacy/
   },
   "timing": {
     "maxNegotiationRounds": 4,
-    "maxMessagesPerAgentPerRound": 3,
+    "maxMessagesPerAgentPerRound": 8,
     "orderRetryLimit": 2,
     "modelCallTimeoutSeconds": 30,
     "negotiateOnRetreatsAndBuilds": false
@@ -224,7 +224,7 @@ Two layers, assembled per agent call:
 
 **Dynamic content** (assembled fresh every call, not in the system prompt): current round's inbox, prior public press, `render_dynamic_state()` output. Step Functions retrieves the calling power's private inbox plus public press from authoritative game records and injects that scoped context into each Harness turn; agents never read DynamoDB directly. It goes in the user turn, not the system prompt, so the system prompt stays cacheable.
 
-**Structured output — enforced, not requested.** Configure the AgentCore Harness with the `submit_orders` and `send_message` tools for every turn and require the appropriate action. A malformed tool call is a distinct, catchable failure — not something to regex out of prose.
+**Structured output — enforced, not requested.** Configure the AgentCore Harness with the `submit_orders` and `send_message` tools for every turn. During negotiation, `send_message` emits press and `submit_orders` is a round-local readiness signal only: its candidate orders are neither persisted nor executed. Readiness is re-evaluated after each new inbox because new information may change a power's intent. During the orders phase, `submit_orders` becomes the required action. A malformed or unknown tool call is a distinct, catchable failure — not something to regex out of prose.
 
 ### 5.1 Guardrails — tuned for negotiation, not generic content moderation
 
@@ -253,9 +253,9 @@ The MVP uses **AgentCore Harness** as the managed agent loop. Harness model and 
 
 The current direct `bedrock-runtime` adapter and prompt builder remain useful reference/test code while the Harness interface is evaluated, but are not the MVP execution path. Do not add further Step Functions wiring to that Lambda.
 
-**Tool authority:** Configure `send_message` and `submit_orders` as Harness inline intent tools. `send_message` returns a proposed `{to, body}` message; `submit_orders` returns candidate orders. Harness cannot adjudicate, route messages, or write DynamoDB. Step Functions validates recipients, applies the outgoing-message guardrail, persists/routs messages, validates candidate orders through pydip, and writes replay frames. A controlled pydip Lambda remains the only order-validation and adjudication authority.
+**Tool authority:** Configure `send_message` and `submit_orders` as Harness inline intent tools. `send_message` returns a proposed `{to, body}` message; `submit_orders` returns candidate orders. A negotiation-time `submit_orders` call signals readiness for that round but does not execute or preserve those orders for adjudication. Harness cannot adjudicate, route messages, or write DynamoDB. Step Functions validates recipients, applies the outgoing-message guardrail, persists/routes messages, validates orders-phase candidates through pydip, and writes replay frames. A controlled pydip Lambda remains the only order-validation and adjudication authority.
 
-**Message access:** Harness receives its inbox and public press as scoped turn context, rather than calling a read tool on every turn. A read-only `get_inbox` tool is deferred until AgentCore Gateway is introduced; it must derive the requesting power from the Harness actor identity server-side and may never accept another power as an input.
+**Message access:** Before every negotiation turn, Step Functions invokes a read-only context Lambda that queries replay frames for the calling power's private inbox plus public press. The Harness receives those messages as scoped turn context rather than calling a read tool itself. On later rounds, the prompt states that earlier readiness signals have not caused order execution and that the power should reconsider after reading its new messages. A read-only `get_inbox` tool is deferred until AgentCore Gateway is introduced; it must derive the requesting power from the Harness actor identity server-side and may never accept another power as an input.
 
 **Observability:** attach AgentCore tracing to Harness invocations for debugging and evaluation. Keep traces and private memory separate from replay data. The replay UI reads only explicit `Frames` records.
 
@@ -284,8 +284,8 @@ High-level flow, one iteration per season/phase:
 StartGame (init board via pydip, write initial BOARD_STATE frame)
   → Loop over phases [1901-SPRING, 1901-FALL, 1902-SPRING, ...] until game-end condition:
         → NegotiationRounds (Map state, up to $.timing.maxNegotiationRounds):
-          → Round N: Map over 7 powers (concurrent) → invoke AgentCore Harness → write MESSAGE frames
-          → Choice: all powers signaled ready OR round == maxNegotiationRounds → exit loop
+          → Round N: Map over 7 powers (concurrent) → load scoped inbox/public press → invoke AgentCore Harness → write MESSAGE frames and return round-local readiness
+          → Choice: all powers signaled ready in this round OR round == maxNegotiationRounds → exit loop; otherwise increment the round and deliver newly received messages
       → OrdersPhase: Map over 7 powers (concurrent):
           → invoke AgentCore Harness (submit_orders, forced tool-use)
           → Validate order against engine
@@ -315,7 +315,7 @@ Implementation notes:
 - Use **JSONata** expressions against `$states.input` / `$states.result` for all Choice/Map conditions — this is what makes the timing config genuinely data-driven instead of hardcoded into the ASL.
 - Every model-invoking Task state gets both a `Retry` block (throttling, §7.1) and a `Catch` for `AgentTimeoutError`/`AgentMalformedOutputError` routing to the degraded-event + hold path, plus a `TimeoutSeconds` set from `$.timing.modelCallTimeoutSeconds`.
 - Spend tracking: the Harness-invocation accounting handler writes token usage back to `Games.totalSpendUsd` via atomic `UpdateItem` (`ADD totalSpendUsd :cost`) immediately after each agent turn, using the static pricing table — don't defer this to end-of-round, so the budget check is always reading a current number.
-- Frame sequence numbers: maintain a simple atomic counter item (`GAME#<id>` / `SEQ`) in the `Games` table, incremented via `UpdateItem` by whichever Lambda writes a frame — guarantees strictly ordered `FRAME#NNNNN` keys even with concurrent writes from the Map states.
+- Frame sequence numbers: maintain a simple atomic counter item (`GAME#<id>` / `SEQ`) in the `Games` table. Single-frame writes increment it by one; multi-message turns reserve a contiguous range with one atomic `UpdateItem ADD` and use `BatchWriteItem` for the corresponding frames. This avoids hot-path per-message counter contention while preserving unique, monotonically ordered `FRAME#NNNNN` keys under concurrent Map writes.
 - **Abort control:** expose `StopExecution` via a small API Lambda (`POST /games/{gameId}/abort`, §8) and a corresponding button in the Cloudscape Replay/live-status view, so a misbehaving or runaway game can be killed manually during a live demo rather than waiting it out. On abort, write a final `ABORTED` frame so the transcript reflects it was a manual stop, not a natural game end.
 
 ---

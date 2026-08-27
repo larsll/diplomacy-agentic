@@ -1,0 +1,52 @@
+"""Validate and persist structured negotiation messages from one Harness turn."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from orchestration.frame_writer import write_frames
+
+POWERS = {"AUSTRIA", "ENGLAND", "FRANCE", "GERMANY", "ITALY", "RUSSIA", "TURKEY"}
+
+
+def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, int | bool]:
+    """Write negotiation messages and report whether the power submitted orders."""
+    power = event["power"]
+    if power not in POWERS:
+        raise ValueError(f"Unknown sending power: {power}")
+
+    tool_calls = event["toolCalls"]
+    max_messages = event["maxMessages"]
+
+    frames = []
+    ready = False
+    for tool_call in tool_calls:
+        tool_name = tool_call.get("name")
+        if tool_name == "submit_orders":
+            ready = True
+            continue
+        if tool_name != "send_message":
+            raise ValueError(f"Negotiation turn returned an unknown tool call: {tool_name}")
+        message = tool_call.get("input")
+        if not isinstance(message, Mapping):
+            raise ValueError("send_message input must be an object")
+        recipient = message.get("to")
+        body = message.get("body")
+        if recipient not in POWERS | {"PUBLIC"} or recipient == power:
+            raise ValueError(f"Invalid message recipient: {recipient}")
+        if not isinstance(body, str) or not body.strip():
+            raise ValueError("Message body must be non-empty")
+        frames.append(
+            {
+                "type": "MESSAGE",
+                "phase": event["phase"],
+                "timestamp": event["timestamp"],
+                "payload": {"from": power, "to": recipient, "body": body},
+            }
+        )
+    if len(frames) > max_messages:
+        raise ValueError("Harness returned more messages than the configured limit")
+
+    write_frames(event["gameId"], frames)
+    return {"written": len(frames), "ready": ready}
