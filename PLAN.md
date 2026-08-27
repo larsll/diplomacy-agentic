@@ -259,6 +259,8 @@ The current direct `bedrock-runtime` adapter and prompt builder remain useful re
 
 **Observability:** attach AgentCore tracing to Harness invocations for debugging and evaluation. Keep traces and private memory separate from replay data. The replay UI reads only explicit `Frames` records.
 
+**Memory inspection and semantics:** AgentCore Memory records managed invocation context, not an exactly-once game transcript. Live validation showed that retrying a Harness call can store duplicate user events, and outgoing tool calls may be absent even when the authoritative replay contains their validated effects. Signed assistant reasoning records can also appear in the managed store; expose their event and structural metadata for observability, but do not copy private reasoning or opaque signatures into replay. Use `scripts/inspect_agentcore_memory.py` for read-only diagnostics, and continue to treat DynamoDB `Frames` as authoritative.
+
 Model catalog (`config/model-catalog.json`) is hardcoded — a curated list of `{provider, modelId, displayName, inputPricePer1k, outputPricePer1k}`. It feeds deployment-time national Harness assignment and the spend-tracking table. No live `ListFoundationModels` calls — avoids mid-demo surprises from an unavailable model.
 
 **IAM scoping generated from deployment configuration, not hand-maintained.** Each national Harness execution role must authorize only its configured `modelId`; CDK derives all seven roles from the stage default configuration. The shared Memory store receives dynamic actor/session IDs only at invocation time. A `cdk-nag` finding for broad model access is a signal this generation step is missing, not something to suppress.
