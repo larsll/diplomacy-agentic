@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 import { CfnResource, Duration, Stack } from "aws-cdk-lib";
@@ -41,6 +42,13 @@ export class AgentStack extends StageStack {
     const personaTemplate = readFileSync(
       `${__dirname}/../../agents/prompts/persona_template.md`,
       "utf8",
+    ).trim();
+    // Single source of truth for adjacency is the vendored pydip map; render it here so the
+    // Harness's baked-in system prompt never drifts from engine/map_render.py's own tests.
+    const mapAdjacency = execFileSync(
+      `${__dirname}/../../.venv/bin/python`,
+      ["-c", "from engine.map_render import render_static_map; print(render_static_map())"],
+      { cwd: `${__dirname}/../..`, encoding: "utf8" },
     ).trim();
     const actions = JSON.parse(
       readFileSync(`${__dirname}/../../agents/schema/actions.json`, "utf8"),
@@ -134,7 +142,7 @@ export class AgentStack extends StageStack {
           },
           SystemPrompt: [
             {
-              Text: `${rulesLayer}\n\n${personaTemplate.replace("{power}", power)}`,
+              Text: `${rulesLayer}\n\nMap adjacency:\n${mapAdjacency}\n\n${personaTemplate.replace("{power}", power)}`,
             },
           ],
           Memory: {

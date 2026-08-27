@@ -222,6 +222,11 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
           },
         },
       ]),
+      SystemPrompt: [
+        {
+          Text: Match.stringLikeRegexp("Map adjacency:\\nAdriatic Sea:"),
+        },
+      ],
     });
     template.resourcePropertiesCountIs(
       "AWS::BedrockAgentCore::Harness",
