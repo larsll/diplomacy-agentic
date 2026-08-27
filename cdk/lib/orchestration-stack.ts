@@ -397,7 +397,29 @@ export class OrchestrationStack extends StageStack {
       payloadResponseOnly: true,
       resultPath: "$.gameState",
     });
-    finishNegotiation.next(ordersPhase).next(adjudicateOrders);
+    const writeResolutionFrames = new sfnTasks.LambdaInvoke(this, "WriteResolutionFrames", {
+      lambdaFunction: frameWriter,
+      payload: sfn.TaskInput.fromObject({
+        "gameId.$": "$.gameId",
+        frames: [
+          {
+            type: "RESOLUTION",
+            "phase.$": "$.gameState.phase",
+            "timestamp.$": "$$.State.EnteredTime",
+            "payload.$": "$.orderResults",
+          },
+          {
+            type: "BOARD_STATE",
+            "phase.$": "$.gameState.phase",
+            "timestamp.$": "$$.State.EnteredTime",
+            "payload.$": "$.gameState",
+          },
+        ],
+      }),
+      payloadResponseOnly: true,
+      resultPath: sfn.JsonPath.DISCARD,
+    });
+    finishNegotiation.next(ordersPhase).next(adjudicateOrders).next(writeResolutionFrames);
 
 
     const executionLogGroup = new logs.LogGroup(this, "GameStateMachineLogs", {

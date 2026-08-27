@@ -11,8 +11,11 @@ import boto3
 
 
 def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, bool]:
-    """Allocate a sequence number and write one immutable replay frame."""
-    write_frame(event["gameId"], event["frame"])
+    """Allocate sequence numbers and write one or more immutable replay frames."""
+    if "frames" in event:
+        write_frames(event["gameId"], event["frames"])
+    else:
+        write_frame(event["gameId"], event["frame"])
     return {"written": True}
 
 
