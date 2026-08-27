@@ -14,7 +14,7 @@ def test_partial_override_is_deeply_merged_with_defaults() -> None:
     assert config["timing"]["maxNegotiationRounds"] == 1
     assert config["timing"]["maxMessagesPerAgentPerRound"] == 8
     assert config["timing"]["orderRetryLimit"] == 2
-    assert config["powers"]["FRANCE"]["modelId"] == "global.anthropic.claude-sonnet-5"
+    assert config["powers"]["FRANCE"]["modelId"] == "global.anthropic.claude-haiku-4-5"
     assert config["powers"]["FRANCE"]["promptOverride"] == "Be direct."
 
 

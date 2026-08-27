@@ -2,7 +2,37 @@
   {
     "name": "submit_orders",
     "description": "Submit the power's orders for the current phase.",
-    "inputSchema": {"type": "object", "required": ["orders"], "properties": {"orders": {"type": "array"}}}
+    "inputSchema": {
+      "type": "object",
+      "required": ["orders"],
+      "properties": {
+        "orders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["type", "location"],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["HOLD", "MOVE", "CONVOY_MOVE", "SUPPORT", "CONVOY_TRANSPORT"]
+              },
+              "location": {
+                "type": "string",
+                "description": "The territory the ordered unit currently occupies."
+              },
+              "destination": {
+                "type": "string",
+                "description": "Required for MOVE, CONVOY_MOVE, SUPPORT, and CONVOY_TRANSPORT: the target territory."
+              },
+              "source": {
+                "type": "string",
+                "description": "Required for SUPPORT and CONVOY_TRANSPORT: the territory of the supported/convoyed unit."
+              }
+            }
+          }
+        }
+      }
+    }
   },
   {
     "name": "send_message",

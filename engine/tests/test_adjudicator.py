@@ -8,6 +8,7 @@ from engine.adjudicator import (
     initialize_standard_game,
     lambda_handler,
     validate_order,
+    validate_orders,
 )
 
 
@@ -39,6 +40,53 @@ def test_validate_order_rejects_illegal_move() -> None:
         )
 
 
+def test_validate_orders_accepts_a_legal_order_set() -> None:
+    state = initialize_standard_game()
+
+    validate_orders(
+        state,
+        "ENGLAND",
+        [
+            {"type": "MOVE", "location": "Liverpool", "destination": "Wales"},
+            {"type": "HOLD", "location": "London Coast"},
+        ],
+    )
+
+
+def test_validate_orders_rejects_an_illegal_order_in_the_set() -> None:
+    state = initialize_standard_game()
+
+    with pytest.raises(IllegalOrderError):
+        validate_orders(
+            state,
+            "ENGLAND",
+            [
+                {"type": "HOLD", "location": "London Coast"},
+                {"type": "MOVE", "location": "Liverpool", "destination": "Paris"},
+            ],
+        )
+
+
+def test_validate_orders_rejects_duplicate_unit_orders() -> None:
+    state = initialize_standard_game()
+    order = {"type": "HOLD", "location": "Liverpool"}
+
+    with pytest.raises(IllegalOrderError, match="Multiple orders"):
+        validate_orders(state, "ENGLAND", [order, order])
+
+
+def test_validate_order_accepts_a_fleet_move_into_a_bare_single_coast_territory() -> None:
+    """Fleets should be able to move using the plain (non-'Coast'-suffixed) name of a
+    single-coast land territory; the engine normalizes it to that territory's coast."""
+    state = initialize_standard_game()
+
+    validate_order(
+        state,
+        "AUSTRIA",
+        {"type": "MOVE", "location": "Trieste Coast", "destination": "Albania"},
+    )
+
+
 def test_adjudicate_movement_defaults_omitted_units_to_hold() -> None:
     state = initialize_standard_game()
 
@@ -67,6 +115,25 @@ def test_adjudicate_movement_rejects_duplicate_unit_orders() -> None:
 
     with pytest.raises(IllegalOrderError, match="Multiple orders"):
         adjudicate_movement(state, {"ENGLAND": [order, order]})
+
+
+def test_adjudicate_movement_accepts_a_list_of_per_power_order_entries() -> None:
+    state = initialize_standard_game()
+
+    result = adjudicate_movement(
+        state,
+        [
+            {
+                "power": "ENGLAND",
+                "orders": [{"type": "MOVE", "location": "Liverpool", "destination": "Wales"}],
+            },
+            {"power": "FRANCE", "orders": []},
+        ],
+    )
+
+    assert ("ENGLAND", "ARMY", "Wales") in {
+        (unit["power"], unit["type"], unit["location"]) for unit in result["units"]
+    }
 
 
 def test_adjudicate_movement_resolves_equal_strength_bounce() -> None:
@@ -288,6 +355,16 @@ def test_lambda_handler_dispatches_engine_actions() -> None:
             "state": state,
             "power": "ENGLAND",
             "order": {"type": "MOVE", "location": "Liverpool", "destination": "Wales"},
+        },
+        None,
+    ) == {"valid": True}
+
+    assert lambda_handler(
+        {
+            "action": "validate_orders",
+            "state": state,
+            "power": "ENGLAND",
+            "orders": [{"type": "MOVE", "location": "Liverpool", "destination": "Wales"}],
         },
         None,
     ) == {"valid": True}

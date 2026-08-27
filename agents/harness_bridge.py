@@ -46,7 +46,11 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         raise AgentMalformedOutputError("Harness returned malformed tool use") from error
     if not tool_calls:
         raise AgentMalformedOutputError("Harness returned no tool use")
-    return {"toolCalls": tool_calls}
+    submit_orders = next((call for call in tool_calls if call["name"] == "submit_orders"), None)
+    result: dict[str, Any] = {"toolCalls": tool_calls}
+    if submit_orders is not None:
+        result["submitOrders"] = submit_orders
+    return result
 
 
 def _agentcore_session_id(game_id: str) -> str:
@@ -73,6 +77,8 @@ def _sanitize_agentcore_id(value: str) -> str:
 
 
 def _render_turn_context(event: Mapping[str, Any]) -> str:
+    if event.get("phase") == "orders":
+        return _render_orders_context(event)
     round_number = int(event.get("round", 1))
     inbox = event.get("inbox", [])
     notice = "Negotiation is open; no orders have been executed."
@@ -92,6 +98,21 @@ def _render_turn_context(event: Mapping[str, Any]) -> str:
         "during negotiation it records readiness only and does not execute the orders.\n\n"
         f"Received messages:\n{messages}\n\n"
         "Current authoritative game state:\n" + json.dumps(event["gameState"], sort_keys=True)
+    )
+
+
+def _render_orders_context(event: Mapping[str, Any]) -> str:
+    notice = (
+        "Negotiation has ended. Call submit_orders now with one order for every unit you control."
+    )
+    retry_reason = event.get("retryReason")
+    if retry_reason:
+        notice = (
+            "Your previous order set was rejected as illegal: "
+            f"{retry_reason}. Call submit_orders again with a corrected, fully legal order set."
+        )
+    return f"{notice}\n\nCurrent authoritative game state:\n" + json.dumps(
+        event["gameState"], sort_keys=True
     )
 
 

@@ -148,6 +148,7 @@ def test_harness_bridge_uses_private_actor_and_session_identity(
     assert response["toolCalls"] == [
         {"id": "tool-1", "name": "send_message", "input": {"to": "ENGLAND", "body": "Hello"}}
     ]
+    assert "submitOrders" not in response
     assert (
         harness_client.invoke_harness.call_args.kwargs["actorId"]
         == "GAME-game-123-POWER-FRANCE-XXXXXXX"
@@ -161,6 +162,84 @@ def test_harness_bridge_uses_private_actor_and_session_identity(
     assert "ENGLAND -> FRANCE: Shall we ally?" in prompt
     assert "GERMANY -> PUBLIC: Germany seeks peace." in prompt
     assert "records readiness only" in prompt
+
+
+def test_harness_bridge_surfaces_submit_orders_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": [
+            {
+                "contentBlockStart": {
+                    "contentBlockIndex": 0,
+                    "start": {"toolUse": {"toolUseId": "tool-1", "name": "submit_orders"}},
+                }
+            },
+            {
+                "contentBlockDelta": {
+                    "contentBlockIndex": 0,
+                    "delta": {"toolUse": {"input": '{"orders":[]}'}},
+                }
+            },
+        ]
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+
+    response = harness_lambda_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "phase": "orders",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+        },
+        None,
+    )
+
+    assert response["submitOrders"] == {
+        "id": "tool-1",
+        "name": "submit_orders",
+        "input": {"orders": []},
+    }
+    prompt = harness_client.invoke_harness.call_args.kwargs["messages"][0]["content"][0]["text"]
+    assert "Call submit_orders now with one order for every unit you control" in prompt
+
+
+def test_harness_bridge_orders_retry_prompt_states_the_rejection_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": [
+            {
+                "contentBlockStart": {
+                    "contentBlockIndex": 0,
+                    "start": {"toolUse": {"toolUseId": "tool-1", "name": "submit_orders"}},
+                }
+            },
+            {
+                "contentBlockDelta": {
+                    "contentBlockIndex": 0,
+                    "delta": {"toolUse": {"input": '{"orders":[]}'}},
+                }
+            },
+        ]
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+
+    harness_lambda_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "phase": "orders",
+            "retryReason": "Illegal order set for FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+        },
+        None,
+    )
+
+    prompt = harness_client.invoke_harness.call_args.kwargs["messages"][0]["content"][0]["text"]
+    assert "rejected as illegal: Illegal order set for FRANCE" in prompt
 
 
 def test_harness_bridge_translates_throttling(monkeypatch: pytest.MonkeyPatch) -> None:

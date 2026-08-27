@@ -199,7 +199,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
       },
       Model: {
         BedrockModelConfig: {
-          ModelId: "global.anthropic.claude-sonnet-5",
+          ModelId: "global.anthropic.claude-haiku-4-5",
         },
       },
       Tools: Match.arrayWith([
@@ -228,7 +228,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
       {
         Model: {
           BedrockModelConfig: {
-            ModelId: "global.anthropic.claude-sonnet-5",
+            ModelId: "global.anthropic.claude-haiku-4-5",
           },
         },
       },
@@ -326,8 +326,30 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
               ".*MALFORMED_OUTPUT.*MarkMalformedNotReady.*WriteNegotiationTimeout.*",
             ),
             Match.stringLikeRegexp(
-              ".*TIMEOUT.*MarkTimeoutNotReady.*MaxConcurrency.*IncrementNegotiationRound.*States.MathAdd.*EvaluateNegotiation.*ready.*NumericGreaterThanEqualsPath.*FinishNegotiation.*",
+              ".*TIMEOUT.*MarkTimeoutNotReady.*MaxConcurrency.*IncrementNegotiationRound.*States.MathAdd.*EvaluateNegotiation.*ready.*NumericGreaterThanEqualsPath.*FinishNegotiation.*OrdersPhase.*InvokeOrdersHarness.*",
             ),
+            Match.stringLikeRegexp(
+              ".*CheckSubmitOrdersCall.*turn\\.submitOrders.*MarkMissingSubmitOrders.*RetryOrdersHarness.*WriteOrdersTimeout.*WriteOrdersMalformed.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*retryReason.*EvaluateOrderRetry.*orderRetryLimit.*RetryOrdersHarness.*IncrementOrderAttempt.*ValidateOrders.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*validate_orders.*ExtractOrders.*turn\\.submitOrders.*ValidateOrders.*WriteOrderSubmitted.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*ORDER_SUBMITTED.*MarkOrdersAccepted.*WriteOrdersIllegal.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*ILLEGAL_ORDER.*HOLD.*MarkOrdersIllegalFallback.*WriteOrdersTimeout.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*TIMEOUT.*HOLD.*MarkOrdersTimeoutFallback.*WriteOrdersMalformed.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*MALFORMED_OUTPUT.*HOLD.*MarkOrdersMalformedFallback.*AdjudicateOrders.*",
+            ),
+            Match.stringLikeRegexp(".*adjudicate_movement.*orderResults.*"),
           ]),
         ],
       }),

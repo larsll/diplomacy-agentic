@@ -104,3 +104,64 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 - Memory is at-least-once diagnostic history: Italy's round-two input appeared twice and Russia's appeared three times after managed retries. Russia also had two signed assistant reasoning records; both contained empty text fields and opaque signatures rather than readable reasoning prose.
 - Added `scripts/inspect_agentcore_memory.py` and `docs/agentcore-memory-inspection.md` for repeatable read-only inspection. The utility resolves the deployed Memory ID, reads all seven namespaces, retains explicit tool records, and reports reasoning event IDs plus text/signature length and digest metadata.
 - Reasoning-record validation: the live inspector reports both Russia events with `textOmitted: false`, zero text characters, and signature lengths of 14,000 and 13,436. The focused pytest, Ruff lint/format, strict mypy, credential scan, and `git diff --check` pass.
+- Implemented the orders phase per PLAN.md section 7: `OrdersPhase` invokes each power's Harness with a phase-aware prompt (`agents/harness_bridge.py`'s `_render_orders_context`), extracts the `submit_orders` tool call, validates the full per-power order set atomically via a new `engine/adjudicator.py` `validate_orders` (raising `IllegalOrderError` on any illegal or duplicate-unit order), and persists an `ORDER_SUBMITTED` frame only after validation succeeds.
+- Illegal order sets trigger a bounded retry loop: an explicit `attempt` counter (seeded at 0, incremented via a `States.MathAdd` Pass state) re-invokes the Harness with `retryReason` set from the validation error, up to `config.timing.orderRetryLimit`, before falling back to a `DEGRADED_EVENT` (`reason: "ILLEGAL_ORDER", fallback: "HOLD"`) and an empty order set for that power. Timeout and malformed-output paths mirror this pattern with their own reason codes, all falling back to `HOLD`.
+- Fixed two bugs found only through synthesis/dump inspection this session: the extraction JSONPath (`$.turn.toolCalls[?(@.name == 'submit_orders')][0].input.orders`) previously grabbed only the first order in a power's submission; and a manual `.addRetry()` on the Harness invoke task duplicated the `LambdaInvoke` default retry block. `sfn.Pass` has no `.addCatch()` in this CDK version, so a missing `submit_orders` call is detected via `sfn.Choice` + `sfn.Condition.isPresent(...)` instead.
+- `adjudicate_movement` now accepts either a `{power: [orders]}` mapping or a flat list of `{power, orders}` entries (the natural shape of the Map state's `$.orderResults` output), normalized via `_normalize_orders_by_power`.
+- Final local validation: all 12 CDK assertions pass (`npm test` in `cdk/`, including rewritten chunk-respecting orders-phase regexes in `cdk/test/application-stage.test.ts`); 246 Python tests pass (`pytest engine/ agents/ api/ config/ orchestration/`); Ruff lint/format and strict mypy pass for `engine/adjudicator.py` and `agents/harness_bridge.py`; TypeScript `tsc --noEmit` passes.
+- Deploy of `dev/Engine`, `dev/Agent`, `dev/Orchestration` initially failed: `SCHEMA_VALIDATION_FAILED` on `CheckSubmitOrdersCall`'s `Choice` `Variable`. AWS Step Functions rejects JSONPath filter expressions (`$.turn.toolCalls[?(@.name=='submit_orders')][0]`) in a Choice `Variable` field — only `Parameters`/`ResultSelector` support filters; CDK synth and jest's `Template.fromStack` assertions never caught this, since neither validates against the real ASL schema.
+- Fixed by having `agents/harness_bridge.py`'s `lambda_handler` return a `submitOrders` key (the matched tool call, only present when found) alongside `toolCalls`, so the state machine's Choice and extraction Pass state use plain reference paths (`$.turn.submitOrders`, `$.turn.submitOrders.input.orders`) instead of filter expressions. Added `agents/tests/test_adapters.py` coverage for `submitOrders` presence/absence and the orders-phase/retry prompt text.
+- Redeployed `dev/Engine`, `dev/Agent`, `dev/Orchestration` after the fix; all three stacks reached `UPDATE_COMPLETE`. 248 Python tests and all 12 CDK assertions pass post-fix.
+- Next: write `RESOLUTION`/`BOARD_STATE` frames after `AdjudicateOrders`, then add `NarrateResolution`, `RetreatsPhase`, `BuildsPhase`, and `CheckSpend`. Also still open: Harness tool-choice for `submit_orders` during the orders phase is enforced only via prompt text, not a Bedrock/AgentCore `toolChoice` parameter — same open question as for negotiation's readiness signal. A live end-to-end orders-phase smoke test (actually running a game through `OrdersPhase`) has not yet been performed.
+
+## 2026-08-27 - Live smoke test tooling + four real orders-phase bugs found and fixed
+
+- Built `scripts/run_smoke_game.py` (+ `scripts/tests/test_run_smoke_game.py`), a reusable on-demand
+  smoke test that resolves deployed `dev`/`demo` resources dynamically (via `list_stack_resources`,
+  since CDK logical IDs are hashed), starts a real Step Functions execution directly against a
+  deployed state machine, polls to completion, and summarizes the Frames table by frame type.
+  Invoke as `python -m scripts.run_smoke_game --stage dev` (module form needed for `config` import).
+- Running it live against `dev` (real Bedrock cost, confirmed with the user each time) surfaced four
+  real, previously-undetected bugs, none of which `cdk synth`/`npx cdk diff`/jest ever caught:
+  1. `agents/schema/actions.json`'s `submit_orders` tool schema had no `items` schema on `orders`,
+     letting models return free-text order strings instead of structured objects. Fixed by adding a
+     full `items` schema (`type` enum, `location`, `destination`, `source`).
+  2. `WriteOrdersMalformed` (`cdk/lib/orchestration-stack.ts`) unconditionally read `$.error.Cause`,
+     but that key only exists when reached via an exception `Catch`; reaching it via
+     `CheckSubmitOrdersCall.otherwise()` (harness succeeded but made no `submit_orders` call) has no
+     `$.error`, throwing an uncaught `States.Runtime` that failed the whole execution. Fixed by adding
+     a `MarkMissingSubmitOrders` Pass state that synthesizes `$.error.Cause` before that branch.
+  3. `engine/adjudicator.py`'s `_build_command` rejected legal fleet moves into single-coast land
+     territories (e.g. `Kiel Coast -> Denmark`) because pydip requires fleets to target the
+     `<Territory> Coast` node. Fixed with `_resolve_fleet_destination` normalization + a regression
+     test in `engine/tests/test_adjudicator.py`.
+  4. The orders-phase harness invoke had no `taskTimeout` (unlike the negotiation phase) and its
+     `Catch` lists only matched `States.Timeout`/`AgentTimeoutError`, not Lambda's own function-timeout
+     error `Sandbox.Timedout` — a slow model call crashed the whole execution instead of degrading.
+     Fixed by adding `taskTimeout` and catching `Sandbox.Timedout` on both negotiation and orders
+     harness invokes.
+  5. (The actual root cause of persistent "illegal order" storms after fixing #1-4): `ExtractOrders`
+     (`cdk/lib/orchestration-stack.ts`) used `parameters: {"orders.$": "$.turn.submitOrders.input.orders"}`
+     with `resultPath: "$.orders"`, which double-wraps the array into `$.orders = {"orders": [...]}`.
+     `validate_orders` then iterated a dict's keys (the string `"orders"`) instead of the order list,
+     rejecting every power's orders regardless of their actual legality. Fixed by using
+     `inputPath: "$.turn.submitOrders.input.orders"` (no `parameters`) to copy the array directly.
+- Validation: 253 Python tests (`engine/ agents/ api/ config/ orchestration/ scripts/`) and 12 CDK
+  jest tests pass after each fix; `dev/Engine`, `dev/Agent`, `dev/Orchestration` redeployed after each.
+  Final live run (`smoke-20260827T185915Z`, 3 negotiation rounds, 8 messages/power) reached overall
+  `SUCCEEDED`, with the 3 remaining `DEGRADED_EVENT`s (one genuine illegal order, one missing
+  `submit_orders` call, one model timeout) each correctly isolated per-power rather than crashing.
+- Changed the default model catalog entry for all seven powers from `claude-sonnet-5` to
+  `claude-haiku-4-5` in `config/default-game-config.json` (cheaper default for iterative smoke testing).
+  Not yet redeployed to `dev/Data`'s SSM parameter or re-validated live with Haiku as the active model.
+- Reviewed Bedrock/Anthropic docs: this codebase's `agents/_converse.py` sets no `inferenceConfig`
+  (no `maxTokens`) and no `thinking`/`effort` field, so extended thinking is off by default and the
+  max-output-tokens ceiling is whatever Bedrock's per-model default is — neither is explicitly chosen.
+- Environment note: `npm test --prefix cdk` intermittently fails with `Unknown system error -122`
+  copying Docker build context — caused by `/tmp` (tmpfs) filling up with leftover `cdk.out*` staging
+  dirs from repeated synth/diff/deploy runs, not a code regression; `rm -rf /tmp/cdk.out*` resolves it.
+- Next: (a) redeploy `dev/Data` and re-run the live smoke test to confirm Haiku 4.5 works end-to-end
+  as the default model; (b) design and implement fault-handling retry prompts that tell a power
+  specifically what was wrong with its last submission (e.g. "Your move was illegal: <reason>. Please
+  submit a corrected, fully legal order set.") for the illegal-order and missing-submit_orders retry
+  paths, not just the existing generic retry reason text.

@@ -5,6 +5,7 @@ from typing import Any
 
 from pydip.map.map import OwnershipMap
 from pydip.map.predefined import vanilla_dip
+from pydip.map.territory import LandTerritory
 from pydip.player.command.adjustment_command import (
     AdjustmentCreateCommand,
     AdjustmentDisbandCommand,
@@ -54,6 +55,9 @@ def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, Any]:
     if action == "validate_order":
         validate_order(event["state"], event["power"], event["order"])
         return {"valid": True}
+    if action == "validate_orders":
+        validate_orders(event["state"], event["power"], event["orders"])
+        return {"valid": True}
     if action == "adjudicate_movement":
         return adjudicate_movement(event["state"], event["orders"])
     if action == "adjudicate_retreats":
@@ -88,13 +92,41 @@ def validate_order(state: Mapping[str, Any], power: str, order: Mapping[str, Any
         raise IllegalOrderError(f"Illegal order for {power}: {order}") from error
 
 
+def validate_orders(
+    state: Mapping[str, Any], power: str, orders: Iterable[Mapping[str, Any]]
+) -> None:
+    """Validate every order a power submitted for the current movement phase."""
+    game_map, players = _reconstruct_position(state)
+    seen_units: set[Unit] = set()
+    try:
+        for order in orders:
+            command = _build_command(game_map, players, power, order)
+            if command.unit in seen_units:
+                raise IllegalOrderError(
+                    f"Multiple orders submitted for {power} unit at {command.unit.position}"
+                )
+            seen_units.add(command.unit)
+    except (AssertionError, KeyError, StopIteration, TypeError) as error:
+        raise IllegalOrderError(f"Illegal order set for {power}: {orders}") from error
+
+
+def _normalize_orders_by_power(
+    orders: Mapping[str, Iterable[Mapping[str, Any]]] | Iterable[Mapping[str, Any]],
+) -> Mapping[str, Iterable[Mapping[str, Any]]]:
+    """Accept either a {power: [orders]} mapping or a list of {power, orders} entries."""
+    if isinstance(orders, Mapping):
+        return orders
+    return {entry["power"]: entry.get("orders", []) for entry in orders}
+
+
 def adjudicate_movement(
     state: Mapping[str, Any],
-    orders_by_power: Mapping[str, Iterable[Mapping[str, Any]]],
+    orders_by_power: Mapping[str, Iterable[Mapping[str, Any]]] | Iterable[Mapping[str, Any]],
 ) -> dict[str, Any]:
     """Resolve movement orders, defaulting every omitted unit to hold."""
     game_map, players = _reconstruct_position(state)
     commands_by_unit: dict[Unit, Any] = {}
+    orders_by_power = _normalize_orders_by_power(orders_by_power)
 
     try:
         for power, orders in orders_by_power.items():
@@ -314,7 +346,10 @@ def _build_command(
     if order_type == "HOLD":
         return HoldCommand(player, unit)
     if order_type == "MOVE":
-        return MoveCommand(player, unit, order["destination"])
+        destination = order["destination"]
+        if unit.unit_type == UnitTypes.FLEET:
+            destination = _resolve_fleet_destination(game_map, destination)
+        return MoveCommand(player, unit, destination)
     if order_type == "CONVOY_MOVE":
         return ConvoyMoveCommand(player, unit, order["destination"])
 
@@ -330,6 +365,19 @@ def _find_unit(players: Mapping[str, Player], location: str) -> Unit:
     return next(
         unit for player in players.values() for unit in player.units if unit.position == location
     )
+
+
+def _resolve_fleet_destination(game_map: Any, destination: str) -> str:
+    """Normalize a bare, single-coast land-territory name to its coast for fleet moves.
+
+    Fleets must enter the `<Territory> Coast` node rather than the plain land-territory
+    node. Multi-coast territories (e.g. Spain, Bulgaria, St. Petersburg) are left
+    unchanged since the caller must disambiguate which coast to enter.
+    """
+    territory = game_map.name_map.get(destination)
+    if isinstance(territory, LandTerritory) and len(territory.coasts) == 1:
+        return territory.coasts[0].name
+    return destination
 
 
 def _serialize_units(units_by_player: Mapping[str, Iterable[Unit]]) -> list[dict[str, str]]:
