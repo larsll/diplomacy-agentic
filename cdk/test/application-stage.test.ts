@@ -402,13 +402,13 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
             ),
             Match.stringLikeRegexp(
               ".*NARRATOR.*MALFORMED_OUTPUT.*SKIP.*CheckNeedsAdjustments.*WINTER-ADJUSTMENT.*" +
-                "SelectAdjustmentHarnesses.*DiaryPhase.*WriteRetreatsResolutionFrames.*CheckNeedsAdjustments.*",
+                "SelectAdjustmentHarnesses.*MarkMidYear.*WriteRetreatsResolutionFrames.*CheckNeedsAdjustments.*",
             ),
             Match.stringLikeRegexp(
               ".*adjudicate_retreats.*retreatResults.*RetreatsPhase.*retreatSelection\\.items.*InvokeRetreatsHarness.*CheckSubmitOrdersCallRetreats.*",
             ),
             Match.stringLikeRegexp(
-              ".*select_retreat_powers.*DiaryPhase.*CheckWinCondition.*harnesses.*InvokeDiaryHarness.*CheckDiaryEntryCall.*",
+              ".*select_retreat_powers.*DiaryPhase.*AfterDiaryPhase.*harnesses.*InvokeDiaryHarness.*CheckDiaryEntryCall.*",
             ),
             Match.stringLikeRegexp(
               ".*CheckDiaryEntryCall.*turn\\.diaryEntry.*SeedDiaryDefaults.*SkipDiaryEntry.*SeedDiaryDefaults.*MergeDiaryEntryInput.*States\\.JsonMerge\\(\\$\\.diaryDefaults, \\$\\.turn\\.diaryEntry\\.input, false\\).*WriteDiaryEntry.*",

@@ -1,0 +1,111 @@
+"""Continuously poll a running (or finished) game's frames and print new events as they land.
+
+Usage: python -m scripts.watch_game --stage dev --game-id smoke-20260828T175228Z
+"""
+
+from __future__ import annotations
+
+import argparse
+import time
+from datetime import UTC, datetime
+from typing import Any
+
+import boto3
+
+from scripts.run_smoke_game import _physical_resource_id
+
+_TERMINAL_STATUSES = {"SUCCEEDED", "FAILED", "TIMED_OUT", "ABORTED"}
+
+
+def _describe_line(frame: dict[str, Any]) -> str:
+    frame_type = frame["type"]
+    payload = frame["payload"]
+    if frame_type == "BOARD_STATE":
+        return f"PHASE: {payload['phase']}"
+    if frame_type == "MESSAGE":
+        return f"  [{payload['from']} -> {payload['to']}] {payload['body']}"
+    if frame_type == "ORDER_SUBMITTED":
+        return f"  {payload['power']} submitted {len(payload['orders'])} order(s)"
+    if frame_type == "DEGRADED_EVENT":
+        return (
+            f"  !! {payload['power']} degraded ({payload['reason']}), "
+            f"fallback={payload['fallback']}"
+        )
+    if frame_type == "RESOLUTION":
+        return "  -- adjudicating --"
+    if frame_type == "NARRATION":
+        return f"  [narrator] {payload.get('bulletin', '')}"
+    if frame_type == "DIARY_ENTRY":
+        return f"  [{payload['power']} diary] {payload.get('summary', '')}"
+    if frame_type == "ELIMINATION":
+        return f"  !! ELIMINATED: {', '.join(payload.get('powers', []))}"
+    if frame_type == "GAME_END":
+        return (
+            f"-- GAME END ({payload.get('reason', '')}): "
+            f"winner(s) {', '.join(payload.get('winners', []))}"
+        )
+    return f"  [{frame_type}] {payload}"
+
+
+def watch(
+    frames_table_name: str,
+    game_id: str,
+    stepfunctions: Any,
+    execution_arn: str | None,
+    poll_interval: int,
+) -> None:
+    table = boto3.resource("dynamodb").Table(frames_table_name)
+    last_sk = "#"
+    last_status = None
+    while True:
+        response = table.query(
+            KeyConditionExpression="PK = :pk AND SK > :sk",
+            ExpressionAttributeValues={":pk": f"GAME#{game_id}", ":sk": last_sk},
+        )
+        items = sorted(response.get("Items", []), key=lambda item: item["SK"])
+        for item in items:
+            timestamp = datetime.now(UTC).strftime("%H:%M:%S")
+            print(f"[{timestamp}] {_describe_line(item)}")
+        if items:
+            last_sk = items[-1]["SK"]
+
+        status = None
+        if execution_arn is not None:
+            status = stepfunctions.describe_execution(executionArn=execution_arn)["status"]
+            if status != last_status:
+                print(f"[{datetime.now(UTC).strftime('%H:%M:%S')}] execution status={status}")
+                last_status = status
+        if status in _TERMINAL_STATUSES:
+            return
+        time.sleep(poll_interval)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stage", default="dev", choices=["dev", "demo"])
+    parser.add_argument("--region", default="eu-central-1")
+    parser.add_argument("--game-id", required=True)
+    parser.add_argument("--poll-interval", type=int, default=10)
+    args = parser.parse_args()
+
+    frames_table_name = _physical_resource_id(
+        f"AiDiplomacy-Data-{args.stage}", "Frames", "AWS::DynamoDB::Table", args.region
+    )
+    state_machine_arn = _physical_resource_id(
+        f"AiDiplomacy-Orchestration-{args.stage}",
+        "GameStateMachine",
+        "AWS::StepFunctions::StateMachine",
+        args.region,
+    )
+    stepfunctions = boto3.client("stepfunctions", region_name=args.region)
+    execution_arn = state_machine_arn.replace(":stateMachine:", ":execution:") + f":{args.game_id}"
+
+    print(f"watching gameId={args.game_id} (frames table={frames_table_name})")
+    try:
+        watch(frames_table_name, args.game_id, stepfunctions, execution_arn, args.poll_interval)
+    except KeyboardInterrupt:
+        print("stopped watching (game may still be running)")
+
+
+if __name__ == "__main__":
+    main()

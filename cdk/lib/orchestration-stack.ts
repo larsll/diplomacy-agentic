@@ -1075,19 +1075,31 @@ export class OrchestrationStack extends StageStack {
       .when(sfn.Condition.isPresent("$.activePowers.eliminated[0]"), writeEliminationFrame)
       .otherwise(updateActiveHarnesses);
     writeEliminationFrame.next(updateActiveHarnesses);
-    updateActiveHarnesses.next(diaryPhase);
+    // DiaryPhase runs after every movement/retreat phase, but the win-condition check (and the
+    // once-per-year turn counter) must only run after Winter Adjustments, so each side marks
+    // whether this is the year-end visit before funnelling into the shared DiaryPhase map.
+    const markYearEnd = new sfn.Pass(this, "MarkYearEnd", {
+      result: sfn.Result.fromBoolean(true),
+      resultPath: "$.isYearEnd",
+    });
+    updateActiveHarnesses.next(markYearEnd).next(diaryPhase);
     selectActivePowers.next(checkEliminations);
     selectAdjustmentHarnesses
       .next(buildsPhase)
       .next(adjudicateAdjustments)
       .next(writeAdjustmentsResolutionFrames)
       .next(selectActivePowers);
+    const markMidYear = new sfn.Pass(this, "MarkMidYear", {
+      result: sfn.Result.fromBoolean(false),
+      resultPath: "$.isYearEnd",
+    });
+    markMidYear.next(diaryPhase);
     checkNeedsAdjustments
       .when(
         sfn.Condition.stringMatches("$.gameState.phase", "*-WINTER-ADJUSTMENT"),
         selectAdjustmentHarnesses,
       )
-      .otherwise(diaryPhase);
+      .otherwise(markMidYear);
 
     // A power's supply-center count can only reach 18 while it still has a harness entry
     // (eliminated powers were already dropped from $.harnesses by SelectActivePowers above).
@@ -1147,7 +1159,13 @@ export class OrchestrationStack extends StageStack {
       .when(lastPowerStanding, markLastPowerStanding)
       .when(turnLimitReached, markTurnLimit)
       .otherwise(incrementTurn);
-    diaryPhase.next(checkWinCondition);
+    // Only the year-end (post-Winter-Adjustments) DiaryPhase visit checks win conditions and
+    // advances the turn counter; mid-year visits (after Spring/Fall movement or retreats) go
+    // straight back into the next negotiation round.
+    const afterDiaryPhase = new sfn.Choice(this, "AfterDiaryPhase")
+      .when(sfn.Condition.booleanEquals("$.isYearEnd", true), checkWinCondition)
+      .otherwise(initializeNegotiationRound);
+    diaryPhase.next(afterDiaryPhase);
 
     updateNarrativeSummary.next(checkNeedsRetreats);
     skipNarration.next(checkNeedsRetreats);

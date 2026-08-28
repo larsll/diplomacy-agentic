@@ -2,6 +2,44 @@
 
 Append concise session notes here. Record decisions, validation evidence, blockers, and the next concrete step; do not duplicate issue checklists.
 
+## 2026-08-28 (cont. 7) - Live smoke test on `dev`, `watch_game.py`, and a year-end turn-counting bug fix
+
+- Deployed the elimination/end-game feature (`86ddd0c`) to `dev` (`dev/Engine`, `dev/Agent`,
+  `dev/Orchestration`) and ran a long stability smoke test: 2 negotiation rounds, 8 messages/round,
+  configured for 10 game-years (`smoke-20260828T175228Z`, `SUCCEEDED`, 246 frames, ended with
+  `GAME_END (TURN_LIMIT)`).
+- Built `scripts/watch_game.py` (+ `scripts/tests/test_watch_game.py`): polls a game's Frames table
+  and Step Functions execution status, printing new frame events as they arrive and exiting once the
+  execution reaches a terminal status. Usage: `python -m scripts.watch_game --stage dev --game-id
+  <id> [--poll-interval N]`. Live-validated against the finished smoke-test game.
+- User noticed the finished game's frame counts looked off (28 `ORDER_SUBMITTED`, only 10
+  `NARRATION`) and that the game only reached `1906-SPRING-MOVEMENT` despite `maxGameTurns=10`.
+  Investigation found a real, pre-existing bug (confirmed via `git show 86ddd0c~1` — predates this
+  session's elimination work): `CheckWinCondition`/`incrementTurn` were reachable from BOTH the
+  correct once-per-year path (after Winter Adjustments) AND from `checkNeedsAdjustments.otherwise(
+  diaryPhase)`, which fires after every non-Winter-Adjustment phase resolution (Spring/Fall movement
+  and retreats — up to 4x/year). This meant the turn counter incremented, and win conditions were
+  evaluated, multiple times per real game-year, so a "10-year" config only ran ~5 real years.
+- Fix (`cdk/lib/orchestration-stack.ts`): each incoming edge into the shared `DiaryPhase` map now
+  sets an explicit `$.isYearEnd` boolean flag via a small Pass state first (`MarkYearEnd` from the
+  post-Winter-Adjustments/elimination path, `MarkMidYear` from `checkNeedsAdjustments.otherwise(...)`),
+  and a new `AfterDiaryPhase` Choice branches on that flag: only the year-end visit proceeds to
+  `CheckWinCondition`; mid-year visits go straight back to `InitializeNegotiationRound`.
+- Updated the two `cdk/test/application-stage.test.ts` chunk-ordered `Match.stringLikeRegexp`
+  assertions the restructuring broke (found by dumping the synthesized `DefinitionString` chunk-by-
+  chunk and simulating the arrayWith-in-order match in Python — see `/memories/repo/build-and-run.md`
+  for the reusable technique). Validation: 14/14 CDK jest tests, `tsc --noEmit`, `eslint`,
+  `prettier --check`, and `cdk synth` (both `dev`/`demo`) all clean; 295 Python tests
+  (`engine/ agents/ api/ config/ orchestration/ scripts/`) still pass (CDK-only change).
+- Deployed the fix to `dev/Agent` and `dev/Orchestration` and validated with a live 2-year smoke test
+  (`smoke-2yr-20260828`, 1 negotiation round, 4 messages/round, `maxGameTurns=2`): phase sequence was
+  `1901-SPRING → 1901-FALL → 1901-WINTER-ADJUSTMENT → 1902-SPRING → 1902-SPRING-RETREAT →
+  1902-FALL → 1902-WINTER-ADJUSTMENT → 1903-SPRING (GAME_END)` — exactly 2 real game-years (one turn
+  increment per Winter Adjustment) before hitting the turn limit, `SUCCEEDED`, winner RUSSIA (6 SC).
+  Confirms the fix: mid-year `DiaryPhase` visits (Spring/Fall movement, Spring retreat) no longer
+  advance the turn counter or check win conditions.
+  Not yet committed.
+
 ## 2026-08-28 (cont. 6) - Elimination and end-game victory conditions
 
 - Elimination: a power is eliminated when its `supplyCenters` list goes empty. Supply-center
