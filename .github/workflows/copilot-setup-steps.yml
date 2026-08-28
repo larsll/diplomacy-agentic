@@ -1,0 +1,52 @@
+name: Copilot Setup Steps
+
+# Prepares the environment the async Copilot coding agent runs in. Must stay named
+# copilot-setup-steps.yml with a job id of copilot-setup-steps for the agent to pick it up.
+# workflow_dispatch lets a human run/validate it manually the same way the agent does.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/copilot-setup-steps.yml
+  pull_request:
+    paths:
+      - .github/workflows/copilot-setup-steps.yml
+
+jobs:
+  copilot-setup-steps:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - name: Install Python dependencies
+        run: |
+          python -m venv .venv
+          source .venv/bin/activate
+          pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Install CDK dependencies
+        working-directory: cdk
+        run: npm install
+
+      # Optional: scoped read/diagnostic AWS access (docs/iam/README.md), configured via
+      # repository or Copilot environment secrets. Skipped entirely when AWS_ROLE_ARN isn't
+      # set. The agent must never use this to run cdk deploy or other mutating commands.
+      - name: Configure scoped AWS credentials (optional)
+        if: ${{ secrets.AWS_ROLE_ARN != '' }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: eu-central-1

@@ -1,0 +1,26 @@
+name: Bug report
+description: Report a problem with the game engine, agents, API, or infrastructure.
+labels: [bug]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Include the affected component (engine, agents, api, cdk, orchestration, scripts).
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs, game-id, or Step Functions execution ARN
+      render: shell

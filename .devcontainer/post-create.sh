@@ -21,6 +21,36 @@ pip install -r requirements-dev.txt
 npm install --prefix cdk
 npm install -g aws-cdk@^2.1139.0
 
+# Locally, docs/iam/setup-agentic-developer.sh writes the scoped ai-diplomacy profile into
+# ~/.aws-ai-diplomacy, which devcontainer.json bind-mounts to ~/.aws. That host directory
+# doesn't exist in Codespaces, so build the same base-user + assumed-role profile pair from
+# Codespaces secrets instead (repo Settings > Secrets and variables > Codespaces:
+# AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ROLE_ARN). No-op if those secrets aren't
+# configured or the profile already exists (e.g. from the bind mount). See docs/iam/README.md.
+AWS_CREDENTIALS_FILE="${HOME}/.aws/credentials"
+AWS_CONFIG_FILE_PATH="${HOME}/.aws/config"
+if [ -n "${CODESPACES:-}" ] && [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:-}" ] \
+  && [ -n "${AWS_ROLE_ARN:-}" ] && ! grep -q '^\[ai-diplomacy-base\]' "${AWS_CREDENTIALS_FILE}" 2>/dev/null; then
+  echo "Configuring AWS profile 'ai-diplomacy' from Codespaces secrets"
+  mkdir -p "${HOME}/.aws"
+  {
+    echo ""
+    echo "[ai-diplomacy-base]"
+    echo "aws_access_key_id = ${AWS_ACCESS_KEY_ID}"
+    echo "aws_secret_access_key = ${AWS_SECRET_ACCESS_KEY}"
+  } >>"${AWS_CREDENTIALS_FILE}"
+  {
+    echo ""
+    echo "[profile ai-diplomacy]"
+    echo "role_arn = ${AWS_ROLE_ARN}"
+    echo "source_profile = ai-diplomacy-base"
+    echo "region = ${AWS_REGION:-eu-central-1}"
+  } >>"${AWS_CONFIG_FILE_PATH}"
+  # Unset so nothing downstream (including this script's own docker login below) uses the
+  # raw base-user key directly instead of going through AWS_PROFILE=ai-diplomacy.
+  unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+fi
+
 # Authenticate docker to AWS public ECR (public.ecr.aws) so pulling the SAM/Lambda base
 # images used for bundling isn't limited to anonymous-pull rate limits.
 if aws sts get-caller-identity --no-cli-pager >/dev/null 2>&1; then

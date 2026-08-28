@@ -95,3 +95,26 @@ Inside the devcontainer this works with no extra configuration, since `~/.aws-ai
 mounted as the container's `~/.aws`. Running it directly on the host (outside the container)
 instead needs `AWS_CONFIG_FILE=~/.aws-ai-diplomacy/config AWS_SHARED_CREDENTIALS_FILE=~/.aws-ai-diplomacy/credentials`
 alongside `AWS_PROFILE`, since it isn't your host's default `~/.aws`.
+
+## Codespaces and the Copilot coding agent
+
+Neither GitHub Codespaces nor the async Copilot coding agent has your `~/.aws-ai-diplomacy`
+directory to bind-mount, so they need the same base-user + assumed-role profile pair delivered a
+different way: as secrets, using the access key created above.
+
+1. Read the base-user access key out of the local profile (never re-create a new key just for
+   this): `aws configure get aws_access_key_id --profile ai-diplomacy-base` and the matching
+   `aws_secret_access_key`.
+2. Configure three **Codespaces secrets** (repo Settings > Secrets and variables > Codespaces) and
+   the equivalent **Actions/Copilot environment secrets** (Settings > Copilot > Coding agent, or
+   Settings > Secrets and variables > Actions) for read/diagnostic access:
+   - `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` — the `AiDiplomacy-AgenticDeveloper` user's key.
+   - `AWS_ROLE_ARN` — `arn:aws:iam::<account-id>:role/AiDiplomacy-AgenticDeveloper`.
+3. `.devcontainer/post-create.sh` builds the `ai-diplomacy-base`/`ai-diplomacy` profile pair from
+   those secrets on first Codespace creation; `.github/workflows/copilot-setup-steps.yml` assumes
+   the role directly via `aws-actions/configure-aws-credentials` for the coding agent. Both are
+   no-ops if the secrets aren't configured.
+
+This grants the same scoped role as local development — never wider. Regardless of scope, the
+coding agent must never use this access to run `cdk deploy`, `cdk destroy`, or other mutating
+commands autonomously (see `AGENTS.md`).
