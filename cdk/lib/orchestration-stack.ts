@@ -756,10 +756,12 @@ export class OrchestrationStack extends StageStack {
         "harnessArn.$": "$$.Map.Item.Value.harnessArn",
         "power.$": "$$.Map.Item.Value.power",
         "requiredCount.$": "$$.Map.Item.Value.requiredCount",
+        "availableBuildLocations.$": "$$.Map.Item.Value.availableBuildLocations",
         "gameId.$": "$.gameId",
         "gameState.$": "$.gameState",
         "config.$": "$.config",
         attemptState: { attempt: 0 },
+        buildConfirmed: false,
       },
       maxConcurrency: 7,
       resultPath: "$.buildResults",
@@ -776,8 +778,11 @@ export class OrchestrationStack extends StageStack {
           "power.$": "$.power",
           "gameState.$": "$.gameState",
           "requiredCount.$": "$.requiredCount",
+          "availableBuildLocations.$": "$.availableBuildLocations",
           phase: "builds",
-          ...(includeRetryReason ? { "retryReason.$": "$.error.Cause" } : {}),
+          ...(includeRetryReason
+            ? { "retryReason.$": "$.error.Cause", "retryErrorType.$": "$.error.Error" }
+            : {}),
         }),
         payloadResponseOnly: true,
         resultPath: "$.turn",
@@ -902,7 +907,34 @@ export class OrchestrationStack extends StageStack {
     incrementBuildAttempt.next(evaluateBuildRetry);
     markMissingSubmitOrdersBuilds.next(incrementBuildAttempt);
     extractBuildOrders.next(validateAdjustmentOrders);
-    validateAdjustmentOrders.next(writeBuildOrderSubmitted).next(markBuildOrdersAccepted);
+
+    const markBuildForfeitureConfirm = new sfn.Pass(this, "MarkBuildForfeitureConfirm", {
+      parameters: {
+        Error: "ConfirmBuildForfeiture",
+        "Cause.$":
+          "States.Format('You have {} build(s) available but submitted no BUILD orders. Are " +
+          "you sure you want to forfeit them? Call submit_orders again with BUILD orders to use " +
+          "them, or submit an empty order list again to confirm forfeiting.', $.requiredCount)",
+      },
+      resultPath: "$.error",
+    });
+    const markBuildConfirmedTrue = new sfn.Pass(this, "MarkBuildConfirmedTrue", {
+      result: sfn.Result.fromBoolean(true),
+      resultPath: "$.buildConfirmed",
+    });
+    markBuildForfeitureConfirm.next(markBuildConfirmedTrue).next(retryBuildsHarness);
+    const checkBuildForfeiture = new sfn.Choice(this, "CheckBuildForfeiture")
+      .when(
+        sfn.Condition.and(
+          sfn.Condition.numberGreaterThan("$.requiredCount", 0),
+          sfn.Condition.not(sfn.Condition.isPresent("$.orders[0]")),
+          sfn.Condition.not(sfn.Condition.booleanEquals("$.buildConfirmed", true)),
+        ),
+        markBuildForfeitureConfirm,
+      )
+      .otherwise(writeBuildOrderSubmitted);
+    validateAdjustmentOrders.next(checkBuildForfeiture);
+    writeBuildOrderSubmitted.next(markBuildOrdersAccepted);
     retryBuildsHarness.next(checkSubmitOrdersCallBuilds);
     buildsPhase.itemProcessor(invokeBuildsHarness.next(checkSubmitOrdersCallBuilds));
     const adjudicateAdjustments = new sfnTasks.LambdaInvoke(this, "AdjudicateAdjustments", {

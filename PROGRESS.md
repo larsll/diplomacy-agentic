@@ -340,3 +340,48 @@ Append concise session notes here. Record decisions, validation evidence, blocke
   session.
 - Next: deploy to `dev` and run a live smoke game to observe a full season loop end-to-end; then
   narration and spend/budget-stop tracking remain the two largest deferred milestones.
+
+## 2026-08-28 (cont. 2) - report_game.py BUILD display bug, confirm-build-forfeiture UX, and explicit build-location prompts
+
+- Fixed `scripts/report_game.py`: `_order_outcome` always looked up `location` in `prev_units`
+  (pre-phase units), which by definition never contains a newly-built unit's location, so every
+  successful `BUILD` order was misreported as "no unit found at <location>, skipped". Special-cased
+  `BUILD` orders to check `new_units` (post-phase) instead, and made `_format_order` render the unit
+  type for BUILD orders. Added a regression test; confirmed against live data
+  (`smoke-20260828T093430Z`, Turkey's `A Smyrna BUILD`).
+- Added a "confirm build forfeiture" (are-you-sure) flow: when a power has `requiredCount > 0` but
+  submits no BUILD orders, `cdk/lib/orchestration-stack.ts`'s `BuildsPhase` now routes through
+  `MarkBuildForfeitureConfirm` (a `Pass` synthesizing a direct question via `States.Format`) before
+  accepting the forfeiture, gated by a `buildConfirmed` boolean seeded false in the Map item and set
+  true only after the confirm-ask fires once. This reuses the existing retry-harness infrastructure
+  but is decoupled from `orderRetryLimit` (a design pattern worth reusing for future "ask again" UX).
+  `agents/harness_bridge.py`'s `_render_builds_context` shows the confirmation question directly
+  (no "rejected" framing) when `retryErrorType == "ConfirmBuildForfeiture"`.
+- Root-caused a related agent-usability gap: the build prompt only stated a count ("BUILD up to N"),
+  not which specific home supply centers were actually buildable, so agents attempted illegal builds
+  at already-occupied home centers (observed live: France repeatedly tried `BUILD Brest` while a fleet
+  already occupied Brest). Added `engine/adjudicator.py`'s `available_build_locations(state, power)`,
+  which computes each unoccupied home supply center a power may build at using pydip's
+  `OwnershipMap.home_territories`/`owned_territories` and `game_map.relevant_name_for_territory` for
+  occupancy, returning the ARMY location string and, for coastal territories, the FLEET coast-node
+  name(s) (handling divided-coast centers like St. Petersburg's North/South Coast). Threaded through
+  `select_adjustment_powers` (always present, empty list for disband-only powers to avoid a
+  `States.Runtime` on an absent `$$.Map.Item.Value.availableBuildLocations` reference) ->
+  `BuildsPhase`'s `itemSelector` -> the harness invoke payload -> `_render_builds_context`, which now
+  enumerates the eligible locations (or explicitly states all home centers are occupied) instead of
+  just a count.
+- Validation: 284 Python tests pass (`pytest scripts/ engine/ agents/ api/ config/ orchestration/ -q`);
+  `tsc --noEmit`, `eslint`, and 12/12 CDK jest pass (note: `npm test`/jest in this environment
+  intermittently fails with `Unknown system error -122` from a stale `/tmp` Docker-asset cache —
+  pre-existing environment issue, unrelated to code changes; `rm -rf /tmp/jest_rs /tmp/cdk.out*` and
+  rerunning with `--cache=false` resolves it, confirmed by reproducing the same failure on unmodified
+  `main` via `git stash`). Redeployed `dev/Engine`, `dev/Agent`, `dev/Orchestration`.
+- Live validation: ran a 4-turn/2-negotiation-round smoke test (`smoke-20260828T115550Z`) ->
+  `SUCCEEDED`, reaching two `WINTER-ADJUSTMENT` phases (1901, 1902). All 5 BUILD orders across both
+  phases succeeded with zero illegal-location retries (Austria: Vienna, France: Paris, Russia: Warsaw,
+  Turkey: Constantinople Coast in 1901; Italy: Naples Coast, Turkey: Constantinople Coast in 1902).
+  Paginated the execution history (2,868 events across 3 pages) and confirmed `availableBuildLocations`
+  was correctly computed and delivered live, e.g. Austria received `[Trieste (ARMY/FLEET), Vienna
+  (ARMY only)]`, correctly excluding occupied Budapest/Serbia/Albania.
+- Next: none outstanding for these three fixes; all validated live. Narration and spend/budget-stop
+  tracking remain the largest deferred milestones.

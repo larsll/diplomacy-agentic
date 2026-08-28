@@ -5,6 +5,7 @@ from engine.adjudicator import (
     adjudicate_adjustments,
     adjudicate_movement,
     adjudicate_retreats,
+    available_build_locations,
     calculate_adjustment_counts,
     initialize_standard_game,
     lambda_handler,
@@ -409,7 +410,73 @@ def test_select_adjustment_powers_only_returns_powers_that_must_act() -> None:
     harnesses = [{"power": "GERMANY", "harnessArn": "de"}, {"power": "FRANCE", "harnessArn": "fr"}]
 
     assert select_adjustment_powers(state, harnesses) == [
-        {"power": "GERMANY", "harnessArn": "de", "requiredCount": 1}
+        {
+            "power": "GERMANY",
+            "harnessArn": "de",
+            "requiredCount": 1,
+            "availableBuildLocations": [
+                {"territory": "Berlin", "army": "Berlin", "fleet": ["Berlin Coast"]}
+            ],
+        }
+    ]
+
+
+def test_select_adjustment_powers_omits_locations_for_powers_that_must_disband() -> None:
+    state = {
+        **initialize_standard_game(),
+        "phase": "1901-WINTER-ADJUSTMENT",
+        "units": [
+            {"power": "FRANCE", "type": "FLEET", "location": "Mid-Atlantic Ocean"},
+            {"power": "FRANCE", "type": "ARMY", "location": "Paris"},
+            {"power": "FRANCE", "type": "ARMY", "location": "Marseilles"},
+        ],
+        "supplyCenters": {
+            **initialize_standard_game()["supplyCenters"],
+            "FRANCE": ["Marseilles", "Paris"],
+        },
+    }
+    harnesses = [{"power": "FRANCE", "harnessArn": "fr"}]
+
+    assert select_adjustment_powers(state, harnesses) == [
+        {"power": "FRANCE", "harnessArn": "fr", "requiredCount": -1, "availableBuildLocations": []}
+    ]
+
+
+def test_available_build_locations_excludes_occupied_home_centers() -> None:
+    state = {
+        **initialize_standard_game(),
+        "phase": "1901-WINTER-ADJUSTMENT",
+        "units": [
+            {"power": "FRANCE", "type": "FLEET", "location": "Brest Coast"},
+            {"power": "FRANCE", "type": "ARMY", "location": "Marseilles"},
+            {"power": "FRANCE", "type": "ARMY", "location": "Portugal"},
+        ],
+        "supplyCenters": {
+            **initialize_standard_game()["supplyCenters"],
+            "FRANCE": ["Brest", "Marseilles", "Paris", "Portugal"],
+        },
+    }
+
+    assert available_build_locations(state, "FRANCE") == [{"territory": "Paris", "army": "Paris"}]
+
+
+def test_available_build_locations_lists_multiple_coasts_for_divided_home_centers() -> None:
+    state = {
+        **initialize_standard_game(),
+        "phase": "1901-WINTER-ADJUSTMENT",
+        "units": [
+            {"power": "RUSSIA", "type": "ARMY", "location": "Moscow"},
+            {"power": "RUSSIA", "type": "ARMY", "location": "Warsaw"},
+            {"power": "RUSSIA", "type": "FLEET", "location": "Sevastopol Coast"},
+        ],
+    }
+
+    assert available_build_locations(state, "RUSSIA") == [
+        {
+            "territory": "St. Petersburg",
+            "army": "St. Petersburg",
+            "fleet": ["St. Petersburg North Coast", "St. Petersburg South Coast"],
+        }
     ]
 
 

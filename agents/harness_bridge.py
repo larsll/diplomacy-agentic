@@ -141,14 +141,39 @@ def _render_retreats_context(event: Mapping[str, Any]) -> str:
     )
 
 
+def _describe_build_location(location: Mapping[str, Any]) -> str:
+    territory = location["territory"]
+    fleet_coasts = location.get("fleet")
+    if not fleet_coasts:
+        return f"{territory} (ARMY only, location='{territory}')"
+    if len(fleet_coasts) == 1:
+        return f"{territory} (ARMY at location='{territory}' or FLEET at location='{fleet_coasts[0]}')"
+    coasts = ", ".join(f"'{coast}'" for coast in fleet_coasts)
+    return f"{territory} (ARMY at location='{territory}' or FLEET at one of: {coasts})"
+
+
 def _render_builds_context(event: Mapping[str, Any]) -> str:
     required_count = event.get("requiredCount")
     if required_count is not None and int(required_count) > 0:
+        available_locations = event.get("availableBuildLocations") or []
+        if available_locations:
+            locations_text = "; ".join(
+                _describe_build_location(location) for location in available_locations
+            )
+            location_notice = (
+                f"You can build at the following unoccupied home supply center(s): "
+                f"{locations_text}. Any other location is illegal for a build this phase."
+            )
+        else:
+            location_notice = (
+                "All of your home supply centers are currently occupied, so you cannot "
+                "build this phase."
+            )
         notice = (
             f"It is your winter adjustment phase. You may BUILD up to {required_count} new "
-            "unit(s) at unoccupied home supply centers you control. Call submit_orders with "
-            "your BUILD orders (each needs 'unitType' and 'location'), or an empty order list "
-            "to forfeit some or all of your builds."
+            f"unit(s). {location_notice} Call submit_orders with your BUILD orders (each needs "
+            "'unitType' and 'location'), or an empty order list to forfeit some or all of "
+            "your builds."
         )
     elif required_count is not None and int(required_count) < 0:
         notice = (
@@ -161,7 +186,9 @@ def _render_builds_context(event: Mapping[str, Any]) -> str:
             "'unitType' and 'location') or DISBAND orders for the required number of units."
         )
     retry_reason = event.get("retryReason")
-    if retry_reason:
+    if retry_reason and event.get("retryErrorType") == "ConfirmBuildForfeiture":
+        notice = retry_reason
+    elif retry_reason:
         notice = (
             f"Your previous submission was rejected: {retry_reason} Call submit_orders again "
             "with a corrected, fully legal set of build/disband orders."

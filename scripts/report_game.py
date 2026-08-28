@@ -51,6 +51,8 @@ def _format_order(order: Mapping[str, Any]) -> str:
         return f"{location} Support {order['source']} -> {order['destination']}"
     if order_type == "CONVOY_TRANSPORT":
         return f"{location} Convoy {order['source']} -> {order['destination']}"
+    if order_type == "BUILD":
+        return f"{location} BUILD {_UNIT_LABEL.get(order['unitType'], order['unitType'])}"
     return f"{location} {order_type}"
 
 
@@ -70,6 +72,15 @@ def _order_outcome(
     dislodged: Mapping[tuple[str, str], Mapping[str, Any]],
 ) -> str:
     location = order["location"]
+    if order["type"] == "BUILD":
+        unit_type = order["unitType"]
+        label = _UNIT_LABEL.get(unit_type, unit_type)
+        if (power, unit_type, location) in new_units or (power, unit_type, f"{location} Coast") in new_units:
+            result = "succeeded"
+        else:
+            result = "failed, no unit built"
+        return f"{power}: {label} {location} BUILD ({result})"
+
     unit_type = next((t for (p, t, loc) in prev_units if p == power and loc == location), None)
     if unit_type is None:
         return f"{power}: {_format_order(order)} (no unit found at {location}, skipped)"

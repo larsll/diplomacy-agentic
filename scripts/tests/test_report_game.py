@@ -192,3 +192,43 @@ def test_build_report_matches_single_coast_fleet_destination_suffix() -> None:
     report = build_report(frames)
 
     assert "AUSTRIA: F Trieste Coast -> Albania (succeeded)" in report
+
+
+def test_build_report_summarizes_successful_build() -> None:
+    initial_board = {
+        "type": "BOARD_STATE",
+        "payload": {
+            "phase": "1901-WINTER-ADJUSTMENT",
+            "units": [{"power": "TURKEY", "type": "FLEET", "location": "Ankara Coast"}],
+            "supplyCenters": {"TURKEY": ["Ankara", "Smyrna"]},
+            "dislodged": [],
+        },
+    }
+    resolved_board = {
+        "type": "BOARD_STATE",
+        "payload": {
+            "phase": "1902-SPRING-MOVEMENT",
+            "units": [
+                {"power": "TURKEY", "type": "FLEET", "location": "Ankara Coast"},
+                {"power": "TURKEY", "type": "ARMY", "location": "Smyrna"},
+            ],
+            "supplyCenters": {"TURKEY": ["Ankara", "Smyrna"]},
+            "dislodged": [],
+        },
+    }
+    frames = [
+        initial_board,
+        {
+            "type": "ORDER_SUBMITTED",
+            "payload": {
+                "power": "TURKEY",
+                "orders": [{"type": "BUILD", "location": "Smyrna", "unitType": "ARMY"}],
+            },
+        },
+        resolved_board,
+    ]
+
+    report = build_report(frames)
+
+    assert "TURKEY orders: Smyrna BUILD A" in report
+    assert "TURKEY: A Smyrna BUILD (succeeded)" in report

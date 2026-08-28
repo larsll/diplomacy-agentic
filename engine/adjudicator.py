@@ -161,10 +161,46 @@ def select_adjustment_powers(
     """Return the harness entries for powers that must build or disband this phase."""
     counts = calculate_adjustment_counts(state)
     return [
-        {**harness, "requiredCount": counts.get(harness["power"], 0)}
+        {
+            **harness,
+            "requiredCount": count,
+            "availableBuildLocations": available_build_locations(state, harness["power"])
+            if count > 0
+            else [],
+        }
         for harness in harnesses
-        if counts.get(harness["power"], 0) != 0
+        for count in [counts.get(harness["power"], 0)]
+        if count != 0
     ]
+
+
+def available_build_locations(state: Mapping[str, Any], power: str) -> list[dict[str, Any]]:
+    """Return each unoccupied home supply center a power may build a new unit at.
+
+    Each entry names the plain territory (for an ARMY build) and, if the territory is
+    coastal, the coast node name(s) a FLEET build must target instead (multiple coasts
+    for a divided-coast home center like St. Petersburg).
+    """
+    game_map, players = _reconstruct_position(state)
+    ownership_map = _reconstruct_ownership(state)
+    player_name = _POWER_TO_PYDIP[power]
+    occupied = {
+        game_map.relevant_name_for_territory(unit.position)
+        for player in players.values()
+        for unit in player.units
+    }
+    eligible = ownership_map.home_territories[player_name] & ownership_map.owned_territories[
+        player_name
+    ] - occupied
+    locations: list[dict[str, Any]] = []
+    for territory_name in sorted(eligible):
+        territory = game_map.name_map[territory_name]
+        entry: dict[str, Any] = {"territory": territory_name, "army": territory_name}
+        if isinstance(territory, LandTerritory) and territory.coasts:
+            entry["fleet"] = [coast.name for coast in territory.coasts]
+        locations.append(entry)
+    return locations
+
 
 
 def validate_retreat_orders(

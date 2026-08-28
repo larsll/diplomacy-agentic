@@ -289,6 +289,46 @@ def test_builds_context_states_the_required_build_count() -> None:
     assert "BUILD up to 2" in prompt
 
 
+def test_builds_context_lists_available_build_locations() -> None:
+    prompt = _render_turn_context(
+        {
+            "phase": "builds",
+            "requiredCount": 1,
+            "availableBuildLocations": [
+                {"territory": "Paris", "army": "Paris"},
+                {"territory": "Kiel", "army": "Kiel", "fleet": ["Kiel Coast"]},
+                {
+                    "territory": "St. Petersburg",
+                    "army": "St. Petersburg",
+                    "fleet": ["St. Petersburg North Coast", "St. Petersburg South Coast"],
+                },
+            ],
+            "gameState": {"map": "standard", "phase": "1901-WINTER-ADJUSTMENT"},
+        }
+    )
+
+    assert "Paris (ARMY only, location='Paris')" in prompt
+    assert "Kiel (ARMY at location='Kiel' or FLEET at location='Kiel Coast')" in prompt
+    assert (
+        "St. Petersburg (ARMY at location='St. Petersburg' or FLEET at one of: "
+        "'St. Petersburg North Coast', 'St. Petersburg South Coast')" in prompt
+    )
+
+
+def test_builds_context_states_when_all_home_centers_are_occupied() -> None:
+    prompt = _render_turn_context(
+        {
+            "phase": "builds",
+            "requiredCount": 1,
+            "availableBuildLocations": [],
+            "gameState": {"map": "standard", "phase": "1901-WINTER-ADJUSTMENT"},
+        }
+    )
+
+    assert "All of your home supply centers are currently occupied" in prompt
+
+
+
 def test_builds_context_states_the_required_disband_count() -> None:
     prompt = _render_turn_context(
         {
@@ -311,6 +351,23 @@ def test_builds_context_retry_prompt_states_the_rejection_reason() -> None:
     )
 
     assert "rejected: Too many builds submitted for GERMANY" in prompt
+
+
+def test_builds_context_confirm_forfeiture_prompt_asks_directly_without_rejection_wording() -> (
+    None
+):
+    prompt = _render_turn_context(
+        {
+            "phase": "builds",
+            "requiredCount": 1,
+            "retryReason": "Are you sure you want to forfeit your build(s)?",
+            "retryErrorType": "ConfirmBuildForfeiture",
+            "gameState": {"map": "standard", "phase": "1901-WINTER-ADJUSTMENT"},
+        }
+    )
+
+    assert "Are you sure you want to forfeit your build(s)?" in prompt
+    assert "rejected" not in prompt
 
 
 def test_harness_bridge_surfaces_diary_entry_call(monkeypatch: pytest.MonkeyPatch) -> None:
