@@ -2,6 +2,93 @@
 
 Append concise session notes here. Record decisions, validation evidence, blockers, and the next concrete step; do not duplicate issue checklists.
 
+## 2026-08-28 (cont. 8) - Model swap to Nova Pro, cross-region IAM fix, and more specific order-rejection messages
+
+- Deep-dived the 8 `MALFORMED_OUTPUT`/`ILLEGAL_ORDER` degraded events from the prior session's
+  Haiku smoke test (`smoke-20260828T175228Z`) via raw `aws stepfunctions get-execution-history` +
+  Python `previousEventId`-chain walking (reconstructs every retry attempt's raw harness output and
+  failure, not just the final one — more useful here than the Frames table, which only keeps the last
+  failure per degraded event). Haiku's failures were almost entirely "forgot to call `submit_orders`
+  at all" (protocol compliance), not illegal orders.
+- Swapped the default model for all 7 power Harnesses from Claude Haiku 4.5 to
+  `eu.amazon.nova-pro-v1:0` ($1.05 / $4.20 per 1M tokens) across
+  `config/model-catalog.json`, `config/default-game-config.json`,
+  `config/tests/test_config_merge.py`, and `cdk/test/application-stage.test.ts` (narrator Harness
+  unchanged, still fixed to Haiku). First deploy hit a real infra bug:
+  **cross-region Bedrock inference profiles (`global.`/`us.`/`eu.`/`apac.` prefixes) can route the
+  actual model invocation to *any* region within that geography, not just the stack's own region** —
+  the `eu.` profile deployed from `eu-central-1` invoked the foundation model in `eu-west-3`, and the
+  IAM policy only granted the `foundation-model` resource in the stack's own region, so it
+  `AccessDeniedException`'d intermittently. Fixed `cdk/lib/agent-stack.ts`'s `bedrockModelResources`
+  helper to wildcard the foundation-model region (`*`) for every cross-region prefix, not just
+  `global.`. Documented in `PLAN.md` §6/§17. Deployed `dev/Agent` (both iterations); confirmed via
+  `cdk diff` each time that the changeset was exactly the intended scope.
+- Deep-dived Nova Pro's own failure modes via the same execution-history-forensics technique: unlike
+  Haiku, Nova Pro reliably calls `submit_orders`/`send_message`, but more often submits *factually
+  wrong* orders — stale board state (GERMANY tried moving a unit out of Berlin three times across
+  retries when it had no unit there at all), coast-suffix naming confusion
+  (`"St. Petersburg South Coast"`), and supply-center occupancy violations on BUILD (ITALY repeatedly
+  tried to build at an already-occupied Venice). Root-caused each via `report_game.py` +
+  vendored-pydip source reading (`Player.find_unit`, `MoveCommand`/`SupportCommand`'s bare asserts,
+  `AdjustmentCreateCommand`'s occupancy/ownership/home-center asserts).
+- Rewrote `engine/adjudicator.py`'s order/retreat/adjustment validators to give the retrying model a
+  specific reason instead of one generic "this is illegal" message per phase, since the
+  `retryReason.$: "$.error.Cause"` fed back into the next Harness turn is the model's only corrective
+  signal (see `PLAN.md` §17 for the fuller writeup):
+  - MOVE/HOLD/SUPPORT/CONVOY_*: unit-not-found now names the power's actual unit positions;
+    unknown/non-adjacent MOVE destinations name the location's real neighbor list; SUPPORT failures
+    now distinguish "the supported unit can't reach that destination" from "the supporting unit can't
+    reach that destination" (pydip's two separate asserts, previously one generic message); an order
+    type invalid for the current phase (e.g. `DISBAND` submitted during movement) now says so instead
+    of "targeting 'None'".
+  - RETREAT/DISBAND (retreat phase): distinguishes "that unit wasn't dislodged this phase" from "that
+    destination isn't one of its listed retreat options" (with the real options listed).
+  - BUILD/DISBAND (adjustment phase): distinguishes invalid territory name / not owned / not a home
+    center / already occupied, pre-checked against `OwnershipMap` before constructing
+    `AdjustmentCreateCommand` (catches the exact ITALY/Venice case). Note: `territory_is_owned`/
+    `territory_is_home` take pydip's title-cased player name (`player.name`), not the game's
+    upper-case power string — passing the wrong one silently breaks a legal build (caught by the
+    existing test suite, not by manual testing).
+  - Every new message is a distinct `IllegalOrderError` raised *before* the existing generic
+    `except (AssertionError, KeyError, StopIteration, TypeError)` fallback, so it isn't swallowed by
+    it and any remaining unclassified pydip edge case still falls through to the old generic message
+    as a safety net.
+  - Added `orchestration/negotiation_writer.py`: a `_RECIPIENT_ALIASES = {"ALL": "PUBLIC"}`
+    normalization, since Nova Pro commonly addresses `send_message` to `"ALL"` — previously rejected
+    outright with no retry (negotiation failures have no retry loop, unlike orders), skipping the
+    power's entire negotiation turn.
+- Validation: 287 Python tests (`engine/ agents/ api/ config/ orchestration/`, up from 283 — added
+  specific-message tests for unit-not-found, non-adjacent MOVE, occupied BUILD, wrong-phase order
+  type, and both SUPPORT failure legs, plus an `ALL`→`PUBLIC` negotiation test); `ruff check` clean
+  (only the pre-existing, unrelated `SIM113` finding on the `submitted` counter loop). CDK unaffected
+  by the adjudicator/negotiation-writer changes (pure Python).
+- Deployed to `dev/Engine` (adjudicator changes) and `dev/Agent` + `dev/Orchestration` (negotiation
+  writer, shares a code asset with the Agent stack). Live-validated with three smoke tests:
+  `smoke-novapro-20260828b` (post-IAM-fix baseline, `SUCCEEDED`, 76 frames, 8 degraded events — this
+  is the run the Berlin/Venice/St. Petersburg cases above were extracted from),
+  `smoke-errmsg-20260828` (post-adjacency-message fix, `SUCCEEDED`, 120 frames — GERMANY/TURKEY each
+  now hit their illegal MOVE only once and fell back to HOLD instead of repeating the same mistake
+  across all 3 attempts), `smoke-allrecipient-20260828` (post-`ALL`-alias fix, `SUCCEEDED`, 124 frames,
+  zero `"Invalid message recipient: ALL"` events vs. 5 in the prior run), and
+  `smoke-supportmsg-20260828` (post-SUPPORT/DISBAND-message fix, `SUCCEEDED`, 142 frames; confirmed
+  the adjacency-specific MOVE message still fires correctly, no SUPPORT/DISBAND-specific failure
+  happened to occur in this particular run so those exact messages weren't observed live, only in
+  the unit tests).
+- **New, not-yet-investigated observation from `smoke-supportmsg-20260828`:** RUSSIA and TURKEY each
+  hit `"Harness returned no tool use"` (`AgentMalformedOutputError`, fallback HOLD/SKIP) repeatedly —
+  many consecutive turns late in the game, back-to-back, rather than the isolated one-off degraded
+  events seen in earlier runs. This looks like a possible per-power stuck state (context growth,
+  AgentCore Memory bloat, or Bedrock throttling under sustained load) rather than an ordinary
+  one-off model mistake, but is unconfirmed — worth a dedicated execution-history deep-dive (same
+  `previousEventId`-chain-walking technique used above) before assuming it's model-inherent or
+  chasing a fix. Not related to any change made this session (all changes were order/message
+  *validation* logic; this is the Harness call itself returning no tool use at all).
+- Not yet committed: all of the above (`cdk/lib/agent-stack.ts`, `config/model-catalog.json`,
+  `config/default-game-config.json`, `config/tests/test_config_merge.py`,
+  `cdk/test/application-stage.test.ts`, `engine/adjudicator.py`, `engine/tests/test_adjudicator.py`,
+  `orchestration/negotiation_writer.py`, `orchestration/tests/test_negotiation_writer.py`, `PLAN.md`,
+  this entry).
+
 ## 2026-08-28 (cont. 7) - Live smoke test on `dev`, `watch_game.py`, and a year-end turn-counting bug fix
 
 - Deployed the elimination/end-game feature (`86ddd0c`) to `dev` (`dev/Engine`, `dev/Agent`,

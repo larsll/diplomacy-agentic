@@ -18,6 +18,12 @@ from pydip.player.command.command import (
     SupportCommand,
 )
 from pydip.player.command.retreat_command import RetreatDisbandCommand, RetreatMoveCommand
+from pydip.player.helpers import (
+    territory_is_convoy_compatible,
+    unit_can_enter,
+    unit_can_support,
+    unit_type_can_enter,
+)
 from pydip.player.player import Player
 from pydip.player.unit import Unit, UnitTypes
 from pydip.turn import resolve_adjustment, resolve_retreats, resolve_turn
@@ -252,10 +258,24 @@ def validate_retreat_orders(
     player = players[power]
     seen_units: set[Unit] = set()
     for order in orders:
+        location = order.get("location")
+        unit = _find_own_unit(player, power, location)
+        retreat_options = retreat_map[player.name].get(unit)
+        if retreat_options is None:
+            raise IllegalOrderError(
+                f"The unit at '{location}' was not dislodged this phase; it cannot retreat "
+                "or disband."
+            )
         try:
-            unit = player.find_unit(order["location"])
             if order["type"] == "RETREAT":
-                command = RetreatMoveCommand(retreat_map, player, unit, order["destination"])
+                destination = order["destination"]
+                if destination not in retreat_options:
+                    options = ", ".join(sorted(retreat_options)) if retreat_options else "none"
+                    raise IllegalOrderError(
+                        f"'{destination}' is not a legal retreat for the unit at '{location}'. "
+                        f"Its retreat options are: {options}."
+                    )
+                command = RetreatMoveCommand(retreat_map, player, unit, destination)
             elif order["type"] == "DISBAND":
                 command = RetreatDisbandCommand(retreat_map, player, unit)
             else:
@@ -293,12 +313,15 @@ def validate_adjustment_orders(
             if order["type"] == "BUILD":
                 if required_count <= 0:
                     raise IllegalOrderError(f"{power} is not permitted to build this phase.")
-                unit = Unit(_UNIT_TO_PYDIP[order["unitType"]], order["location"])
+                location = order["location"]
+                _check_build_location(updated_ownership, player, power, location)
+                unit = Unit(_UNIT_TO_PYDIP[order["unitType"]], location)
                 AdjustmentCreateCommand(updated_ownership, player, unit)
             elif order["type"] == "DISBAND":
                 if required_count >= 0:
                     raise IllegalOrderError(f"{power} is not required to disband this phase.")
-                AdjustmentDisbandCommand(player, player.find_unit(order["location"]))
+                unit = _find_own_unit(player, power, order["location"])
+                AdjustmentDisbandCommand(player, unit)
             else:
                 raise IllegalOrderError(f"Unknown adjustment order type: {order['type']}")
         except IllegalOrderError:
@@ -316,6 +339,22 @@ def validate_adjustment_orders(
                 f"Too many adjustment orders submitted for {power}: permitted "
                 f"{abs(required_count)}, received {submitted}."
             )
+
+
+def _check_build_location(
+    ownership_map: OwnershipMap, player: Player, power: str, location: str
+) -> None:
+    """Give a specific reason when a BUILD target isn't owned, isn't home, or is occupied."""
+    if location not in ownership_map.supply_map.game_map.name_map:
+        raise IllegalOrderError(f"'{location}' is not a valid territory name.")
+    if not ownership_map.territory_is_owned(player.name, location):
+        raise IllegalOrderError(f"{power} does not currently own the supply center '{location}'.")
+    if not ownership_map.territory_is_home(player.name, location):
+        raise IllegalOrderError(f"'{location}' is not one of {power}'s home supply centers.")
+    if any(existing.position == location for existing in player.units):
+        raise IllegalOrderError(
+            f"{power} already has a unit at '{location}'; cannot build there while occupied."
+        )
 
 
 def adjudicate_movement(
@@ -534,6 +573,9 @@ def _reconstruct_position(state: Mapping[str, Any]) -> tuple[Any, dict[str, Play
     return game_map, players
 
 
+_MOVEMENT_ORDER_TYPES = {"HOLD", "MOVE", "CONVOY_MOVE", "SUPPORT", "CONVOY_TRANSPORT"}
+
+
 def _build_command(
     game_map: Any,
     players: Mapping[str, Player],
@@ -541,8 +583,14 @@ def _build_command(
     order: Mapping[str, Any],
 ) -> Any:
     player = players[power]
-    unit = player.find_unit(order["location"])
+    unit = _find_own_unit(player, power, order["location"])
     order_type = order["type"]
+
+    if order_type not in _MOVEMENT_ORDER_TYPES:
+        raise IllegalOrderError(
+            f"'{order_type}' is not a valid order type during the movement phase. "
+            f"Valid types are: {', '.join(sorted(_MOVEMENT_ORDER_TYPES))}."
+        )
 
     if order_type == "HOLD":
         return HoldCommand(player, unit)
@@ -550,22 +598,99 @@ def _build_command(
         destination = order["destination"]
         if unit.unit_type == UnitTypes.FLEET:
             destination = _resolve_fleet_destination(game_map, destination)
+        _check_destination_reachable(game_map, unit, destination)
         return MoveCommand(player, unit, destination)
     if order_type == "CONVOY_MOVE":
         return ConvoyMoveCommand(player, unit, order["destination"])
 
     supported_unit = _find_unit(players, order["source"])
     if order_type == "SUPPORT":
+        _check_support_reachable(game_map, unit, supported_unit, order["destination"])
         return SupportCommand(player, unit, supported_unit, order["destination"])
-    if order_type == "CONVOY_TRANSPORT":
-        return ConvoyTransportCommand(player, unit, supported_unit, order["destination"])
-    raise IllegalOrderError(f"Unknown order type: {order_type}")
+    return ConvoyTransportCommand(player, unit, supported_unit, order["destination"])
+
+
+def _find_own_unit(player: Player, power: str, location: str) -> Unit:
+    """Look up one of the power's own units, raising a specific error naming its real units."""
+    try:
+        return player.find_unit(location)
+    except StopIteration:
+        occupied = ", ".join(sorted(unit.position for unit in player.units)) or "none"
+        raise IllegalOrderError(
+            f"{power} has no unit at '{location}'. {power}'s units are currently at: {occupied}."
+        ) from None
+
+
+def _check_destination_reachable(game_map: Any, unit: Unit, destination: str) -> None:
+    """Give a specific reason when a MOVE destination is unknown or not adjacent.
+
+    This only pre-empts the two most common and most explainable failure modes; any
+    remaining legality issue (e.g. unit-type restrictions) still falls through to
+    pydip's own assertion inside ``MoveCommand``, caught by the generic fallback message.
+    """
+    if destination not in game_map.name_map:
+        raise IllegalOrderError(f"'{destination}' is not a valid territory name.")
+    if destination == unit.position:
+        return
+    neighbors = sorted(game_map.adjacency.get(unit.position, set()))
+    if destination not in neighbors:
+        raise IllegalOrderError(
+            f"'{destination}' is not adjacent to '{unit.position}'. "
+            f"'{unit.position}' is adjacent to: {', '.join(neighbors) if neighbors else 'nowhere'}."
+        )
+
+
+def _check_support_reachable(
+    game_map: Any, unit: Unit, supported_unit: Unit, destination: str
+) -> None:
+    """Give a specific reason when a SUPPORT order can't reach its destination.
+
+    Distinguishes "the supported unit can't get there" from "the supporting unit can't
+    reach that destination itself", which pydip's single bare assert does not.
+    """
+    if destination not in game_map.name_map:
+        raise IllegalOrderError(f"'{destination}' is not a valid territory name.")
+    destination_territory = game_map.name_map[destination]
+    supported_territory = game_map.name_map[supported_unit.position]
+    supported_can_reach = (
+        destination == supported_unit.position
+        or unit_can_enter(game_map, supported_unit, destination_territory)
+        or (
+            supported_unit.unit_type == UnitTypes.TROOP
+            and territory_is_convoy_compatible(destination_territory)
+            and territory_is_convoy_compatible(supported_territory)
+        )
+    )
+    if not supported_can_reach:
+        raise IllegalOrderError(
+            f"The unit at '{supported_unit.position}' cannot be supported into "
+            f"'{destination}': it cannot move there directly (or hold there), and "
+            "it isn't a valid convoy route."
+        )
+    if not unit_can_support(game_map, unit, destination_territory):
+        options = sorted(
+            name
+            for name in game_map.adjacency.get(unit.position, set())
+            if unit_type_can_enter(unit.unit_type, game_map.name_map[name])
+        )
+        raise IllegalOrderError(
+            f"The unit at '{unit.position}' cannot support a move into '{destination}'; "
+            f"it can only support moves into: {', '.join(options) if options else 'nowhere'}."
+        )
 
 
 def _find_unit(players: Mapping[str, Player], location: str) -> Unit:
-    return next(
-        unit for player in players.values() for unit in player.units if unit.position == location
-    )
+    try:
+        return next(
+            unit
+            for player in players.values()
+            for unit in player.units
+            if unit.position == location
+        )
+    except StopIteration:
+        raise IllegalOrderError(
+            f"No unit found at '{location}' to support or convoy."
+        ) from None
 
 
 def _resolve_fleet_destination(game_map: Any, destination: str) -> str:

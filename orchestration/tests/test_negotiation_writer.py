@@ -65,6 +65,35 @@ def test_negotiation_writer_persists_ordered_message_frames(monkeypatch: Any) ->
 
 
 @mock_aws
+def test_negotiation_writer_normalizes_all_recipient_to_public(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    frames_table = _create_table(dynamodb, "frames")
+    _create_table(dynamodb, "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+
+    result = lambda_handler(
+        {
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "phase": "1901-SPRING-NEGOTIATION-R1",
+            "timestamp": "2026-08-27T00:00:00Z",
+            "maxMessages": 3,
+            "toolCalls": [
+                {"name": "send_message", "input": {"to": "ALL", "body": "Peace for all."}},
+            ],
+        },
+        None,
+    )
+
+    items = frames_table.query(
+        KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("GAME#game-123")
+    )["Items"]
+    assert result == {"written": 1, "ready": False}
+    assert items[0]["payload"] == {"from": "FRANCE", "to": "PUBLIC", "body": "Peace for all."}
+
+
+@mock_aws
 def test_negotiation_writer_treats_orders_only_as_readiness(monkeypatch: Any) -> None:
     dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
     frames_table = _create_table(dynamodb, "frames")

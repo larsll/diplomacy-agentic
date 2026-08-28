@@ -8,6 +8,9 @@ from typing import Any
 from orchestration.frame_writer import write_frames
 
 POWERS = {"AUSTRIA", "ENGLAND", "FRANCE", "GERMANY", "ITALY", "RUSSIA", "TURKEY"}
+# Models sometimes address the whole table as "ALL" instead of the canonical "PUBLIC"
+# recipient; treat it as an alias rather than rejecting an otherwise-valid broadcast.
+_RECIPIENT_ALIASES = {"ALL": "PUBLIC"}
 
 
 def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, int | bool]:
@@ -35,6 +38,7 @@ def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, int | b
         if not isinstance(message, Mapping):
             raise ValueError("send_message input must be an object")
         recipient = message.get("to")
+        recipient = _RECIPIENT_ALIASES.get(recipient, recipient)
         body = message.get("body")
         if recipient not in POWERS | {"PUBLIC"} or recipient == power:
             raise ValueError(f"Invalid message recipient: {recipient}")

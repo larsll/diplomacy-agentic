@@ -61,12 +61,17 @@ export class AgentStack extends StageStack {
     const bedrockModelResources = (modelId: string): string[] => {
       const foundationModelArn = (id: string, region: string): string =>
         `arn:${Stack.of(this).partition}:bedrock:${region}::foundation-model/${id}`;
-      if (!modelId.startsWith("global.")) {
+      // Cross-region inference profile prefixes; each can route to any region within its
+      // geography (not just the stack's own region), so the underlying foundation-model
+      // grant must be wildcarded for all of them, not just "global.".
+      const crossRegionPrefixes = ["global.", "us.", "eu.", "apac."];
+      const prefix = crossRegionPrefixes.find((candidate) => modelId.startsWith(candidate));
+      if (!prefix) {
         return [foundationModelArn(modelId, Stack.of(this).region)];
       }
       return [
         `arn:${Stack.of(this).partition}:bedrock:${Stack.of(this).region}:${Stack.of(this).account}:inference-profile/${modelId}`,
-        foundationModelArn(modelId.slice("global.".length), "*"),
+        foundationModelArn(modelId.slice(prefix.length), "*"),
       ];
     };
     const memory = new CfnResource(this, "AgentMemory", {

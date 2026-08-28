@@ -83,6 +83,79 @@ def test_validate_orders_rejects_duplicate_unit_orders() -> None:
         validate_orders(state, "ENGLAND", [order, order])
 
 
+def test_validate_orders_reports_which_units_a_power_actually_has() -> None:
+    """An order for a location the power doesn't occupy should name its real units."""
+    state = initialize_standard_game()
+
+    with pytest.raises(IllegalOrderError, match="GERMANY has no unit at 'Vienna'.*Berlin"):
+        validate_orders(
+            state,
+            "GERMANY",
+            [{"type": "MOVE", "location": "Vienna", "destination": "Bohemia"}],
+        )
+
+
+def test_validate_orders_reports_the_non_adjacent_destination_and_real_neighbors() -> None:
+    state = initialize_standard_game()
+
+    with pytest.raises(
+        IllegalOrderError, match="'Paris' is not adjacent to 'Liverpool'.*Wales"
+    ):
+        validate_orders(
+            state,
+            "ENGLAND",
+            [{"type": "MOVE", "location": "Liverpool", "destination": "Paris"}],
+        )
+
+
+def test_validate_orders_rejects_a_build_type_submitted_during_movement() -> None:
+    """Order types valid only in other phases should say so, not 'targeting None'."""
+    state = initialize_standard_game()
+
+    with pytest.raises(
+        IllegalOrderError, match="'DISBAND' is not a valid order type during the movement phase"
+    ):
+        validate_orders(state, "AUSTRIA", [{"type": "DISBAND", "location": "Vienna"}])
+
+
+def test_validate_orders_reports_when_the_supported_unit_cannot_reach_the_destination() -> None:
+    state = initialize_standard_game()
+
+    with pytest.raises(IllegalOrderError, match="cannot be supported into 'Bohemia'"):
+        validate_orders(
+            state,
+            "AUSTRIA",
+            [
+                {
+                    "type": "SUPPORT",
+                    "location": "Vienna",
+                    "source": "Budapest",
+                    "destination": "Bohemia",
+                }
+            ],
+        )
+
+
+def test_validate_orders_reports_when_the_supporting_unit_cannot_reach_the_destination() -> None:
+    state = initialize_standard_game()
+
+    with pytest.raises(
+        IllegalOrderError, match="cannot support a move into 'Tyrolia'.*can only support"
+    ):
+        validate_orders(
+            state,
+            "AUSTRIA",
+            [
+                {
+                    "type": "SUPPORT",
+                    "location": "Budapest",
+                    "source": "Vienna",
+                    "destination": "Tyrolia",
+                }
+            ],
+        )
+
+
 def test_validate_order_accepts_a_fleet_move_into_a_bare_single_coast_territory() -> None:
     """Fleets should be able to move using the plain (non-'Coast'-suffixed) name of a
     single-coast land territory; the engine normalizes it to that territory's coast."""
@@ -548,6 +621,24 @@ def test_validate_adjustment_orders_accepts_a_legal_build() -> None:
     validate_adjustment_orders(
         state, "GERMANY", [{"type": "BUILD", "unitType": "ARMY", "location": "Berlin"}]
     )
+
+
+def test_validate_adjustment_orders_reports_an_occupied_build_location() -> None:
+    """Building where a unit of your own already stands should say so, not just 'illegal'."""
+    base = initialize_standard_game()
+    state = {
+        **base,
+        "phase": "1901-WINTER-ADJUSTMENT",
+        "supplyCenters": {
+            **base["supplyCenters"],
+            "GERMANY": [*base["supplyCenters"]["GERMANY"], "Holland"],
+        },
+    }
+
+    with pytest.raises(IllegalOrderError, match="already has a unit at 'Berlin'"):
+        validate_adjustment_orders(
+            state, "GERMANY", [{"type": "BUILD", "unitType": "ARMY", "location": "Berlin"}]
+        )
 
 
 def test_validate_adjustment_orders_rejects_a_build_when_none_are_permitted() -> None:
