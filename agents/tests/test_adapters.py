@@ -415,6 +415,71 @@ def test_harness_bridge_surfaces_diary_entry_call(monkeypatch: pytest.MonkeyPatc
     assert "never seen by other powers" in prompt
 
 
+def test_harness_bridge_surfaces_narrate_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": [
+            {
+                "contentBlockStart": {
+                    "contentBlockIndex": 0,
+                    "start": {"toolUse": {"toolUseId": "tool-1", "name": "narrate"}},
+                }
+            },
+            {
+                "contentBlockDelta": {
+                    "contentBlockIndex": 0,
+                    "delta": {
+                        "toolUse": {
+                            "input": (
+                                '{"bulletin":"France advances.",'
+                                '"summary":"France and Germany remain at peace."}'
+                            )
+                        }
+                    },
+                }
+            },
+        ]
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+
+    response = harness_lambda_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/narrator",
+            "gameId": "game-123",
+            "power": "NARRATOR",
+            "phase": "narrate",
+            "resolution": [{"power": "FRANCE", "orders": []}],
+            "previousSummary": "The game has just begun.",
+            "gameState": {"map": "standard", "phase": "1901-FALL-MOVEMENT"},
+        },
+        None,
+    )
+
+    assert response["narration"] == {
+        "id": "tool-1",
+        "name": "narrate",
+        "input": {
+            "bulletin": "France advances.",
+            "summary": "France and Germany remain at peace.",
+        },
+    }
+    prompt = harness_client.invoke_harness.call_args.kwargs["messages"][0]["content"][0]["text"]
+    assert "The game has just begun." in prompt
+    assert "Call narrate with a short" in prompt
+
+
+def test_narrate_context_falls_back_when_no_previous_summary() -> None:
+    prompt = _render_turn_context(
+        {
+            "phase": "narrate",
+            "resolution": [],
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+        }
+    )
+
+    assert "(the game has just begun)" in prompt
+
+
 def test_harness_bridge_translates_throttling(monkeypatch: pytest.MonkeyPatch) -> None:
     harness_client = Mock()
     harness_client.invoke_harness.side_effect = ClientError(

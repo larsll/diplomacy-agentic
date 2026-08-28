@@ -1,0 +1,14 @@
+[
+  {
+    "name": "narrate",
+    "description": "Write a short news-bulletin summary of what just happened this phase and update the running story summary of the whole game so far.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["bulletin", "summary"],
+      "properties": {
+        "bulletin": {"type": "string", "description": "A short (2-4 sentence) news-bulletin summary of this phase's resolution."},
+        "summary": {"type": "string", "description": "An updated running summary of the whole game so far, incorporating this phase's events."}
+      }
+    }
+  }
+]

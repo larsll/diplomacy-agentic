@@ -74,6 +74,20 @@ def test_build_report_renders_diary_entries() -> None:
     assert "plan: Propose an alliance with GERMANY against ITALY." in report
 
 
+def test_build_report_renders_narration() -> None:
+    frames = [
+        _INITIAL_BOARD,
+        {
+            "type": "NARRATION",
+            "payload": {"bulletin": "All seven powers opened without contact."},
+        },
+    ]
+
+    report = build_report(frames)
+
+    assert "[narrator] All seven powers opened without contact." in report
+
+
 def test_build_report_summarizes_successful_move_and_bounce() -> None:
     resolved_board = {
         "type": "BOARD_STATE",

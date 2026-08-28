@@ -48,11 +48,14 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         raise AgentMalformedOutputError("Harness returned no tool use")
     submit_orders = next((call for call in tool_calls if call["name"] == "submit_orders"), None)
     diary_entry = next((call for call in tool_calls if call["name"] == "diary_entry"), None)
+    narrate = next((call for call in tool_calls if call["name"] == "narrate"), None)
     result: dict[str, Any] = {"toolCalls": tool_calls}
     if submit_orders is not None:
         result["submitOrders"] = submit_orders
     if diary_entry is not None:
         result["diaryEntry"] = diary_entry
+    if narrate is not None:
+        result["narration"] = narrate
     return result
 
 
@@ -88,6 +91,8 @@ def _render_turn_context(event: Mapping[str, Any]) -> str:
         return _render_builds_context(event)
     if event.get("phase") == "diary":
         return _render_diary_context(event)
+    if event.get("phase") == "narrate":
+        return _render_narrate_context(event)
     round_number = int(event.get("round", 1))
     inbox = event.get("inbox", [])
     notice = "Negotiation is open; no orders have been executed."
@@ -204,6 +209,19 @@ def _render_diary_context(event: Mapping[str, Any]) -> str:
         "diary_entry to privately record what happened and your plan for next steps. This is "
         "never seen by other powers.\n\n"
         "Resolved game state:\n" + json.dumps(event["gameState"], sort_keys=True)
+    )
+
+
+def _render_narrate_context(event: Mapping[str, Any]) -> str:
+    previous_summary = event.get("previousSummary") or "(the game has just begun)"
+    return (
+        "A phase has just resolved. Call narrate with a short (2-4 sentence) news-bulletin "
+        "summary of what happened this phase, written for a general audience watching the game "
+        "unfold, and an updated running summary of the whole game so far that incorporates this "
+        "phase's events.\n\n"
+        f"Previous summary of the game so far:\n{previous_summary}\n\n"
+        "This phase's resolution:\n" + json.dumps(event["resolution"], sort_keys=True) + "\n\n"
+        "Current board state:\n" + json.dumps(event["gameState"], sort_keys=True)
     )
 
 

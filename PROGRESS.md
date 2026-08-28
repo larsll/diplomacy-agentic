@@ -2,6 +2,47 @@
 
 Append concise session notes here. Record decisions, validation evidence, blockers, and the next concrete step; do not duplicate issue checklists.
 
+## 2026-08-28 (cont. 5) - Added the narrator harness (PLAN.md §7.2)
+
+- Added a single, dedicated `NARRATOR` AgentCore Harness (`cdk/lib/agent-stack.ts`): a fixed cheap
+  model (`global.anthropic.claude-haiku-4-5-20251001-v1:0`, hardcoded, not read from the per-game
+  model catalog), its own neutral system prompt (`agents/prompts/narrator_prompt.md`), and its own
+  forced tool schema (`agents/schema/narrator_actions.json`, a single `narrate` tool returning
+  `{bulletin, summary}`) — distinct from the seven per-power national Harnesses and their
+  `submit_orders`/`send_message`/`diary_entry` tools.
+- Wired it into the state machine (`cdk/lib/orchestration-stack.ts`) right after
+  `WriteResolutionFrames` in the movement phase: `InvokeNarratorHarness` is given that phase's
+  `orderResults` plus a running `$.narrativeSummary` string (seeded to `""` by a new
+  `InitializeNarrative` Pass state, right after `InitializeTurnState`); the `narrate` tool's
+  `bulletin` is written as a new `NARRATION` frame and its `summary` replaces
+  `$.narrativeSummary` for next time, so the narrator threads a rolling recap of the game through
+  Step Functions state rather than relying on AgentCore Memory for continuity. Timeout/malformed
+  calls follow the same best-effort pattern as the diary phase: a `DEGRADED_EVENT` (`fallback: SKIP`)
+  and the summary is simply left unchanged, never blocking the game.
+- Scope: only the main movement-phase resolution narrates today, matching PLAN.md §7.2's original
+  scope ("after each `AdjudicateOrders` step"); retreats/builds resolution narration is not yet added.
+- Added `agents/harness_bridge.py` dispatch for `phase == "narrate"` (`_render_narrate_context`) and
+  surfaced a matched `narrate` tool call as `result["narration"]`, mirroring the existing
+  `submitOrders`/`diaryEntry` extraction pattern.
+- Test-fixing note (recorded generally, not just for this session): after adding new Step Functions
+  states that shift `Fn::Join` chunk boundaries in the synthesized `DefinitionString`, the fastest way
+  to fix the chunk-ordered `Match.stringLikeRegexp` assertions in
+  `cdk/test/application-stage.test.ts` is a throwaway `ts-node` script (placed inside `cdk/test/` so
+  module resolution works) that renders the stack's `Template.fromStack(...).toJSON()`, extracts the
+  state machine's `DefinitionString.Fn::Join` array, and prints each array element labeled
+  string-vs-`Fn::ImportValue`/`Fn::GetAtt` ref plus its index — this shows exactly which state names
+  now fall in the same physical string chunk (and can therefore share one regex) versus which now
+  straddle a reference boundary (and must be split into separate, order-preserving regexes).
+- Validation: 286 Python tests (`engine/ agents/ api/ config/ orchestration/ scripts/`) pass; Ruff
+  lint/format for `agents/` shows only one pre-existing, unrelated `E501` in
+  `agents/harness_bridge.py`'s `_describe_build_location` (confirmed via `git stash` on both branches);
+  `mypy` shows only pre-existing, unrelated `engine/adjudicator.py` findings (same confirmation); 14/14
+  CDK jest tests pass (was 12/12, added a dedicated narrator-Harness assertion); `npx tsc --noEmit`,
+  `npx eslint`, `npx prettier --check`, and `npx cdk synth` all pass; `git diff --check` passes.
+- Not yet done: no live smoke test of the narrator harness against deployed `dev` resources (no stacks
+  redeployed this session). Next: deploy `dev/Agent` + `dev/Orchestration` and run a live smoke test to
+  confirm the narrator Harness actually invokes and `NARRATION` frames appear in a real execution.
+
 ## 2026-08-28 (cont. 4) - Deployed `dev` stage, ran a live smoke game, fixed IAM tag-scoping and devcontainer HOME bug
 
 - Built and deployed all six `dev`-stage CDK stacks (`Data`, `Engine`, `Agent`, `Orchestration`, `Api`,

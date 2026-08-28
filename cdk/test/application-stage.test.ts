@@ -85,7 +85,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
     });
     const template = Template.fromStack(stage.applicationStacks[2]);
 
-    template.resourceCountIs("AWS::IAM::Policy", 8);
+    template.resourceCountIs("AWS::IAM::Policy", 9);
     template.resourceCountIs("AWS::Lambda::Function", 1);
     template.hasResourceProperties("AWS::Lambda::Function", {
       Handler: "agents.harness_bridge.lambda_handler",
@@ -190,7 +190,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
     template.hasResourceProperties("AWS::BedrockAgentCore::Memory", {
       EventExpiryDuration: 30,
     });
-    template.resourceCountIs("AWS::BedrockAgentCore::Harness", 7);
+    template.resourceCountIs("AWS::BedrockAgentCore::Harness", 8);
     template.hasResourceProperties("AWS::BedrockAgentCore::Harness", {
       Memory: {
         AgentCoreMemoryConfiguration: {
@@ -237,8 +237,38 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
           },
         },
       },
-      7,
+      8,
     );
+  });
+
+  test("provisions a single fixed-model narrator Harness distinct from the power Harnesses", () => {
+    const app = new App();
+    const stage = new AiDiplomacyStage(app, stageName, {
+      env: { account: "111111111111", region: "eu-central-1" },
+      stageName,
+      bundlePythonDependencies: false,
+    });
+    const template = Template.fromStack(stage.applicationStacks[2]);
+
+    template.hasResourceProperties("AWS::BedrockAgentCore::Harness", {
+      HarnessName: Match.stringLikeRegexp("NARRATOR$"),
+      Model: {
+        BedrockModelConfig: {
+          ModelId: "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+        },
+      },
+      Tools: [
+        {
+          Type: "inline_function",
+          Name: "narrate",
+          Config: {
+            InlineFunction: Match.objectLike({
+              Description: Match.stringLikeRegexp("news-bulletin"),
+            }),
+          },
+        },
+      ],
+    });
   });
 });
 
@@ -342,9 +372,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
             Match.stringLikeRegexp(
               ".*validate_orders.*ExtractOrders.*turn\\.submitOrders.*ValidateOrders.*WriteOrderSubmitted.*",
             ),
-            Match.stringLikeRegexp(
-              ".*ORDER_SUBMITTED.*MarkOrdersAccepted.*WriteOrdersIllegal.*",
-            ),
+            Match.stringLikeRegexp(".*ORDER_SUBMITTED.*MarkOrdersAccepted.*WriteOrdersIllegal.*"),
             Match.stringLikeRegexp(
               ".*ILLEGAL_ORDER.*HOLD.*MarkOrdersIllegalFallback.*WriteOrdersMalformed.*",
             ),
@@ -354,9 +382,27 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
             Match.stringLikeRegexp(
               ".*TIMEOUT.*HOLD.*MarkOrdersTimeoutFallback.*AdjudicateOrders.*",
             ),
-            Match.stringLikeRegexp(".*adjudicate_movement.*orderResults.*WriteResolutionFrames.*CheckNeedsRetreats.*"),
             Match.stringLikeRegexp(
-              ".*RESOLUTION.*orderResults.*BOARD_STATE.*CheckNeedsRetreats.*RETREAT.*SelectRetreatHarnesses.*CheckNeedsAdjustments.*WINTER-ADJUSTMENT.*SelectAdjustmentHarnesses.*DiaryPhase.*WriteRetreatsResolutionFrames.*CheckNeedsAdjustments.*",
+              ".*adjudicate_movement.*orderResults.*WriteResolutionFrames.*InvokeNarratorHarness.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*RESOLUTION.*orderResults.*BOARD_STATE.*InvokeNarratorHarness.*CheckNarrateCall.*" +
+                "WriteNarratorTimeout.*WriteNarratorMalformed.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*CheckNarrateCall.*narratorTurn\\.narration.*WriteNarrationFrame.*SkipNarration.*" +
+                "CheckNeedsRetreats.*RETREAT.*SelectRetreatHarnesses.*CheckNeedsAdjustments.*" +
+                "UpdateNarrativeSummary.*narratorTurn\\.narration\\.input\\.summary.*WriteNarrationFrame.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*NARRATION.*narratorTurn\\.narration\\.input\\.bulletin.*WriteNarratorTimeout.*CheckNeedsRetreats.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*NARRATOR.*TIMEOUT.*SKIP.*WriteNarratorMalformed.*CheckNeedsRetreats.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*NARRATOR.*MALFORMED_OUTPUT.*SKIP.*CheckNeedsAdjustments.*WINTER-ADJUSTMENT.*" +
+                "SelectAdjustmentHarnesses.*DiaryPhase.*WriteRetreatsResolutionFrames.*CheckNeedsAdjustments.*",
             ),
             Match.stringLikeRegexp(
               ".*adjudicate_retreats.*retreatResults.*RetreatsPhase.*retreatSelection\\.items.*InvokeRetreatsHarness.*CheckSubmitOrdersCallRetreats.*",

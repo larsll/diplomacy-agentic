@@ -25,9 +25,13 @@ interface DeploymentGameConfig {
   readonly powers: Record<string, DeploymentPowerConfig>;
 }
 
+// Fixed, cheap model for the narrator role; not part of the per-game model comparison.
+const NARRATOR_MODEL_ID = "global.anthropic.claude-haiku-4-5-20251001-v1:0";
+
 export class AgentStack extends StageStack {
   public readonly harnessArns: Record<string, string> = {};
   public readonly harnessBridge: lambda.Function;
+  public readonly narratorHarnessArn: string;
 
   public constructor(scope: Construct, id: string, props: StageStackProps) {
     super(scope, id, props);
@@ -167,6 +171,101 @@ export class AgentStack extends StageStack {
       this.harnessArns[power] = harness.getAtt("Arn").toString();
       harnessResources.push(harness);
     }
+
+    const narratorPrompt = readFileSync(
+      `${__dirname}/../../agents/prompts/narrator_prompt.md`,
+      "utf8",
+    ).trim();
+    const narratorActions = JSON.parse(
+      readFileSync(`${__dirname}/../../agents/schema/narrator_actions.json`, "utf8"),
+    ) as HarnessAction[];
+    const narratorRole = new iam.Role(this, "NarratorHarnessRole", {
+      assumedBy: new iam.ServicePrincipal("bedrock-agentcore.amazonaws.com"),
+    });
+    narratorRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+        resources: bedrockModelResources(NARRATOR_MODEL_ID),
+      }),
+    );
+    narratorRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: [
+          "bedrock-agentcore:ListEvents",
+          "bedrock-agentcore:GetEvent",
+          "bedrock-agentcore:CreateEvent",
+        ],
+        resources: [memory.getAtt("MemoryArn").toString()],
+      }),
+    );
+    narratorRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: [
+          "logs:PutResourcePolicy",
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:DescribeLogGroups",
+          "logs:DescribeLogStreams",
+          "logs:PutLogEvents",
+        ],
+        resources: ["*"],
+      }),
+    );
+    narratorRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: [
+          "xray:PutTraceSegments",
+          "xray:PutTelemetryRecords",
+          "xray:GetSamplingRules",
+          "xray:GetSamplingTargets",
+        ],
+        resources: ["*"],
+      }),
+    );
+    narratorRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ["cloudwatch:PutMetricData"],
+        resources: ["*"],
+        conditions: {
+          StringEquals: {
+            "cloudwatch:namespace": "bedrock-agentcore",
+          },
+        },
+      }),
+    );
+    const narratorHarness = new CfnResource(this, "NarratorHarness", {
+      type: "AWS::BedrockAgentCore::Harness",
+      properties: {
+        HarnessName: `Diplomacy${stageLabel}NARRATOR`,
+        ExecutionRoleArn: narratorRole.roleArn,
+        Model: {
+          BedrockModelConfig: {
+            ModelId: NARRATOR_MODEL_ID,
+          },
+        },
+        SystemPrompt: [{ Text: narratorPrompt }],
+        Memory: {
+          AgentCoreMemoryConfiguration: {
+            Arn: memory.getAtt("MemoryArn"),
+            MessagesCount: 20,
+          },
+        },
+        Tools: narratorActions.map((action) => ({
+          Type: "inline_function",
+          Name: action.name,
+          Config: {
+            InlineFunction: {
+              Description: action.description,
+              InputSchema: action.inputSchema,
+            },
+          },
+        })),
+      },
+    });
+    narratorHarness.addResourceDependency(memory);
+    this.narratorHarnessArn = narratorHarness.getAtt("Arn").toString();
+    harnessResources.push(narratorHarness);
+
     this.harnessBridge = new lambda.Function(this, "HarnessBridge", {
       runtime: lambda.Runtime.PYTHON_3_14,
       handler: "agents.harness_bridge.lambda_handler",
@@ -178,7 +277,7 @@ export class AgentStack extends StageStack {
     this.harnessBridge.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ["bedrock-agentcore:InvokeHarness", "bedrock-agentcore:InvokeAgentRuntime"],
-        resources: Object.values(this.harnessArns),
+        resources: [...Object.values(this.harnessArns), this.narratorHarnessArn],
       }),
     );
     for (const harness of harnessResources) {

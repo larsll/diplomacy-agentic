@@ -14,6 +14,7 @@ export interface OrchestrationStackProps extends StageStackProps {
   readonly gamesTable: dynamodb.ITable;
   readonly harnessArns: Readonly<Record<string, string>>;
   readonly harnessBridge: lambda.IFunction;
+  readonly narratorHarnessArn: string;
 }
 
 export class OrchestrationStack extends StageStack {
@@ -91,6 +92,10 @@ export class OrchestrationStack extends StageStack {
     const initializeTurnState = new sfn.Pass(this, "InitializeTurnState", {
       result: sfn.Result.fromObject({ turn: 1 }),
       resultPath: "$.turnState",
+    });
+    const initializeNarrative = new sfn.Pass(this, "InitializeNarrative", {
+      result: sfn.Result.fromString(""),
+      resultPath: "$.narrativeSummary",
     });
     const initializeNegotiationRound = new sfn.Pass(this, "InitializeNegotiationRound", {
       result: sfn.Result.fromObject({ round: 1 }),
@@ -423,6 +428,79 @@ export class OrchestrationStack extends StageStack {
       payloadResponseOnly: true,
       resultPath: sfn.JsonPath.DISCARD,
     });
+    const invokeNarratorHarness = new sfnTasks.LambdaInvoke(this, "InvokeNarratorHarness", {
+      lambdaFunction: props.harnessBridge,
+      payload: sfn.TaskInput.fromObject({
+        harnessArn: props.narratorHarnessArn,
+        power: "NARRATOR",
+        "gameId.$": "$.gameId",
+        "gameState.$": "$.gameState",
+        "resolution.$": "$.orderResults",
+        "previousSummary.$": "$.narrativeSummary",
+        phase: "narrate",
+      }),
+      payloadResponseOnly: true,
+      resultPath: "$.narratorTurn",
+      taskTimeout: sfn.Timeout.at("$.config.timing.modelCallTimeoutSeconds"),
+    });
+    const hasNarrateCall = sfn.Condition.isPresent("$.narratorTurn.narration");
+    const writeNarrationFrame = new sfnTasks.LambdaInvoke(this, "WriteNarrationFrame", {
+      lambdaFunction: frameWriter,
+      payload: sfn.TaskInput.fromObject({
+        "gameId.$": "$.gameId",
+        frame: {
+          type: "NARRATION",
+          "phase.$": "$.gameState.phase",
+          "timestamp.$": "$$.State.EnteredTime",
+          payload: { "bulletin.$": "$.narratorTurn.narration.input.bulletin" },
+        },
+      }),
+      payloadResponseOnly: true,
+      resultPath: sfn.JsonPath.DISCARD,
+    });
+    const updateNarrativeSummary = new sfn.Pass(this, "UpdateNarrativeSummary", {
+      inputPath: "$.narratorTurn.narration.input.summary",
+      resultPath: "$.narrativeSummary",
+    });
+    const skipNarration = new sfn.Pass(this, "SkipNarration");
+    const checkNarrateCall = new sfn.Choice(this, "CheckNarrateCall")
+      .when(hasNarrateCall, writeNarrationFrame)
+      .otherwise(skipNarration);
+    writeNarrationFrame.next(updateNarrativeSummary);
+    const degradedNarratorFrameWriter = (id: string, reason: string): sfnTasks.LambdaInvoke =>
+      new sfnTasks.LambdaInvoke(this, id, {
+        lambdaFunction: frameWriter,
+        payload: sfn.TaskInput.fromObject({
+          "gameId.$": "$.gameId",
+          frame: {
+            type: "DEGRADED_EVENT",
+            "phase.$": "$.gameState.phase",
+            "timestamp.$": "$$.State.EnteredTime",
+            payload: {
+              power: "NARRATOR",
+              reason,
+              fallback: "SKIP",
+              "detail.$": "$.error.Cause",
+            },
+          },
+        }),
+        payloadResponseOnly: true,
+        resultPath: sfn.JsonPath.DISCARD,
+      });
+    const writeNarratorTimeout = degradedNarratorFrameWriter("WriteNarratorTimeout", "TIMEOUT");
+    const writeNarratorMalformed = degradedNarratorFrameWriter(
+      "WriteNarratorMalformed",
+      "MALFORMED_OUTPUT",
+    );
+    invokeNarratorHarness.addCatch(writeNarratorTimeout, {
+      errors: ["States.Timeout", "Sandbox.Timedout", "AgentTimeoutError"],
+      resultPath: "$.error",
+    });
+    invokeNarratorHarness.addCatch(writeNarratorMalformed, {
+      errors: ["AgentMalformedOutputError"],
+      resultPath: "$.error",
+    });
+    invokeNarratorHarness.next(checkNarrateCall);
     const diaryPhase = new sfn.Map(this, "DiaryPhase", {
       itemsPath: "$.harnesses",
       itemSelector: {
@@ -646,19 +724,15 @@ export class OrchestrationStack extends StageStack {
       errors: ["AgentMalformedOutputError"],
       resultPath: "$.error",
     });
-    const markMissingSubmitOrdersRetreats = new sfn.Pass(
-      this,
-      "MarkMissingSubmitOrdersRetreats",
-      {
-        parameters: {
-          Error: "MissingSubmitOrders",
-          Cause:
-            "You did not call submit_orders this turn. Call submit_orders with exactly one " +
-            "RETREAT or DISBAND order for every dislodged unit you control.",
-        },
-        resultPath: "$.error",
+    const markMissingSubmitOrdersRetreats = new sfn.Pass(this, "MarkMissingSubmitOrdersRetreats", {
+      parameters: {
+        Error: "MissingSubmitOrders",
+        Cause:
+          "You did not call submit_orders this turn. Call submit_orders with exactly one " +
+          "RETREAT or DISBAND order for every dislodged unit you control.",
       },
-    );
+      resultPath: "$.error",
+    });
     const checkSubmitOrdersCallRetreats = new sfn.Choice(this, "CheckSubmitOrdersCallRetreats")
       .when(hasSubmitOrdersCall, extractRetreatOrders)
       .otherwise(markMissingSubmitOrdersRetreats);
@@ -736,20 +810,16 @@ export class OrchestrationStack extends StageStack {
       .when(sfn.Condition.stringMatches("$.gameState.phase", "*-RETREAT"), selectRetreatHarnesses)
       .otherwise(checkNeedsAdjustments);
 
-    const selectAdjustmentHarnesses = new sfnTasks.LambdaInvoke(
-      this,
-      "SelectAdjustmentHarnesses",
-      {
-        lambdaFunction: props.engineFunction,
-        payload: sfn.TaskInput.fromObject({
-          action: "select_adjustment_powers",
-          "state.$": "$.gameState",
-          "harnesses.$": "$.harnesses",
-        }),
-        payloadResponseOnly: true,
-        resultPath: "$.adjustmentSelection",
-      },
-    );
+    const selectAdjustmentHarnesses = new sfnTasks.LambdaInvoke(this, "SelectAdjustmentHarnesses", {
+      lambdaFunction: props.engineFunction,
+      payload: sfn.TaskInput.fromObject({
+        action: "select_adjustment_powers",
+        "state.$": "$.gameState",
+        "harnesses.$": "$.harnesses",
+      }),
+      payloadResponseOnly: true,
+      resultPath: "$.adjustmentSelection",
+    });
     const buildsPhase = new sfn.Map(this, "BuildsPhase", {
       itemsPath: "$.adjustmentSelection.items",
       itemSelector: {
@@ -1022,12 +1092,16 @@ export class OrchestrationStack extends StageStack {
       .otherwise(incrementTurn);
     diaryPhase.next(checkWinCondition);
 
+    updateNarrativeSummary.next(checkNeedsRetreats);
+    skipNarration.next(checkNeedsRetreats);
+    writeNarratorTimeout.next(checkNeedsRetreats);
+    writeNarratorMalformed.next(checkNeedsRetreats);
+
     finishNegotiation
       .next(ordersPhase)
       .next(adjudicateOrders)
       .next(writeResolutionFrames)
-      .next(checkNeedsRetreats);
-
+      .next(invokeNarratorHarness);
 
     const executionLogGroup = new logs.LogGroup(this, "GameStateMachineLogs", {
       // Explicit, name-pattern-matching name so the developer IAM policy can scope
@@ -1043,6 +1117,7 @@ export class OrchestrationStack extends StageStack {
           .next(writeInitialBoardState)
           .next(prepareNegotiation)
           .next(initializeTurnState)
+          .next(initializeNarrative)
           .next(initializeNegotiationRound)
           .next(negotiationTurns),
       ),

@@ -317,6 +317,18 @@ These were previously conflated under one retry mechanism. They need to be separ
 
 A lightweight additional model call after each `AdjudicateOrders` step: given the structured `RESOLUTION` payload (unit results, dislodgements, bounces), generate a short natural-language news-bulletin summary for that phase. Written as its own `NARRATION` frame type, shown inline in the Replay view. Cheap (one call per phase, not per power, not per round), and it's the single biggest lever for making the plain frame log watchable in a live demo rather than reading like a structured log. Use a single fixed, cheap standard Bedrock model for this role; it is not part of the model comparison.
 
+**Implemented** (Milestone 6, movement phase only): a single, dedicated `NARRATOR` AgentCore Harness
+(not per-power, not part of the deployment's per-game model catalog; always the fixed
+`global.anthropic.claude-haiku-4-5-20251001-v1:0`) is invoked once after `WriteResolutionFrames` with
+that phase's `orderResults` plus a running `$.narrativeSummary` string threaded through Step Functions
+state (seeded empty at game start). Its forced `narrate` tool returns `{bulletin, summary}`; `bulletin`
+is written as the `NARRATION` frame payload and `summary` replaces `$.narrativeSummary` for the next
+call, so the narrator effectively maintains a rolling recap of the game so far without relying on
+AgentCore Memory for continuity. A timeout or malformed call is a `DEGRADED_EVENT` (fallback `SKIP` —
+same as the diary phase, never blocks the game) and leaves `$.narrativeSummary` unchanged. Not yet
+extended to the retreats/builds resolution points, only the main movement phase per the original scope
+above.
+
 Implementation notes:
 - Use **JSONata** expressions against `$states.input` / `$states.result` for all Choice/Map conditions — this is what makes the timing config genuinely data-driven instead of hardcoded into the ASL.
 - Every model-invoking Task state gets both a `Retry` block (throttling, §7.1) and a `Catch` for `AgentTimeoutError`/`AgentMalformedOutputError` routing to the degraded-event + hold path, plus a `TimeoutSeconds` set from `$.timing.modelCallTimeoutSeconds`.
