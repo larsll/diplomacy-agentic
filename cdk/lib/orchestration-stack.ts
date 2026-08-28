@@ -1030,10 +1030,14 @@ export class OrchestrationStack extends StageStack {
 
 
     const executionLogGroup = new logs.LogGroup(this, "GameStateMachineLogs", {
+      // Explicit, name-pattern-matching name so the developer IAM policy can scope
+      // logs access by ARN prefix instead of relying on tag-based conditions.
+      logGroupName: `/aws/vendedlogs/states/AiDiplomacy-Orchestration-${props.stageName}-Game`,
       retention: logs.RetentionDays.ONE_WEEK,
       removalPolicy: undefined,
     });
     this.gameStateMachine = new sfn.StateMachine(this, "GameStateMachine", {
+      stateMachineName: `AiDiplomacy-Orchestration-${props.stageName}-Game`,
       definitionBody: sfn.DefinitionBody.fromChainable(
         initializeBoard
           .next(writeInitialBoardState)

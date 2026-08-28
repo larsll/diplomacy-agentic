@@ -1,0 +1,109 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "CloudFormationOnOurStacks",
+      "Effect": "Allow",
+      "Action": "cloudformation:*",
+      "Resource": "arn:aws:cloudformation:eu-central-1:ACCOUNT_ID:stack/AiDiplomacy-*/*"
+    },
+    {
+      "Sid": "CloudFormationListStacks",
+      "Effect": "Allow",
+      "Action": "cloudformation:ListStacks",
+      "Resource": "*"
+    },
+    {
+      "Sid": "AssumeBootstrapRoles",
+      "Effect": "Allow",
+      "Action": "sts:AssumeRole",
+      "Resource": [
+        "arn:aws:iam::ACCOUNT_ID:role/cdk-QUALIFIER-deploy-role-ACCOUNT_ID-eu-central-1",
+        "arn:aws:iam::ACCOUNT_ID:role/cdk-QUALIFIER-file-publishing-role-ACCOUNT_ID-eu-central-1",
+        "arn:aws:iam::ACCOUNT_ID:role/cdk-QUALIFIER-image-publishing-role-ACCOUNT_ID-eu-central-1",
+        "arn:aws:iam::ACCOUNT_ID:role/cdk-QUALIFIER-lookup-role-ACCOUNT_ID-eu-central-1"
+      ]
+    },
+    {
+      "Sid": "ReadBootstrapVersion",
+      "Effect": "Allow",
+      "Action": "ssm:GetParameter",
+      "Resource": "arn:aws:ssm:eu-central-1:ACCOUNT_ID:parameter/cdk-bootstrap/QUALIFIER/version"
+    },
+    {
+      "Sid": "AssetBucketAccess",
+      "Effect": "Allow",
+      "Action": "s3:*",
+      "Resource": [
+        "arn:aws:s3:::cdk-QUALIFIER-assets-ACCOUNT_ID-eu-central-1",
+        "arn:aws:s3:::cdk-QUALIFIER-assets-ACCOUNT_ID-eu-central-1/*"
+      ]
+    },
+    {
+      "Sid": "AssetEcrRepoAccess",
+      "Effect": "Allow",
+      "Action": "ecr:*",
+      "Resource": "arn:aws:ecr:eu-central-1:ACCOUNT_ID:repository/cdk-QUALIFIER-container-assets-*"
+    },
+    {
+      "Sid": "EcrAuthTokenAccountWideByAwsDesign",
+      "Effect": "Allow",
+      "Action": "ecr:GetAuthorizationToken",
+      "Resource": "*"
+    },
+    {
+      "Sid": "DynamoDbFullAccessOnOurTables",
+      "Effect": "Allow",
+      "Action": "dynamodb:*",
+      "Resource": [
+        "arn:aws:dynamodb:eu-central-1:ACCOUNT_ID:table/*",
+        "arn:aws:dynamodb:eu-central-1:ACCOUNT_ID:table/*/index/*"
+      ],
+      "Condition": {
+        "StringEquals": { "aws:ResourceTag/Application": "ai-diplomacy" }
+      }
+    },
+    {
+      "Sid": "LambdaFullAccessOnOurFunctions",
+      "Effect": "Allow",
+      "Action": "lambda:*",
+      "Resource": "arn:aws:lambda:eu-central-1:ACCOUNT_ID:function:*",
+      "Condition": {
+        "StringEquals": { "aws:ResourceTag/Application": "ai-diplomacy" }
+      }
+    },
+    {
+      "Sid": "StepFunctionsFullAccessOnOurStateMachines",
+      "Effect": "Allow",
+      "Action": "states:*",
+      "Resource": "arn:aws:states:eu-central-1:ACCOUNT_ID:stateMachine:AiDiplomacy-*"
+    },
+    {
+      "Sid": "StepFunctionsFullAccessOnOurExecutions",
+      "Effect": "Allow",
+      "Action": "states:*",
+      "Resource": "arn:aws:states:eu-central-1:ACCOUNT_ID:execution:AiDiplomacy-*:*"
+    },
+    {
+      "Sid": "LogsReadOnOurLogGroups",
+      "Effect": "Allow",
+      "Action": "logs:*",
+      "Resource": "arn:aws:logs:eu-central-1:ACCOUNT_ID:log-group:*",
+      "Condition": {
+        "StringEquals": { "aws:ResourceTag/Application": "ai-diplomacy" }
+      }
+    },
+    {
+      "Sid": "BedrockAgentCoreOnOurHarnesses",
+      "Effect": "Allow",
+      "Action": "bedrock-agentcore:*",
+      "Resource": "arn:aws:bedrock-agentcore:eu-central-1:ACCOUNT_ID:*/Diplomacy*"
+    },
+    {
+      "Sid": "SsmReadOnOurParameters",
+      "Effect": "Allow",
+      "Action": "ssm:*",
+      "Resource": "arn:aws:ssm:eu-central-1:ACCOUNT_ID:parameter/ai-diplomacy/*"
+    }
+  ]
+}

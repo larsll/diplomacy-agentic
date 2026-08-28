@@ -393,6 +393,7 @@ CDK wiring for a custom domain on both the SPA and the API:
 - Cross-account/multi-tenant concerns — this is a single-account internal demo.
 - **Data retention / TTL on `Games` and `Frames` items** — deliberately deferred, not an oversight. No cleanup mechanism ships in MVP; revisit with a DynamoDB native TTL attribute once retention becomes an actual concern rather than a hypothetical one.
 - AgentCore Gateway and Identity are deferred. Harness + Memory and the `send_message` / `submit_orders` inline intent tools are MVP requirements. Add Gateway when an agent-initiated, read-only `get_inbox` refresh or another safely scoped service tool becomes necessary.
+- **Per-round message cap not surfaced to the model** — `orchestration/negotiation_writer.py` hard-rejects (fallback `SKIP`) any negotiation turn where a power's `send_message` calls exceed `maxMessagesPerAgentPerRound`, but the harness prompt doesn't tell the model that limit. Observed in a smoke test (`dev`, game `smoke-20260828T153006Z`) with `maxMessagesPerAgentPerRound: 2`: 5 of 7 powers exceeded it and were skipped as `MALFORMED_OUTPUT` degraded events. Deferred; not fixed now.
 
 ---
 
@@ -445,6 +446,8 @@ Given the mix of CDK (TypeScript), Lambda code (Python), a container-image Lambd
 **Network egress for agentic use:** since Claude Code will have bash access inside this container, consider restricting outbound network to what's actually needed — package registries (npm, PyPI), AWS endpoints, and Bedrock — rather than leaving it wide open. This is a standard hardening step for any devcontainer an agent drives autonomously, independent of anything specific to this project.
 
 **`CLAUDE.md` at the repo root** should capture, tersely: the architecture summary (§1), the "do not drift from these" list (§13 in the original doc — key design decisions), how to run each test level, and the one-line command for `cdk synth` / `cdk diff`. This is what keeps a Claude Code session grounded across many separate invocations without re-deriving context each time.
+
+**Git/GitHub identity does not survive container rebuilds.** `~/.gitconfig` and `gh`'s auth state live under `$HOME`, which is only mounted persistently for `.aws` and bash history (see `devcontainer.json` `mounts`); a rebuild wipes `git config --global user.*` and `gh auth login` state. Known gap, not fixed for now — re-run both after each rebuild, or add persistent mounts for them later if this becomes a recurring friction point.
 
 ---
 

@@ -21,6 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     wget \
     zstd \
     git \
+    less \
     && rm -rf /var/lib/apt/lists/*
 
 # AWS CLI v2 has no arm64/amd64 apt package; install the official arch-aware installer directly
@@ -59,3 +60,6 @@ RUN SNIPPET="export PROMPT_COMMAND='history -a' && export HISTFILE=/commandhisto
     && echo "$SNIPPET" >> "/home/$USERNAME/.bashrc"
 
 USER $USERNAME
+# Docker doesn't record HOME in image env metadata for the USER directive, so
+# devcontainer.json's remoteEnv "${containerEnv:HOME}" would otherwise resolve to empty.
+ENV HOME=/home/$USERNAME

@@ -2,6 +2,44 @@
 
 Append concise session notes here. Record decisions, validation evidence, blockers, and the next concrete step; do not duplicate issue checklists.
 
+## 2026-08-28 (cont. 4) - Deployed `dev` stage, ran a live smoke game, fixed IAM tag-scoping and devcontainer HOME bug
+
+- Built and deployed all six `dev`-stage CDK stacks (`Data`, `Engine`, `Agent`, `Orchestration`, `Api`,
+  `Web`) from the devcontainer using the scoped `AiDiplomacy-AgenticDeveloper` role; `npm test` (12/12)
+  and `cdk synth` passed first.
+- Found the devcontainer's `remoteEnv.DOCKER_CONFIG` resolved to `/.docker-devcontainer` (root path,
+  `mkdir` permission denied during `docker login` for the `Engine` image asset push) because Docker
+  doesn't record `HOME` in image env metadata for the `USER` directive, so `devcontainer.json`'s
+  `"${containerEnv:HOME}"` evaluated empty. Fixed with `ENV HOME=/home/$USERNAME` after `USER
+  $USERNAME` in `.devcontainer/Dockerfile`; requires a container rebuild to take effect (not triggered
+  this session — worked around per-terminal for the immediate deploy).
+- Ran a real smoke game against `dev` (`smoke-20260828T153006Z`, `--stage dev`, default low-cost
+  config) via `python -m scripts.run_smoke_game` (note: must run as a module, not a script file, since
+  it does an absolute `from config.game_config import ...` import). Execution SUCCEEDED (24 frames,
+  including `GAME_END`), but the post-run frame-summary query failed with
+  `AccessDeniedException` on `dynamodb:Query`.
+- Diagnosed as IAM tag-scoping, not missing actions: confirmed via `list-tags-of-resource` that the
+  `Frames` table had zero tags, even though `cdk/bin/ai-diplomacy.ts` calls `Tags.of(app).add(...)`.
+  Root cause — CDK `Tags`/`Aspects` do not propagate across `Stage` boundaries; resources inside
+  `AiDiplomacyStage` never received `Application=ai-diplomacy`. Fixed by adding
+  `Tags.of(this).add("Application", "ai-diplomacy")` inside the `AiDiplomacyStage` constructor in
+  `cdk/lib/application-stage.ts`. Also (at user's request, as a diagnostic step) changed every
+  `Action` in `docs/iam/agentic-developer-policy.json` to `service:*` wildcards to rule out
+  action-scoping as a contributing cause before finding the real (tag) cause.
+- Validation: redeployed `dev` after the tag fix; `list-tags-of-resource` on the `Frames` table now
+  shows `Application=ai-diplomacy`; re-ran the frame-summary query for the same game and it succeeded
+  (24 frames: `BOARD_STATE:2, DEGRADED_EVENT:5, MESSAGE:3, ORDER_SUBMITTED:7, RESOLUTION:1,
+  DIARY_ENTRY:5, GAME_END:1`).
+- Inspected the 5 `DEGRADED_EVENT` frames: all `MALFORMED_OUTPUT`/`fallback: SKIP`, all
+  "Harness returned more messages than the configured limit" from
+  `orchestration/negotiation_writer.py`, for 5 of 7 powers, with `maxMessagesPerAgentPerRound: 2`.
+  Recorded as a deferred item in `PLAN.md` §12 (per user instruction, not fixed this session): the
+  per-round message cap is enforced but not surfaced to the model in the harness prompt.
+- Also noted in `PLAN.md` §14: `~/.gitconfig` and `gh auth` state don't survive container rebuilds
+  (not covered by the `.aws`/bash-history mounts in `devcontainer.json`) — known gap, not fixed.
+- Next: rebuild the devcontainer to pick up the `HOME` fix; consider whether the message-cap-in-prompt
+  gap needs fixing before running fuller (non-smoke) games.
+
 ## 2026-08-28 (cont. 3) - Added `.devcontainer/` per PLAN.md §14
 
 - Added `.devcontainer/Dockerfile` (base `mcr.microsoft.com/devcontainers/base:ubuntu-26.04`, which ships

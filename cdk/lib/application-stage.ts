@@ -1,4 +1,4 @@
-import { Environment, Stage, StageProps } from "aws-cdk-lib";
+import { Environment, Stage, StageProps, Tags } from "aws-cdk-lib";
 import { Construct } from "constructs";
 
 import { AgentStack } from "./agent-stack";
@@ -20,6 +20,9 @@ export class AiDiplomacyStage extends Stage {
 
   public constructor(scope: Construct, id: string, props: AiDiplomacyStageProps) {
     super(scope, id, props);
+    // Tags applied at the App level don't cross Stage boundaries, so the
+    // aws:ResourceTag/Application condition in the scoped IAM policy needs it added here.
+    Tags.of(this).add("Application", "ai-diplomacy");
     const dataStack = new DataStack(this, "Data", {
       env: props.env,
       stackName: `AiDiplomacy-Data-${props.stageName}`,

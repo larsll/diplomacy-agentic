@@ -1,0 +1,97 @@
+# IAM setup: `AiDiplomacy-AgenticDeveloper`
+
+A single IAM role, `AiDiplomacy-AgenticDeveloper`, that can deploy the ai-diplomacy CDK stacks and fully
+manage/debug every resource those stacks create — and nothing outside that scope. An IAM user
+that can only assume that role holds the actual long-lived credentials, so no static access key
+ever carries the full permission set directly.
+
+## Why a role + a user, not just a user
+
+- The **user** (`AiDiplomacy-AgenticDeveloper`) has exactly one permission: `sts:AssumeRole` on the
+  `AiDiplomacy-AgenticDeveloper` role ARN. Its access key is the only long-lived secret in this setup.
+- The **role** (`AiDiplomacy-AgenticDeveloper`) holds the actual deploy + debug permissions (see
+  [agentic-developer-policy.json](agentic-developer-policy.json)) and is only assumable by that
+  one user. Assuming it produces short-lived STS credentials.
+- If the access key ever leaks, the blast radius is still bounded by the role's policy (nothing
+  outside this app), and the key itself can be rotated (`aws iam create-access-key` /
+  `delete-access-key`) without touching the role.
+
+## What the permissions actually cover
+
+[agentic-developer-policy.json](agentic-developer-policy.json) is scoped two ways, because CDK's
+default resource naming isn't consistent across services:
+
+- **Name-based** where CDK reliably includes the stack name (`AiDiplomacy-*`): CloudFormation
+  stacks, the CDK bootstrap roles/asset bucket/asset ECR repo for this app's bootstrap qualifier
+  (`aidiplo`).
+- **Tag-based** (`aws:ResourceTag/Application = ai-diplomacy`) where it doesn't: DynamoDB tables,
+  Lambda functions, and CloudWatch Log groups. The tag is applied app-wide in
+  [ai-diplomacy.ts](../../cdk/bin/ai-diplomacy.ts) via `Tags.of(app).add(...)`.
+
+The game's Step Functions state machine ([orchestration-stack.ts](../../cdk/lib/orchestration-stack.ts))
+is given an explicit `AiDiplomacy-*` name for the same reason: CDK's own default naming for state
+machines doesn't include the stack name. Unlike DynamoDB/Lambda/Logs, individual **executions can't
+be tagged at all** (Step Functions' `TagResource` API only accepts `stateMachine`/`activity` ARNs),
+so tag-based scoping was never an option for `DescribeExecution`/`GetExecutionHistory` — the
+explicit name is what makes name-based scoping possible there.
+
+One known gap, called out inline in the policy:
+
+- **Bedrock AgentCore** `Harness`/`Memory` resources are named `Diplomacy<Stage><Power>` in
+  [agent-stack.ts](../../cdk/lib/agent-stack.ts), not `AiDiplomacy-*`, and it's unverified whether
+  this (newer) resource type supports tag-based IAM conditions at all. The policy matches on that
+  name pattern instead.
+
+Also worth noting: `ecr:GetAuthorizationToken` and `cloudformation:ListStacks` cannot be scoped by
+resource ARN — AWS requires `Resource: "*"` for both. Both are metadata-only (they let you obtain a
+registry login token / list stack *names*), not access to other accounts' data.
+
+## One-time setup
+
+Run this **manually**, from a shell with your own elevated AWS credentials (not an agent's sandbox
+role) — it creates IAM entities and a long-lived access key:
+
+```bash
+docs/iam/setup-agentic-developer.sh
+```
+
+This:
+
+1. Runs `cdk bootstrap` for this app's dedicated qualifier (`aidiplo`, matching
+   [cdk.json](../../cdk/cdk.json)'s `@aws-cdk/core:bootstrapQualifier`), so its bootstrap
+   roles/asset bucket/asset ECR repo aren't shared with any other CDK app in the account.
+2. Creates (or updates, if already present) the `AiDiplomacy-AgenticDeveloper` role and its permissions
+   policy, and the `AiDiplomacy-AgenticDeveloper` user and its assume-role-only policy.
+3. Creates an access key for the user, **unless** a `[ai-diplomacy-base]` profile already exists
+   in `~/.aws-ai-diplomacy/credentials` (the script never overwrites or rotates an existing key).
+4. Writes `~/.aws-ai-diplomacy/{config,credentials}` — **not your real `~/.aws`** — so
+   `AWS_PROFILE=ai-diplomacy` transparently assumes the role via the user's key.
+
+Re-running the script is safe: the role/user/policies are updated in place, and an existing access
+key is left alone.
+
+Environment variables to override the defaults: `QUALIFIER`, `REGION`, `ROLE_NAME`, `USER_NAME`,
+`TOOLKIT_STACK_NAME`, `PROFILE_NAME`, `AWS_DIR`.
+
+## Why a dedicated directory, not your real `~/.aws`
+
+The devcontainer bind-mounts `~/.aws-ai-diplomacy` (not `~/.aws`) to `~/.aws` inside the container
+(see [devcontainer.json](../../.devcontainer/devcontainer.json)). If it mounted your real `~/.aws`,
+the container — and anything running in it, including an agent — would see every profile on your
+host: personal admin credentials, other projects, all of it. That defeats the point of scoping
+`AiDiplomacy-AgenticDeveloper` down to this app's resources. With a dedicated directory, the container (and the
+AWS Toolkit extension's connection picker, which reads the same files) can only ever see the one
+scoped profile.
+
+## Using it
+
+```bash
+export AWS_PROFILE=ai-diplomacy
+aws sts get-caller-identity   # should show the AiDiplomacy-AgenticDeveloper role's assumed-role ARN
+cd cdk && npx cdk deploy AiDiplomacy-Data-dev  # etc.
+```
+
+Inside the devcontainer this works with no extra configuration, since `~/.aws-ai-diplomacy` is
+mounted as the container's `~/.aws`. Running it directly on the host (outside the container)
+instead needs `AWS_CONFIG_FILE=~/.aws-ai-diplomacy/config AWS_SHARED_CREDENTIALS_FILE=~/.aws-ai-diplomacy/credentials`
+alongside `AWS_PROFILE`, since it isn't your host's default `~/.aws`.
