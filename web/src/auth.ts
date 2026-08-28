@@ -1,0 +1,134 @@
+/**
+ * Minimal Cognito Hosted UI client: OAuth2 Authorization Code + PKCE, no SDK dependency
+ * (per PLAN.md §9 — "Hosted UI is less code"). Tokens live in sessionStorage only.
+ */
+
+const SESSION_KEY = "ai-diplomacy.auth";
+const VERIFIER_KEY = "ai-diplomacy.pkce-verifier";
+
+export interface AuthSession {
+  idToken: string;
+  accessToken: string;
+  refreshToken?: string;
+  expiresAt: number;
+  email?: string;
+}
+
+interface CognitoConfig {
+  domain: string;
+  clientId: string;
+  redirectUri: string;
+}
+
+// Leaving VITE_COGNITO_* unset targets scripts/local_api_server.py, which has no authorizer.
+function isAuthDisabled(): boolean {
+  return !import.meta.env.VITE_COGNITO_DOMAIN || !import.meta.env.VITE_COGNITO_CLIENT_ID;
+}
+
+function config(): CognitoConfig {
+  const domain = import.meta.env.VITE_COGNITO_DOMAIN;
+  const clientId = import.meta.env.VITE_COGNITO_CLIENT_ID;
+  if (!domain || !clientId) {
+    throw new Error("VITE_COGNITO_DOMAIN and VITE_COGNITO_CLIENT_ID must be configured.");
+  }
+  return { domain, clientId, redirectUri: window.location.origin };
+}
+
+function loadSession(): AuthSession | null {
+  const raw = sessionStorage.getItem(SESSION_KEY);
+  if (!raw) return null;
+  const session = JSON.parse(raw) as AuthSession;
+  return session.expiresAt > Date.now() ? session : null;
+}
+
+function saveSession(session: AuthSession): void {
+  sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+}
+
+function base64UrlEncode(buffer: ArrayBuffer): string {
+  return btoa(String.fromCharCode(...new Uint8Array(buffer)))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
+async function generatePkcePair(): Promise<{ verifier: string; challenge: string }> {
+  const verifierBytes = crypto.getRandomValues(new Uint8Array(32));
+  const verifier = base64UrlEncode(verifierBytes.buffer);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  return { verifier, challenge: base64UrlEncode(digest) };
+}
+
+async function redirectToHostedUi(): Promise<void> {
+  const { domain, clientId, redirectUri } = config();
+  const { verifier, challenge } = await generatePkcePair();
+  sessionStorage.setItem(VERIFIER_KEY, verifier);
+  const params = new URLSearchParams({
+    client_id: clientId,
+    response_type: "code",
+    scope: "openid email",
+    redirect_uri: redirectUri,
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+  });
+  window.location.assign(`https://${domain}/oauth2/authorize?${params.toString()}`);
+}
+
+async function exchangeCodeForTokens(code: string): Promise<AuthSession> {
+  const { domain, clientId, redirectUri } = config();
+  const verifier = sessionStorage.getItem(VERIFIER_KEY);
+  if (!verifier) throw new Error("Missing PKCE verifier; restart sign-in.");
+  const body = new URLSearchParams({
+    grant_type: "authorization_code",
+    client_id: clientId,
+    code,
+    redirect_uri: redirectUri,
+    code_verifier: verifier,
+  });
+  const response = await fetch(`https://${domain}/oauth2/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: body.toString(),
+  });
+  if (!response.ok) throw new Error(`Token exchange failed: ${response.status}`);
+  const tokens = await response.json();
+  sessionStorage.removeItem(VERIFIER_KEY);
+  return {
+    idToken: tokens.id_token,
+    accessToken: tokens.access_token,
+    refreshToken: tokens.refresh_token,
+    expiresAt: Date.now() + tokens.expires_in * 1000,
+  };
+}
+
+/** Ensures a valid session exists, redirecting to Hosted UI or completing the code exchange. */
+export async function ensureAuthenticated(): Promise<AuthSession> {
+  if (isAuthDisabled()) return { idToken: "", accessToken: "", expiresAt: Infinity };
+
+  const existing = loadSession();
+  if (existing) return existing;
+
+  const code = new URLSearchParams(window.location.search).get("code");
+  if (code) {
+    const session = await exchangeCodeForTokens(code);
+    saveSession(session);
+    window.history.replaceState({}, "", window.location.pathname);
+    return session;
+  }
+
+  await redirectToHostedUi();
+  return new Promise(() => {}); // navigation away is imminent; never resolves
+}
+
+export function getIdToken(): string | null {
+  if (isAuthDisabled()) return null;
+  return loadSession()?.idToken ?? null;
+}
+
+export function signOut(): void {
+  if (isAuthDisabled()) return;
+  const { domain, clientId, redirectUri } = config();
+  sessionStorage.removeItem(SESSION_KEY);
+  const params = new URLSearchParams({ client_id: clientId, logout_uri: redirectUri });
+  window.location.assign(`https://${domain}/logout?${params.toString()}`);
+}

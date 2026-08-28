@@ -275,7 +275,7 @@ export class AgentStack extends StageStack {
       runtime: lambda.Runtime.PYTHON_3_14,
       handler: "agents.harness_bridge.lambda_handler",
       code: lambda.Code.fromAsset(`${__dirname}/../..`, {
-        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**"],
+        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
       }),
       timeout: Duration.seconds(30),
     });

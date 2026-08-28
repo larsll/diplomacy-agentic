@@ -24,3 +24,8 @@ cdk/lib/*.d.ts
 
 # AWS CDK
 cdk.out/
+
+# Web SPA local environment (contains deployed Cognito/API Gateway values)
+web/.env
+web/.env.local
+web/.env.*.local

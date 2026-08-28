@@ -34,7 +34,7 @@ export class OrchestrationStack extends StageStack {
       handler: "orchestration.frame_writer.lambda_handler",
       timeout: Duration.seconds(30),
       code: lambda.Code.fromAsset(`${__dirname}/../..`, {
-        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**"],
+        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
       }),
       environment: {
         FRAMES_TABLE_NAME: props.framesTable.tableName,
@@ -48,7 +48,7 @@ export class OrchestrationStack extends StageStack {
       handler: "orchestration.negotiation_writer.lambda_handler",
       timeout: Duration.seconds(30),
       code: lambda.Code.fromAsset(`${__dirname}/../..`, {
-        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**"],
+        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
       }),
       environment: {
         FRAMES_TABLE_NAME: props.framesTable.tableName,
@@ -62,7 +62,7 @@ export class OrchestrationStack extends StageStack {
       handler: "orchestration.negotiation_context.lambda_handler",
       timeout: Duration.seconds(30),
       code: lambda.Code.fromAsset(`${__dirname}/../..`, {
-        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**"],
+        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
       }),
       environment: {
         FRAMES_TABLE_NAME: props.framesTable.tableName,

@@ -1,0 +1,27 @@
+"""Expose the deployment's default game config and model catalog to the SPA."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import boto3
+
+_MODEL_CATALOG_PATH = Path(__file__).parent.parent / "config" / "model-catalog.json"
+
+
+def lambda_handler(_event: dict[str, Any], _context: Any) -> dict[str, Any]:
+    """Return the SSM-resolved default config plus the static model catalog."""
+    default_config = json.loads(
+        boto3.client("ssm")
+        .get_parameter(Name=os.environ["DEFAULT_GAME_CONFIG_PARAMETER_NAME"])["Parameter"]["Value"]
+    )
+    with _MODEL_CATALOG_PATH.open(encoding="utf-8") as catalog_file:
+        model_catalog = json.load(catalog_file)
+    return {
+        "statusCode": 200,
+        "headers": {"content-type": "application/json"},
+        "body": json.dumps({"defaultConfig": default_config, "modelCatalog": model_catalog}),
+    }

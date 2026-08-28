@@ -21,10 +21,6 @@ describe.each(["dev", "demo"] as const)("%s application stage", (stageName) => {
     expect(stage.applicationStacks.every((stack) => stack.deploymentStage === stageName)).toBe(
       true,
     );
-
-    for (const stack of [stage.applicationStacks[5]]) {
-      expect(Template.fromStack(stack).toJSON().Resources ?? {}).toEqual({});
-    }
   });
 });
 
@@ -67,11 +63,28 @@ describe.each(["dev", "demo"] as const)("%s game creation infrastructure", (stag
     const apiTemplate = Template.fromStack(stage.applicationStacks[4]);
 
     orchestrationTemplate.resourceCountIs("AWS::StepFunctions::StateMachine", 1);
-    apiTemplate.resourceCountIs("AWS::Lambda::Function", 1);
+    apiTemplate.resourceCountIs("AWS::Lambda::Function", 6);
     apiTemplate.hasResourceProperties("AWS::Lambda::Function", {
       Handler: "api.create_game.lambda_handler",
       Runtime: "python3.14",
     });
+    apiTemplate.resourceCountIs("AWS::Cognito::UserPool", 1);
+    apiTemplate.resourceCountIs("AWS::ApiGateway::RestApi", 1);
+  });
+});
+
+describe.each(["dev", "demo"] as const)("%s web hosting infrastructure", (stageName) => {
+  test("serves the SPA from an S3-origin CloudFront distribution", () => {
+    const app = new App();
+    const stage = new AiDiplomacyStage(app, stageName, {
+      env: { account: "111111111111", region: "eu-central-1" },
+      stageName,
+      bundlePythonDependencies: false,
+    });
+    const template = Template.fromStack(stage.applicationStacks[5]);
+
+    template.resourceCountIs("AWS::S3::Bucket", 1);
+    template.resourceCountIs("AWS::CloudFront::Distribution", 1);
   });
 });
 

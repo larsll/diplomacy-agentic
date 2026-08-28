@@ -1,4 +1,6 @@
-import { Duration } from "aws-cdk-lib";
+import { CfnOutput, Duration, RemovalPolicy } from "aws-cdk-lib";
+import * as apigateway from "aws-cdk-lib/aws-apigateway";
+import * as cognito from "aws-cdk-lib/aws-cognito";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import { PythonLayerVersion } from "@aws-cdk/aws-lambda-python-alpha";
@@ -12,11 +14,17 @@ import { StageStack, StageStackProps } from "./stage-stack";
 export interface ApiStackProps extends StageStackProps {
   readonly bundlePythonDependencies?: boolean;
   readonly defaultGameConfigParameter: ssm.IStringParameter;
+  readonly framesTable: dynamodb.ITable;
   readonly gamesTable: dynamodb.ITable;
   readonly gameStateMachine: sfn.IStateMachine;
+  readonly webOriginUrl: string;
 }
 
 export class ApiStack extends StageStack {
+  public readonly api: apigateway.RestApi;
+  public readonly userPool: cognito.UserPool;
+  public readonly userPoolClient: cognito.UserPoolClient;
+
   public constructor(scope: Construct, id: string, props: ApiStackProps) {
     super(scope, id, props);
 
@@ -30,23 +38,121 @@ export class ApiStack extends StageStack {
           code: lambda.Code.fromAsset(layerEntry),
           compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
         });
-    const createGame = new lambda.Function(this, "CreateGame", {
-      runtime: lambda.Runtime.PYTHON_3_14,
-      handler: "api.create_game.lambda_handler",
-      code: lambda.Code.fromAsset(join(__dirname, "../.."), {
-        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**"],
-      }),
-      layers: [validationDependencies],
-      timeout: Duration.seconds(30),
-      environment: {
-        DEFAULT_GAME_CONFIG_PARAMETER_NAME: props.defaultGameConfigParameter.parameterName,
-        GAMES_TABLE_NAME: props.gamesTable.tableName,
-        STATE_MACHINE_ARN: props.gameStateMachine.stateMachineArn,
-      },
-    });
 
+    const codeAsset = lambda.Code.fromAsset(join(__dirname, "../.."), {
+      exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
+    });
+    const pythonFunction = (name: string, handler: string): lambda.Function =>
+      new lambda.Function(this, name, {
+        runtime: lambda.Runtime.PYTHON_3_14,
+        handler,
+        code: codeAsset,
+        layers: [validationDependencies],
+        timeout: Duration.seconds(30),
+      });
+
+    const createGame = pythonFunction("CreateGame", "api.create_game.lambda_handler");
+    createGame.addEnvironment(
+      "DEFAULT_GAME_CONFIG_PARAMETER_NAME",
+      props.defaultGameConfigParameter.parameterName,
+    );
+    createGame.addEnvironment("GAMES_TABLE_NAME", props.gamesTable.tableName);
+    createGame.addEnvironment("STATE_MACHINE_ARN", props.gameStateMachine.stateMachineArn);
     props.defaultGameConfigParameter.grantRead(createGame);
     props.gamesTable.grantWriteData(createGame);
     props.gameStateMachine.grantStartExecution(createGame);
+
+    const getConfig = pythonFunction("GetConfig", "api.get_config.lambda_handler");
+    getConfig.addEnvironment(
+      "DEFAULT_GAME_CONFIG_PARAMETER_NAME",
+      props.defaultGameConfigParameter.parameterName,
+    );
+    props.defaultGameConfigParameter.grantRead(getConfig);
+
+    const listGames = pythonFunction("ListGames", "api.list_games.lambda_handler");
+    listGames.addEnvironment("GAMES_TABLE_NAME", props.gamesTable.tableName);
+    listGames.addEnvironment("STATE_MACHINE_ARN", props.gameStateMachine.stateMachineArn);
+    props.gamesTable.grantReadWriteData(listGames);
+    props.gameStateMachine.grantRead(listGames);
+
+    const getGame = pythonFunction("GetGame", "api.get_game.lambda_handler");
+    getGame.addEnvironment("GAMES_TABLE_NAME", props.gamesTable.tableName);
+    getGame.addEnvironment("STATE_MACHINE_ARN", props.gameStateMachine.stateMachineArn);
+    props.gamesTable.grantReadWriteData(getGame);
+    props.gameStateMachine.grantRead(getGame);
+
+    const getFrames = pythonFunction("GetFrames", "api.get_frames.lambda_handler");
+    getFrames.addEnvironment("FRAMES_TABLE_NAME", props.framesTable.tableName);
+    props.framesTable.grantReadData(getFrames);
+
+    const abortGame = pythonFunction("AbortGame", "api.abort_game.lambda_handler");
+    abortGame.addEnvironment("GAMES_TABLE_NAME", props.gamesTable.tableName);
+    abortGame.addEnvironment("FRAMES_TABLE_NAME", props.framesTable.tableName);
+    abortGame.addEnvironment("STATE_MACHINE_ARN", props.gameStateMachine.stateMachineArn);
+    props.gamesTable.grantReadWriteData(abortGame);
+    props.framesTable.grantWriteData(abortGame);
+    props.gameStateMachine.grantExecution(abortGame, "states:StopExecution");
+
+    // Admin-created users only (no self-signup) — appropriate for an internal demo (§9).
+    this.userPool = new cognito.UserPool(this, "UserPool", {
+      userPoolName: `ai-diplomacy-${props.stageName}`,
+      selfSignUpEnabled: false,
+      signInAliases: { email: true },
+      passwordPolicy: { minLength: 12 },
+      removalPolicy: props.stageName === "demo" ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
+    });
+    const userPoolDomain = this.userPool.addDomain("UserPoolDomain", {
+      cognitoDomain: { domainPrefix: `ai-diplomacy-${props.stageName}-${this.account}` },
+    });
+    this.userPoolClient = this.userPool.addClient("SpaClient", {
+      generateSecret: false,
+      oAuth: {
+        flows: { authorizationCodeGrant: true },
+        scopes: [cognito.OAuthScope.OPENID, cognito.OAuthScope.EMAIL],
+        callbackUrls: [props.webOriginUrl, "http://localhost:5173"],
+        logoutUrls: [props.webOriginUrl, "http://localhost:5173"],
+      },
+    });
+
+    const authorizer = new apigateway.CognitoUserPoolsAuthorizer(this, "Authorizer", {
+      cognitoUserPools: [this.userPool],
+    });
+    const authOptions: apigateway.MethodOptions = {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    };
+
+    this.api = new apigateway.RestApi(this, "RestApi", {
+      restApiName: `ai-diplomacy-${props.stageName}`,
+      deployOptions: { stageName: props.stageName },
+      defaultCorsPreflightOptions: {
+        allowOrigins: [props.webOriginUrl, "http://localhost:5173"],
+        allowMethods: apigateway.Cors.ALL_METHODS,
+        allowHeaders: [...apigateway.Cors.DEFAULT_HEADERS, "Authorization"],
+      },
+    });
+
+    const config = this.api.root.addResource("config");
+    config.addMethod("GET", new apigateway.LambdaIntegration(getConfig), authOptions);
+
+    const games = this.api.root.addResource("games");
+    games.addMethod("POST", new apigateway.LambdaIntegration(createGame), authOptions);
+    games.addMethod("GET", new apigateway.LambdaIntegration(listGames), authOptions);
+
+    const game = games.addResource("{gameId}");
+    game.addMethod("GET", new apigateway.LambdaIntegration(getGame), authOptions);
+
+    const frames = game.addResource("frames");
+    frames.addMethod("GET", new apigateway.LambdaIntegration(getFrames), authOptions);
+
+    const abort = game.addResource("abort");
+    abort.addMethod("POST", new apigateway.LambdaIntegration(abortGame), authOptions);
+
+    new CfnOutput(this, "ApiUrl", { value: this.api.url });
+    new CfnOutput(this, "UserPoolId", { value: this.userPool.userPoolId });
+    new CfnOutput(this, "UserPoolClientId", { value: this.userPoolClient.userPoolClientId });
+    new CfnOutput(this, "UserPoolDomainUrl", {
+      value: `https://${userPoolDomain.domainName}.auth.${this.region}.amazoncognito.com`,
+    });
   }
 }

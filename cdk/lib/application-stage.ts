@@ -49,19 +49,21 @@ export class AiDiplomacyStage extends Stage {
       harnessBridge: agentStack.harnessBridge,
       narratorHarnessArn: agentStack.narratorHarnessArn,
     });
+    const webStack = new WebStack(this, "Web", {
+      env: props.env,
+      stackName: `AiDiplomacy-Web-${props.stageName}`,
+      stageName: props.stageName,
+    });
     const apiStack = new ApiStack(this, "Api", {
       env: props.env,
       stackName: `AiDiplomacy-Api-${props.stageName}`,
       stageName: props.stageName,
       bundlePythonDependencies: props.bundlePythonDependencies ?? true,
       defaultGameConfigParameter: dataStack.defaultGameConfigParameter,
+      framesTable: dataStack.framesTable,
       gamesTable: dataStack.gamesTable,
       gameStateMachine: orchestrationStack.gameStateMachine,
-    });
-    const webStack = new WebStack(this, "Web", {
-      env: props.env,
-      stackName: `AiDiplomacy-Web-${props.stageName}`,
-      stageName: props.stageName,
+      webOriginUrl: webStack.originUrl,
     });
     this.applicationStacks = [
       dataStack,

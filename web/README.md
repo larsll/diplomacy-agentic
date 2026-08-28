@@ -1,0 +1,44 @@
+# AI Diplomacy — Web SPA
+
+Cloudscape SPA over the API Gateway + Cognito backend described in `PLAN.md` §8–10:
+New Game, Games (list), Replay (frame-by-frame playback + abort), Scoreboard.
+
+## Local development
+
+1. Deploy `AiDiplomacy-Api-<stage>` and `AiDiplomacy-Web-<stage>` (`cd ../cdk && npx cdk deploy
+   AiDiplomacy-Api-dev AiDiplomacy-Web-dev`), then read the `ApiUrl`, `UserPoolClientId`, and
+   `UserPoolDomainUrl` CfnOutputs.
+2. Copy `.env.example` to `.env.local` and fill in those values.
+3. Create at least one Cognito user (admin-created only, no self-signup):
+   `aws cognito-idp admin-create-user --user-pool-id <UserPoolId> --username <email> ...`.
+4. `npm install && npm run dev`.
+
+### Testing without Cognito/API Gateway
+
+`Data`, `Engine`, `Agent`, and `Orchestration` still need to be deployed for the target stage, but
+`Api`/`Web`/Cognito do not. Run the handlers directly over plain HTTP instead, in one terminal:
+
+```sh
+npm run dev:local-api   # python -m scripts.local_api_server --stage dev, on http://localhost:8000
+```
+
+and Vite in another:
+
+```sh
+npm run dev:local       # vite with VITE_API_BASE_URL=http://localhost:8000
+```
+
+No `.env.local` needed for this path — leaving `VITE_COGNITO_*` unset makes `src/auth.ts` skip the
+Hosted UI redirect entirely, and `local_api_server.py` injects a fake authenticated user in place
+of the Cognito authorizer. Pass `--stage demo` to `dev:local-api` via
+`npm run dev:local-api -- --stage demo` if targeting that stage instead.
+
+## Deploying the built SPA
+
+`npm run build` outputs `dist/`; sync it to the `AiDiplomacy-Web-<stage>` stack's S3 bucket
+(`SiteBucketName` output) and invalidate the CloudFront distribution, e.g.:
+
+```sh
+aws s3 sync dist/ s3://<SiteBucketName> --delete
+aws cloudfront create-invalidation --distribution-id <DistributionId> --paths '/*'
+```

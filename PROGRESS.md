@@ -2,6 +2,125 @@
 
 Append concise session notes here. Record decisions, validation evidence, blockers, and the next concrete step; do not duplicate issue checklists.
 
+## 2026-08-28 (cont. 11) - Deployed dev, fixed two real bugs found by manual testing
+
+- Deployed `dev/Data`, `dev/Engine`, `dev/Agent`, `dev/Orchestration` to AWS (account
+  180406016328, eu-central-1). `dev/Api`/`dev/Web` remain undeployed — local testing goes through
+  `scripts/local_api_server.py`.
+- **Bug 1 (deploy-blocking)**: `AgentStack`'s `HarnessBridge` Lambda failed to deploy —
+  "Unzipped size must be smaller than 262144000 bytes". Its code asset excludes `.git/`, `.venv/`,
+  `cdk/`, `engine/` but not `web/`, and `web/node_modules` (272MB) pushed it over Lambda's 250MB
+  limit. Fixed by adding `"web/**"` to the exclude list in `agent-stack.ts`, `api-stack.ts`, and
+  all three Lambda definitions in `orchestration-stack.ts`.
+- **Bug 2 (found via manual local-server testing)**: games that finished naturally (not aborted)
+  stayed stuck at `status: "RUNNING"` forever in `GET /games`/`GET /games/{id}` — nothing ever
+  wrote the terminal status back to the Games table's `META` item; only `abort_game.py` did, for
+  manual aborts. Fixed by adding `api/step_functions.py` (`execution_arn`/`reconcile_status`,
+  reused by `abort_game.py` too) and calling `reconcile_status` from `get_game.py`/`list_games.py`:
+  for any stored `RUNNING` game, it calls `DescribeExecution` on the deterministic execution ARN
+  (name = game ID) and persists SUCCEEDED→COMPLETED/FAILED,TIMED_OUT→FAILED/ABORTED→ABORTED back
+  to DynamoDB if it changed. Added `STATE_MACHINE_ARN` env + `gameStateMachine.grantRead()` +
+  upgraded `gamesTable.grantReadData()`→`grantReadWriteData()` for `getGame`/`listGames` in
+  `api-stack.ts`.
+- Verified live against the deployed `dev` stage: created a real game via
+  `POST /games` (tiny config: 1 negotiation round, 1 turn) through the local API server, confirmed
+  it appeared in `GET /games`, and confirmed its status flipped from `RUNNING` to `COMPLETED`
+  (another earlier test game showed `FAILED`) once reconciled — this is real spend, kept minimal.
+- Validation: 312 Python tests pass (added/updated 4 in
+  `api/tests/test_replay_and_config_handlers.py` for status reconciliation); ruff/mypy clean; CDK
+  `tsc`/`eslint`/`prettier`/jest (16/16) clean.
+- Next: no live smoke test of `dev/Api`/`dev/Web` (Cognito/API Gateway/CloudFront) yet — still
+  deferred pending explicit approval to deploy those.
+
+## 2026-08-28 (cont. 10) - Local API testing without Cognito
+
+- Added `scripts/local_api_server.py`: serves the `api/` Lambda handlers directly over plain HTTP
+  (stdlib `http.server`, no new deps), bypassing Cognito/API Gateway/CloudFront entirely. Resolves
+  `GAMES_TABLE_NAME`/`FRAMES_TABLE_NAME`/`DEFAULT_GAME_CONFIG_PARAMETER_NAME`/`STATE_MACHINE_ARN`
+  from the deployed `Data`/`Orchestration` stacks for `--stage` (reuses
+  `scripts/run_smoke_game.py`'s `_physical_resource_id` helper) and injects a fixed fake
+  `requestContext.authorizer.claims.sub` in place of a real Cognito claim. `Api`/`Web`/Cognito do
+  not need to be deployed for this — only `Data`/`Engine`/`Agent`/`Orchestration`.
+- `web/src/auth.ts`: added an `isAuthDisabled()` check — if `VITE_COGNITO_DOMAIN`/
+  `VITE_COGNITO_CLIENT_ID` are unset, `ensureAuthenticated()` skips the Hosted UI redirect and
+  `getIdToken()`/`signOut()` become no-ops, so `api.ts` sends requests with no `Authorization`
+  header (which the local server doesn't check).
+- Documented the flow in `web/README.md` and `web/.env.example`.
+- Added `scripts/tests/test_local_api_server.py` (route-table dispatch tests, no network).
+- Validation: 311 Python tests pass; `ruff`/`mypy` clean on the new files (mypy must be run
+  per-file under `scripts/` — running it against the whole `scripts/` dir hits a pre-existing
+  "found twice under different module names" issue unrelated to this change, since `scripts/` has
+  no `__init__.py`); web `tsc -b`/`eslint`/`vite build` clean.
+- Not done: haven't started the local server end-to-end against a real deployed `dev` Data/
+  Orchestration stack in this session (no stage currently deployed) — next person to try this
+  should deploy those two stacks first, then run the server and point the SPA at it.
+
+## 2026-08-28 (cont. 9) - Milestones 7-8: Cognito + API Gateway wiring, Cloudscape SPA
+
+- **Backend (`cdk/lib/api-stack.ts`)**: added a Cognito User Pool (admin-created users only, no
+  self-signup, per PLAN.md §9) with a Hosted UI domain and an SPA app client (Authorization Code +
+  PKCE, no client secret). Added an `apigateway.RestApi` with a `CognitoUserPoolsAuthorizer` applied
+  to every method, and CORS scoped to the web CloudFront origin plus `localhost:5173` for local dev.
+  Routes: `POST/GET /games`, `GET /games/{gameId}`, `GET /games/{gameId}/frames`,
+  `POST /games/{gameId}/abort`, `GET /config`. Refactored the single `createGame` Lambda definition
+  into a shared `pythonFunction()` helper reused by five new handlers.
+- New Lambda handlers: `api/get_game.py`, `api/list_games.py` (Scan filtered to `SK=META`, sorted by
+  `createdAt` in Python — no GSI yet, acceptable at MVP game-count scale), `api/get_frames.py`
+  (paginated `Query` on `PK=GAME#<id>`/`SK begins_with FRAME#`), `api/abort_game.py` (constructs the
+  execution ARN from `STATE_MACHINE_ARN` + `gameId`, since `create_game.py` uses `gameId` as the
+  execution name; calls `StopExecution`, flips `Games.status` to `ABORTED`, and writes a final
+  `ABORTED` frame via `orchestration.frame_writer.write_frame`, reused directly since the Lambda asset
+  bundles the whole repo minus `cdk/`/`engine/`), `api/get_config.py` (serves the SSM-resolved default
+  config + `model-catalog.json` to the SPA — needed because `_validate_deployment_models` in
+  `config/game_config.py` forbids per-power model overrides at request time, so the New Game form only
+  displays each power's deployment-fixed model as read-only info and only lets the user override
+  `timing`, `budget`, and per-power `promptOverride`).
+- **Web hosting (`cdk/lib/web-stack.ts`)**: S3 bucket (blocked public access) + CloudFront distribution
+  using `S3BucketOrigin.withOriginAccessControl`, SPA-style 403/404 → `index.html` rewrites. No custom
+  domain yet (§10.1 explicitly deferred; `dev` runs on default CloudFront/API Gateway domains).
+  Reordered `application-stage.ts` so `WebStack` is constructed before `ApiStack`, letting the API's
+  CORS config reference `webStack.originUrl` directly (no cross-stack circular dependency).
+- **Cloudscape SPA (`web/`)**: added `@cloudscape-design/components`, `@cloudscape-design/global-styles`,
+  `react-router-dom`. Replaced the default Vite scaffold with:
+  - `src/auth.ts` — hand-rolled Cognito Hosted UI OAuth2 Authorization Code + PKCE client (no Amplify
+    dependency, per PLAN.md §9 "Hosted UI is less code"); session (id/access/refresh token) kept in
+    `sessionStorage` only.
+  - `src/api.ts` — typed fetch wrapper attaching the ID token as the `Authorization` header (matches
+    what `apigateway.CognitoUserPoolsAuthorizer` validates by default).
+  - `src/pages/NewGame.tsx` — settings form (timing/budget) + per-power table showing the
+    deployment-fixed model and an optional persona prompt-override textarea; shows the cost-estimate
+    range and any budget warning from `POST /games` inline, per §8/§10.
+  - `src/pages/GamesList.tsx` — game history table linking into Replay.
+  - `src/pages/Replay.tsx` — loads a game's full frame set, then plays it back locally (play/pause/
+    step/skip-to-end, 1x/4x/10x speed) rather than re-polling the API per frame; renders each frame
+    type per its actual payload shape (cross-checked against `scripts/report_game.py`/`watch_game.py`
+    for `BOARD_STATE`/`MESSAGE`/`ORDER_SUBMITTED`/`DEGRADED_EVENT`/`NARRATION`/`DIARY_ENTRY`/
+    `ELIMINATION`/`GAME_END`/`ABORTED`); `DEGRADED_EVENT` renders as a warning `Alert`; board-state
+    panel shows a per-power unit/supply-center count table; an Abort button posts to
+    `/games/{id}/abort` while `status === RUNNING`.
+  - `src/pages/Scoreboard.tsx` — derives supply-center trajectory per phase and per-power
+    `DEGRADED_EVENT` reason counts (illegal/malformed/timeout) entirely client-side from the same
+    frame set, no new backend aggregation endpoint.
+  - `src/App.tsx` — `AppLayout`/`TopNavigation`/`SideNavigation` shell, gated on `ensureAuthenticated()`
+    before rendering routes.
+  - `web/.env.example` documents the three build-time vars (`VITE_API_BASE_URL`,
+    `VITE_COGNITO_DOMAIN`, `VITE_COGNITO_CLIENT_ID`); `.gitignore` updated to exclude `web/.env*`
+    (local files only, populated from CDK `CfnOutput`s after deploy — never committed).
+- Validation: 309 Python tests (`engine/ agents/ api/ config/ orchestration/ scripts/`, up from 287 —
+  9 new tests in `api/tests/test_replay_and_config_handlers.py`); `ruff check api/` and
+  `mypy api/*.py` clean. CDK: `npx tsc --noEmit`, `npx eslint bin lib test`, `npx prettier --check .`,
+  `npx cdk synth`, and `npm test` (16/16 jest, up from 12 — 2 new web-hosting-infra assertions, 1
+  rewritten game-creation-infra assertion for 6 Lambdas instead of 1) all clean. Web: `npx tsc -b`,
+  `npx eslint .`, and `npm run build` all clean (production bundle ~1MB gzip 288KB — single-chunk
+  warning only, not addressed this session).
+- Not done / next: no live deploy or smoke test of the new stacks this session (Cognito/API
+  Gateway/CloudFront creation needs explicit confirmation before deploying); no Cognito user created;
+  no React Testing Library tests added yet for the new pages (`web/src/pages/__tests__/`, per
+  PLAN.md §14, deferred); JS bundle code-splitting deferred; custom domain (§10.1) explicitly out of
+  scope. Next concrete step: deploy `dev/Web` + `dev/Api`, create a test Cognito user, populate
+  `web/.env.local` from the stack outputs, and manually exercise New Game → Replay → Scoreboard
+  end-to-end against a real game.
+
 ## 2026-08-28 (cont. 8) - Model swap to Nova Pro, cross-region IAM fix, and more specific order-rejection messages
 
 - Deep-dived the 8 `MALFORMED_OUTPUT`/`ILLEGAL_ORDER` degraded events from the prior session's
