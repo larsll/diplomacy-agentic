@@ -14,7 +14,16 @@
             "properties": {
               "type": {
                 "type": "string",
-                "enum": ["HOLD", "MOVE", "CONVOY_MOVE", "SUPPORT", "CONVOY_TRANSPORT"]
+                "enum": [
+                  "HOLD",
+                  "MOVE",
+                  "CONVOY_MOVE",
+                  "SUPPORT",
+                  "CONVOY_TRANSPORT",
+                  "RETREAT",
+                  "DISBAND",
+                  "BUILD"
+                ]
               },
               "location": {
                 "type": "string",
@@ -22,11 +31,16 @@
               },
               "destination": {
                 "type": "string",
-                "description": "Required for MOVE, CONVOY_MOVE, SUPPORT, and CONVOY_TRANSPORT: the target territory."
+                "description": "Required for MOVE, CONVOY_MOVE, SUPPORT, CONVOY_TRANSPORT, and RETREAT: the target territory."
               },
               "source": {
                 "type": "string",
                 "description": "Required for SUPPORT and CONVOY_TRANSPORT: the territory of the supported/convoyed unit."
+              },
+              "unitType": {
+                "type": "string",
+                "enum": ["ARMY", "FLEET"],
+                "description": "Required for BUILD: the type of unit to build."
               }
             }
           }

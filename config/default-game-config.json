@@ -14,7 +14,8 @@
     "maxMessagesPerAgentPerRound": 8,
     "orderRetryLimit": 2,
     "modelCallTimeoutSeconds": 30,
-    "negotiateOnRetreatsAndBuilds": false
+    "negotiateOnRetreatsAndBuilds": false,
+    "maxGameTurns": 6
   },
   "budget": {"maxSpendUsd": 5.0},
   "promptVersion": "v1"

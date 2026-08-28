@@ -42,12 +42,15 @@ def _physical_resource_id(
     return str(matches[0]["PhysicalResourceId"])
 
 
-def _resolve_config(max_negotiation_rounds: int, max_messages_per_round: int) -> dict[str, Any]:
+def _resolve_config(
+    max_negotiation_rounds: int, max_messages_per_round: int, max_game_turns: int
+) -> dict[str, Any]:
     return merge_game_config(
         {
             "timing": {
                 "maxNegotiationRounds": max_negotiation_rounds,
                 "maxMessagesPerAgentPerRound": max_messages_per_round,
+                "maxGameTurns": max_game_turns,
             }
         }
     )
@@ -105,6 +108,7 @@ def main() -> None:
     parser.add_argument("--region", default="eu-central-1")
     parser.add_argument("--max-negotiation-rounds", type=int, default=1)
     parser.add_argument("--max-messages-per-round", type=int, default=2)
+    parser.add_argument("--max-game-turns", type=int, default=1)
     parser.add_argument("--poll-interval", type=int, default=10)
     parser.add_argument("--timeout", type=int, default=900)
     parser.add_argument("--game-id", default=None, help="Defaults to a timestamped smoke-test ID")
@@ -116,7 +120,9 @@ def main() -> None:
     args = parser.parse_args()
 
     game_id = args.game_id or f"smoke-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}"
-    config = _resolve_config(args.max_negotiation_rounds, args.max_messages_per_round)
+    config = _resolve_config(
+        args.max_negotiation_rounds, args.max_messages_per_round, args.max_game_turns
+    )
     state_machine_arn = _physical_resource_id(
         f"AiDiplomacy-Orchestration-{args.stage}",
         "GameStateMachine",

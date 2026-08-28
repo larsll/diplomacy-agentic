@@ -5,10 +5,15 @@ from engine.adjudicator import (
     adjudicate_adjustments,
     adjudicate_movement,
     adjudicate_retreats,
+    calculate_adjustment_counts,
     initialize_standard_game,
     lambda_handler,
+    select_adjustment_powers,
+    select_retreat_powers,
+    validate_adjustment_orders,
     validate_order,
     validate_orders,
+    validate_retreat_orders,
 )
 
 
@@ -344,6 +349,99 @@ def _state_with_dislodged_french_army() -> dict[str, object]:
             }
         ],
     }
+
+
+def test_select_retreat_powers_returns_only_dislodged_powers() -> None:
+    state = _state_with_dislodged_french_army()
+    harnesses = [{"power": "FRANCE", "harnessArn": "fr"}, {"power": "GERMANY", "harnessArn": "de"}]
+
+    assert select_retreat_powers(state, harnesses) == [{"power": "FRANCE", "harnessArn": "fr"}]
+
+
+def test_validate_retreat_orders_accepts_a_legal_retreat() -> None:
+    state = _state_with_dislodged_french_army()
+
+    validate_retreat_orders(
+        state, "FRANCE", [{"type": "RETREAT", "location": "Burgundy", "destination": "Gascony"}]
+    )
+
+
+def test_validate_retreat_orders_rejects_an_illegal_destination() -> None:
+    state = _state_with_dislodged_french_army()
+
+    with pytest.raises(IllegalOrderError):
+        validate_retreat_orders(
+            state,
+            "FRANCE",
+            [{"type": "RETREAT", "location": "Burgundy", "destination": "Munich"}],
+        )
+
+
+def test_validate_retreat_orders_rejects_duplicate_unit_orders() -> None:
+    state = _state_with_dislodged_french_army()
+    order = {"type": "DISBAND", "location": "Burgundy"}
+
+    with pytest.raises(IllegalOrderError, match="Multiple retreat orders"):
+        validate_retreat_orders(state, "FRANCE", [order, order])
+
+
+def _state_requiring_one_german_build() -> dict[str, object]:
+    base = initialize_standard_game()
+    return {
+        **base,
+        "phase": "1901-WINTER-ADJUSTMENT",
+        "units": [
+            unit
+            for unit in base["units"]
+            if not (unit["power"] == "GERMANY" and unit["location"] == "Berlin")
+        ],
+    }
+
+
+def test_calculate_adjustment_counts_reports_pending_build() -> None:
+    counts = calculate_adjustment_counts(_state_requiring_one_german_build())
+
+    assert counts["GERMANY"] == 1
+
+
+def test_select_adjustment_powers_only_returns_powers_that_must_act() -> None:
+    state = _state_requiring_one_german_build()
+    harnesses = [{"power": "GERMANY", "harnessArn": "de"}, {"power": "FRANCE", "harnessArn": "fr"}]
+
+    assert select_adjustment_powers(state, harnesses) == [
+        {"power": "GERMANY", "harnessArn": "de", "requiredCount": 1}
+    ]
+
+
+def test_validate_adjustment_orders_accepts_a_legal_build() -> None:
+    state = _state_requiring_one_german_build()
+
+    validate_adjustment_orders(
+        state, "GERMANY", [{"type": "BUILD", "unitType": "ARMY", "location": "Berlin"}]
+    )
+
+
+def test_validate_adjustment_orders_rejects_a_build_when_none_are_permitted() -> None:
+    state = _state_requiring_one_german_build()
+
+    with pytest.raises(IllegalOrderError):
+        validate_adjustment_orders(
+            state, "FRANCE", [{"type": "BUILD", "unitType": "ARMY", "location": "Paris"}]
+        )
+
+
+def test_validate_adjustment_orders_rejects_too_many_builds() -> None:
+    state = _state_requiring_one_german_build()
+
+    with pytest.raises(IllegalOrderError, match="Too many"):
+        validate_adjustment_orders(
+            state,
+            "GERMANY",
+            [
+                {"type": "BUILD", "unitType": "ARMY", "location": "Berlin"},
+                {"type": "BUILD", "unitType": "ARMY", "location": "Berlin"},
+            ],
+        )
 
 
 def test_lambda_handler_dispatches_engine_actions() -> None:

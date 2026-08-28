@@ -82,6 +82,10 @@ def _sanitize_agentcore_id(value: str) -> str:
 def _render_turn_context(event: Mapping[str, Any]) -> str:
     if event.get("phase") == "orders":
         return _render_orders_context(event)
+    if event.get("phase") == "retreats":
+        return _render_retreats_context(event)
+    if event.get("phase") == "builds":
+        return _render_builds_context(event)
     if event.get("phase") == "diary":
         return _render_diary_context(event)
     round_number = int(event.get("round", 1))
@@ -115,6 +119,52 @@ def _render_orders_context(event: Mapping[str, Any]) -> str:
         notice = (
             f"Your previous submission was rejected: {retry_reason} Call submit_orders again "
             "with a corrected, fully legal order set for every unit you control."
+        )
+    return f"{notice}\n\nCurrent authoritative game state:\n" + json.dumps(
+        event["gameState"], sort_keys=True
+    )
+
+
+def _render_retreats_context(event: Mapping[str, Any]) -> str:
+    notice = (
+        "One or more of your units was dislodged. Call submit_orders now with exactly one "
+        "RETREAT (with 'destination') or DISBAND order for each dislodged unit."
+    )
+    retry_reason = event.get("retryReason")
+    if retry_reason:
+        notice = (
+            f"Your previous submission was rejected: {retry_reason} Call submit_orders again "
+            "with a corrected, fully legal retreat order for every dislodged unit you control."
+        )
+    return f"{notice}\n\nCurrent authoritative game state:\n" + json.dumps(
+        event["gameState"], sort_keys=True
+    )
+
+
+def _render_builds_context(event: Mapping[str, Any]) -> str:
+    required_count = event.get("requiredCount")
+    if required_count is not None and int(required_count) > 0:
+        notice = (
+            f"It is your winter adjustment phase. You may BUILD up to {required_count} new "
+            "unit(s) at unoccupied home supply centers you control. Call submit_orders with "
+            "your BUILD orders (each needs 'unitType' and 'location'), or an empty order list "
+            "to forfeit some or all of your builds."
+        )
+    elif required_count is not None and int(required_count) < 0:
+        notice = (
+            f"It is your winter adjustment phase. You must DISBAND {abs(int(required_count))} "
+            "unit(s). Call submit_orders with that many DISBAND orders (each needs 'location')."
+        )
+    else:
+        notice = (
+            "It is your winter adjustment phase. Call submit_orders now with BUILD (with "
+            "'unitType' and 'location') or DISBAND orders for the required number of units."
+        )
+    retry_reason = event.get("retryReason")
+    if retry_reason:
+        notice = (
+            f"Your previous submission was rejected: {retry_reason} Call submit_orders again "
+            "with a corrected, fully legal set of build/disband orders."
         )
     return f"{notice}\n\nCurrent authoritative game state:\n" + json.dumps(
         event["gameState"], sort_keys=True

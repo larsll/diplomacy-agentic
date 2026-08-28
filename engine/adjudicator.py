@@ -64,6 +64,16 @@ def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, Any]:
         return adjudicate_retreats(event["state"], event["orders"])
     if action == "adjudicate_adjustments":
         return adjudicate_adjustments(event["state"], event["orders"])
+    if action == "select_retreat_powers":
+        return {"items": select_retreat_powers(event["state"], event["harnesses"])}
+    if action == "select_adjustment_powers":
+        return {"items": select_adjustment_powers(event["state"], event["harnesses"])}
+    if action == "validate_retreat_orders":
+        validate_retreat_orders(event["state"], event["power"], event["orders"])
+        return {"valid": True}
+    if action == "validate_adjustment_orders":
+        validate_adjustment_orders(event["state"], event["power"], event["orders"])
+        return {"valid": True}
     raise ValueError(f"Unknown adjudicator action: {action}")
 
 
@@ -126,6 +136,111 @@ def _normalize_orders_by_power(
     return {entry["power"]: entry.get("orders", []) for entry in orders}
 
 
+def select_retreat_powers(
+    state: Mapping[str, Any], harnesses: Iterable[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """Return the harness entries for powers with at least one dislodged unit."""
+    dislodged_powers = {unit["power"] for unit in state.get("dislodged", [])}
+    return [harness for harness in harnesses if harness["power"] in dislodged_powers]
+
+
+def calculate_adjustment_counts(state: Mapping[str, Any]) -> dict[str, int]:
+    """Return each power's pending build (positive) or disband (negative) count."""
+    _, players = _reconstruct_position(state)
+    ownership_map = _reconstruct_ownership(state)
+    units_by_player = {player.name: set(player.units) for player in players.values()}
+    _, adjustment_counts = calculate_adjustments(ownership_map, units_by_player)
+    return {
+        _POWER_FROM_PYDIP[player_name]: count for player_name, count in adjustment_counts.items()
+    }
+
+
+def select_adjustment_powers(
+    state: Mapping[str, Any], harnesses: Iterable[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """Return the harness entries for powers that must build or disband this phase."""
+    counts = calculate_adjustment_counts(state)
+    return [
+        {**harness, "requiredCount": counts.get(harness["power"], 0)}
+        for harness in harnesses
+        if counts.get(harness["power"], 0) != 0
+    ]
+
+
+def validate_retreat_orders(
+    state: Mapping[str, Any], power: str, orders: Iterable[Mapping[str, Any]]
+) -> None:
+    """Validate one power's retreat-phase orders without resolving them."""
+    retreat_map, players = _reconstruct_retreat_position(state)
+    player = players[power]
+    seen_units: set[Unit] = set()
+    for order in orders:
+        try:
+            unit = player.find_unit(order["location"])
+            if order["type"] == "RETREAT":
+                command = RetreatMoveCommand(retreat_map, player, unit, order["destination"])
+            elif order["type"] == "DISBAND":
+                command = RetreatDisbandCommand(retreat_map, player, unit)
+            else:
+                raise IllegalOrderError(f"Unknown retreat order type: {order['type']}")
+        except IllegalOrderError:
+            raise
+        except (AssertionError, KeyError, StopIteration, TypeError) as error:
+            raise IllegalOrderError(
+                f"Your {order.get('type')} order for the dislodged unit at "
+                f"'{order.get('location')}' is illegal. Check that 'location' names a unit of "
+                "yours that was dislodged and, for RETREAT, that 'destination' is one of its "
+                "listed retreat options."
+            ) from error
+        if command.unit in seen_units:
+            raise IllegalOrderError(
+                f"Multiple retreat orders submitted for {power} unit at {command.unit.position}. "
+                "Submit exactly one retreat order per dislodged unit."
+            )
+        seen_units.add(command.unit)
+
+
+def validate_adjustment_orders(
+    state: Mapping[str, Any], power: str, orders: Iterable[Mapping[str, Any]]
+) -> None:
+    """Validate one power's winter build/disband orders without resolving them."""
+    _, players = _reconstruct_position(state)
+    ownership_map = _reconstruct_ownership(state)
+    units_by_player = {player.name: set(player.units) for player in players.values()}
+    updated_ownership, adjustment_counts = calculate_adjustments(ownership_map, units_by_player)
+    player = players[power]
+    required_count = adjustment_counts[player.name]
+    submitted = 0
+    for order in orders:
+        try:
+            if order["type"] == "BUILD":
+                if required_count <= 0:
+                    raise IllegalOrderError(f"{power} is not permitted to build this phase.")
+                unit = Unit(_UNIT_TO_PYDIP[order["unitType"]], order["location"])
+                AdjustmentCreateCommand(updated_ownership, player, unit)
+            elif order["type"] == "DISBAND":
+                if required_count >= 0:
+                    raise IllegalOrderError(f"{power} is not required to disband this phase.")
+                AdjustmentDisbandCommand(player, player.find_unit(order["location"]))
+            else:
+                raise IllegalOrderError(f"Unknown adjustment order type: {order['type']}")
+        except IllegalOrderError:
+            raise
+        except (AssertionError, KeyError, StopIteration, TypeError) as error:
+            raise IllegalOrderError(
+                f"Your {order.get('type')} order targeting '{order.get('location')}' is "
+                "illegal. Check that the territory is a home supply center you control and "
+                "unoccupied (for BUILD) or a unit you currently control (for DISBAND), and that "
+                "you did not exceed your permitted build/disband count."
+            ) from error
+        submitted += 1
+        if submitted > abs(required_count):
+            raise IllegalOrderError(
+                f"Too many adjustment orders submitted for {power}: permitted "
+                f"{abs(required_count)}, received {submitted}."
+            )
+
+
 def adjudicate_movement(
     state: Mapping[str, Any],
     orders_by_power: Mapping[str, Iterable[Mapping[str, Any]]] | Iterable[Mapping[str, Any]],
@@ -178,11 +293,12 @@ def adjudicate_movement(
 
 def adjudicate_retreats(
     state: Mapping[str, Any],
-    orders_by_power: Mapping[str, Iterable[Mapping[str, Any]]],
+    orders_by_power: Mapping[str, Iterable[Mapping[str, Any]]] | Iterable[Mapping[str, Any]],
 ) -> dict[str, Any]:
     """Resolve retreats, defaulting every omitted dislodged unit to disband."""
     retreat_map, players = _reconstruct_retreat_position(state)
     commands_by_unit: dict[Unit, Any] = {}
+    orders_by_power = _normalize_orders_by_power(orders_by_power)
 
     try:
         for power, orders in orders_by_power.items():
@@ -224,7 +340,7 @@ def adjudicate_retreats(
 
 def adjudicate_adjustments(
     state: Mapping[str, Any],
-    orders_by_power: Mapping[str, Iterable[Mapping[str, Any]]],
+    orders_by_power: Mapping[str, Iterable[Mapping[str, Any]]] | Iterable[Mapping[str, Any]],
 ) -> dict[str, Any]:
     """Resolve winter builds and disbands after recalculating supply ownership."""
     _, players = _reconstruct_position(state)
@@ -233,6 +349,7 @@ def adjudicate_adjustments(
     updated_ownership, adjustment_counts = calculate_adjustments(ownership_map, units_by_player)
     commands: list[Any] = []
     command_counts = {player_name: 0 for player_name in adjustment_counts}
+    orders_by_power = _normalize_orders_by_power(orders_by_power)
 
     try:
         for power, orders in orders_by_power.items():

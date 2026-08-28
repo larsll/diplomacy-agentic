@@ -2,6 +2,32 @@
 
 Append concise session notes here. Record decisions, validation evidence, blockers, and the next concrete step; do not duplicate issue checklists.
 
+## 2026-08-28 (cont.) - Milestone 6 live smoke test found and fixed diary-entry crash; added `--max-game-turns`
+
+- Deployed `dev/Engine`, `dev/Agent`, `dev/Orchestration` with the Milestone 6 season-loop code and ran
+  a live smoke test (`smoke-20260828T070732Z`). The season loop, retreats, and builds all worked
+  correctly across multiple turns/seasons, but the execution eventually FAILED with `States.Runtime`:
+  RUSSIA's `diary_entry` tool call omitted the `plan` field (schema marks it `required`, but
+  Bedrock/AgentCore does not enforce this at the model level), and `WriteDiaryEntry`'s
+  `"plan.$": "$.turn.diaryEntry.input.plan"` had no fallback for the missing leaf path.
+- Fix: added `SeedDiaryDefaults` (`Pass` with a literal `Result: {summary: "", plan: ""}`) followed by
+  `MergeDiaryEntryInput` (`Pass` using `States.JsonMerge($.diaryDefaults, $.turn.diaryEntry.input,
+  false)`), so `WriteDiaryEntry` reads the merged/defaulted object instead of the possibly-absent leaf
+  fields directly. General pattern recorded in repo memory: reference a guaranteed-present parent via
+  `JsonMerge` against a defaults object rather than a leaf path that may be absent.
+- Also added a `--max-game-turns` CLI flag to `scripts/run_smoke_game.py` (threaded through
+  `_resolve_config` into `timing.maxGameTurns`) to make future smoke tests cheaper/faster to iterate on,
+  and fixed a `KeyError` risk in `scripts/report_game.py` when a `DIARY_ENTRY` frame's payload is
+  missing `summary`/`plan` (now uses `.get(..., "")`).
+- Validation: full Python regression `pytest scripts/ engine/ agents/ api/ config/ orchestration/ -q` →
+  277 passed. Updated the CDK jest `Match.arrayWith` regex assertions in
+  `cdk/test/application-stage.test.ts` for the new synthesized chunk structure → 12/12 passed. `tsc
+  --noEmit` clean, `eslint` clean. Redeployed `dev/Orchestration` with the fix, then re-ran the smoke
+  test with the new flag (`smoke-20260828T092710Z`, `--max-game-turns 1`) → SUCCEEDED with
+  `degradedEvents: []`, confirming the fix resolves the crash and the turn limit works end-to-end.
+- Next: none outstanding for this fix; Milestone 6 season-loop + diary-entry-defaulting is considered
+  done and validated live.
+
 ## 2026-08-27 (cont. 2) - Fixed silent orders-retry-loop bug (IncrementOrderAttempt double-wrap)
 
 - Verifying the previous session's fault-handling work ("did we request and get correct orders for
@@ -251,3 +277,66 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 - Next: fault-handling for retreats/builds phases (currently only orders-phase has a retry loop);
   consider whether repeated illegal orders from a weak/cheap model warrant switching that power to a
   stronger model rather than just retrying with the same one.
+
+## 2026-08-28 - Milestone 6: RetreatsPhase + BuildsPhase + season loop
+
+- Scope: extended the state machine beyond a single Spring-Movement turn to cover retreats after
+  dislodgement, winter builds/disbands, and looping across seasons/years until a game-end condition,
+  per `PLAN.md` Milestone 6. Explicitly out of scope this session: narration, spend/budget tracking,
+  and `negotiateOnRetreatsAndBuilds=true` behavior.
+- Engine (`engine/adjudicator.py`): added `select_retreat_powers`, `calculate_adjustment_counts`,
+  `select_adjustment_powers`, `validate_retreat_orders`, `validate_adjustment_orders` dispatch actions.
+  `adjudicate_retreats`/`adjudicate_adjustments` now accept the Map state's list-of-`{power, orders}`
+  shape directly (via the same `_normalize_orders_by_power` helper `adjudicate_movement` already used).
+  Validation functions recompute their reference state (retreat destinations / adjustment counts) fresh
+  on every call rather than threading it through Step Functions state, since `gameState` is constant
+  across one phase's parallel per-power Map iterations.
+- Schema (`agents/schema/actions.json`): `submit_orders` order `type` enum gained `RETREAT`, `DISBAND`,
+  `BUILD`; added `unitType` (ARMY/FLEET) required for BUILD.
+- Prompts (`agents/harness_bridge.py`): `_render_turn_context` dispatches on `phase` for `"retreats"`
+  and `"builds"`, including required-build/disband-count-aware messaging and `retryReason` overrides,
+  mirroring the existing orders-phase pattern.
+- Config: added `timing.maxGameTurns` (default 6) to `config/default-game-config.json` and
+  `config/game-config.schema.json` as the season-loop's turn-limit stopping condition.
+- CDK (`cdk/lib/orchestration-stack.ts`): added `InitializeTurnState` (seeds `$.turnState.turn = 1`)
+  into the main chain; built `RetreatsPhase` and `BuildsPhase` as full retry-loop Map subphases mirroring
+  `OrdersPhase` (timeout/malformed/illegal degraded-event catches, attempt counter via the
+  `attemptState.attempt` nested-field pattern, retry up to `orderRetryLimit`, then a reason-coded
+  fallback: retreats fall back to `DISBAND`, builds/adjustments fall back to `SKIP`); gated retreats
+  with `CheckNeedsRetreats` (`stringMatches($.gameState.phase, "*-RETREAT")`) and builds with
+  `CheckNeedsAdjustments` (`stringMatches($.gameState.phase, "*-WINTER-ADJUSTMENT")`); added
+  `CheckWinCondition` after `DiaryPhase` checking solo victory (`Condition.or` of
+  `isPresent($.gameState.supplyCenters.<POWER>[17])` across all seven powers, i.e. an 18th supply
+  center) or `turnState.turn >= config.timing.maxGameTurns`, writing a `GAME_END` frame
+  (`SOLO_VICTORY` or `TURN_LIMIT`) and ending, or else `IncrementTurn` (`States.MathAdd`, written
+  through `resultPath` with no `parameters` on the same target — the same double-wrap-avoidance
+  pattern documented in repo memory) looping back to `InitializeNegotiationRound` for the next turn.
+  Rewired: `WriteResolutionFrames -> CheckNeedsRetreats -> (retreats) -> CheckNeedsAdjustments ->
+  (builds) -> DiaryPhase -> CheckWinCondition -> (loop or end)`.
+- Test updates: 9 new `engine/tests/test_adjudicator.py` cases (28/28 passing) and 6 new
+  `agents/tests/test_adapters.py` cases (15/15 passing) for the new engine actions and prompt
+  rendering. `cdk/test/application-stage.test.ts` got new chunk-aware `Match.stringLikeRegexp`
+  assertions for every new state; had to iterate several times against the actual synthesized
+  `Fn::Join` chunk boundaries (dumped via a throwaway `ts-node` script rendering the real
+  `DefinitionString` to inspect exact chunking) because `Match.arrayWith` requires each pattern to
+  match strictly non-decreasing chunk indices and multiple new states landed in unexpected chunks
+  (e.g. `IncrementTurn`/`States.MathAdd` ended up serialized immediately after
+  `InitializeNegotiationRound`/`NegotiationTurns`, far earlier than its textual position in the
+  TypeScript, because of how the graph traversal orders reachable/cyclic states).
+- Validation: `pytest engine/ agents/ api/ config/ orchestration/ -q` -> 267 passed. `npx tsc --noEmit`
+  -> clean. `npm test` (cdk) -> 12/12 passed. `npx cdk synth` -> succeeded for all stacks/stages.
+  `npx eslint lib/orchestration-stack.ts test/application-stage.test.ts` -> no findings.
+- Code-review checklist: adjudication/legality remain pydip-only; orders still forced-tool-call only;
+  degraded events are reason-coded (`TIMEOUT`/`MALFORMED_OUTPUT`/`ILLEGAL_ORDER`) separately from
+  infra-retryable Lambda errors; every new model-invoking Task has throttling retry + business-error
+  catch + timeout; new config field added to defaults/schema/tests; no IAM/model-catalog changes
+  needed (reuses existing `engineFunction`/`harnessBridge`/`frameWriter` grants); no credentials or
+  generated artifacts in the diff. Not applicable / deferred: JSONata (state machine uses classic ASL
+  throughout, per existing convention), spend/budget-stop paths (out of scope this session), cdk-nag
+  (not yet wired into this repo).
+- Not done: no live smoke test against a deployed `dev` stack this session (would incur real Bedrock
+  cost) — deploy/smoke-test only with explicit user confirmation. `negotiateOnRetreatsAndBuilds=true`
+  behavior, narration, and budget/spend-check remain unimplemented, as scoped out at the start of this
+  session.
+- Next: deploy to `dev` and run a live smoke game to observe a full season loop end-to-end; then
+  narration and spend/budget-stop tracking remain the two largest deferred milestones.

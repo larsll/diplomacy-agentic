@@ -318,7 +318,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
               Match.stringLikeRegexp(`.*"power":"${power}".*`),
             ),
             Match.stringLikeRegexp(
-              ".*InitializeNegotiationRound.*NegotiationTurns.*LoadNegotiationContext.*",
+              ".*InitializeTurnState.*InitializeNegotiationRound.*NegotiationTurns.*IncrementTurn.*States\\.MathAdd\\(\\$\\.turnState\\.turn, 1\\).*InitializeNegotiationRound.*NegotiationTurns.*LoadNegotiationContext.*",
             ),
             Match.stringLikeRegexp(
               ".*gameId.*power.*InvokeHarness.*BedrockThrottlingError.*States.Timeout.*MaxAttempts.*AgentTimeoutError.*AgentMalformedOutputError.*TimeoutSecondsPath.*ResultPath.*",
@@ -354,15 +354,30 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
             Match.stringLikeRegexp(
               ".*TIMEOUT.*HOLD.*MarkOrdersTimeoutFallback.*AdjudicateOrders.*",
             ),
-            Match.stringLikeRegexp(".*adjudicate_movement.*orderResults.*WriteResolutionFrames.*DiaryPhase.*"),
+            Match.stringLikeRegexp(".*adjudicate_movement.*orderResults.*WriteResolutionFrames.*CheckNeedsRetreats.*"),
             Match.stringLikeRegexp(
-              ".*RESOLUTION.*orderResults.*BOARD_STATE.*InvokeDiaryHarness.*WriteDiaryTimeout.*WriteDiaryMalformed.*",
+              ".*RESOLUTION.*orderResults.*BOARD_STATE.*CheckNeedsRetreats.*RETREAT.*SelectRetreatHarnesses.*CheckNeedsAdjustments.*WINTER-ADJUSTMENT.*SelectAdjustmentHarnesses.*DiaryPhase.*WriteRetreatsResolutionFrames.*CheckNeedsAdjustments.*",
             ),
             Match.stringLikeRegexp(
-              ".*CheckDiaryEntryCall.*turn\\.diaryEntry.*WriteDiaryEntry.*SkipDiaryEntry.*",
+              ".*adjudicate_retreats.*retreatResults.*RetreatsPhase.*retreatSelection\\.items.*InvokeRetreatsHarness.*CheckSubmitOrdersCallRetreats.*",
             ),
             Match.stringLikeRegexp(
-              ".*DIARY_ENTRY.*turn\\.diaryEntry\\.input\\.summary.*turn\\.diaryEntry\\.input\\.plan.*WriteDiaryTimeout.*",
+              ".*select_retreat_powers.*DiaryPhase.*CheckWinCondition.*harnesses.*InvokeDiaryHarness.*CheckDiaryEntryCall.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*CheckDiaryEntryCall.*turn\\.diaryEntry.*SeedDiaryDefaults.*SkipDiaryEntry.*SeedDiaryDefaults.*MergeDiaryEntryInput.*States\\.JsonMerge\\(\\$\\.diaryDefaults, \\$\\.turn\\.diaryEntry\\.input, false\\).*WriteDiaryEntry.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*DIARY_ENTRY.*diaryEntryNormalized\\.merged\\.summary.*diaryEntryNormalized\\.merged\\.plan.*WriteDiaryTimeout.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*RESOLUTION.*buildResults.*BOARD_STATE.*AdjudicateAdjustments.*WriteAdjustmentsResolutionFrames.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*adjudicate_adjustments.*buildResults.*BuildsPhase.*adjustmentSelection\\.items.*InvokeBuildsHarness.*CheckSubmitOrdersCallBuilds.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*select_adjustment_powers.*CheckWinCondition.*supplyCenters.*IsPresent.*WriteGameEndSoloVictory.*maxGameTurns.*WriteGameEndTurnLimit.*IncrementTurn.*",
             ),
           ]),
         ],

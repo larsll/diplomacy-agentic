@@ -149,8 +149,8 @@ def build_report(frames: Sequence[Mapping[str, Any]]) -> str:
         elif frame_type == "RESOLUTION":
             lines.append("-- Orders finalized, adjudicating --")
         elif frame_type == "DIARY_ENTRY":
-            lines.append(f"  [{payload['power']} diary] {payload['summary']}")
-            lines.append(f"    plan: {payload['plan']}")
+            lines.append(f"  [{payload['power']} diary] {payload.get('summary', '')}")
+            lines.append(f"    plan: {payload.get('plan', '')}")
     return "\n".join(lines)
 
 

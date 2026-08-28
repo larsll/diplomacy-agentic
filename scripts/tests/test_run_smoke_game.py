@@ -6,10 +6,11 @@ from scripts.run_smoke_game import _frame_summary, _resolve_config, _wait_for_ex
 
 
 def test_resolve_config_overrides_only_timing_fields() -> None:
-    config = _resolve_config(max_negotiation_rounds=1, max_messages_per_round=2)
+    config = _resolve_config(max_negotiation_rounds=1, max_messages_per_round=2, max_game_turns=3)
 
     assert config["timing"]["maxNegotiationRounds"] == 1
     assert config["timing"]["maxMessagesPerAgentPerRound"] == 2
+    assert config["timing"]["maxGameTurns"] == 3
     assert config["timing"]["orderRetryLimit"] == 2
     assert config["map"] == "standard"
 

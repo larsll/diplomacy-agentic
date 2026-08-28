@@ -6,6 +6,7 @@ from botocore.exceptions import ClientError
 from agents.adapter_bedrock_runtime import invoke_agent as invoke_runtime_agent
 from agents.adapter_types import AgentMalformedOutputError, AgentResponse, BedrockThrottlingError
 from agents.handler import lambda_handler
+from agents.harness_bridge import _render_turn_context
 from agents.harness_bridge import lambda_handler as harness_lambda_handler
 
 
@@ -240,6 +241,76 @@ def test_harness_bridge_orders_retry_prompt_states_the_rejection_reason(
 
     prompt = harness_client.invoke_harness.call_args.kwargs["messages"][0]["content"][0]["text"]
     assert "rejected: Illegal order set for FRANCE" in prompt
+
+
+def test_retreats_context_prompts_for_retreat_or_disband() -> None:
+    prompt = _render_turn_context(
+        {
+            "phase": "retreats",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-RETREAT"},
+        }
+    )
+
+    assert "RETREAT" in prompt and "DISBAND" in prompt
+
+
+def test_retreats_context_retry_prompt_states_the_rejection_reason() -> None:
+    prompt = _render_turn_context(
+        {
+            "phase": "retreats",
+            "retryReason": "Illegal retreat destination for FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-RETREAT"},
+        }
+    )
+
+    assert "rejected: Illegal retreat destination for FRANCE" in prompt
+
+
+def test_builds_context_prompts_for_build_or_disband() -> None:
+    prompt = _render_turn_context(
+        {
+            "phase": "builds",
+            "gameState": {"map": "standard", "phase": "1901-WINTER-ADJUSTMENT"},
+        }
+    )
+
+    assert "BUILD" in prompt and "DISBAND" in prompt
+
+
+def test_builds_context_states_the_required_build_count() -> None:
+    prompt = _render_turn_context(
+        {
+            "phase": "builds",
+            "requiredCount": 2,
+            "gameState": {"map": "standard", "phase": "1901-WINTER-ADJUSTMENT"},
+        }
+    )
+
+    assert "BUILD up to 2" in prompt
+
+
+def test_builds_context_states_the_required_disband_count() -> None:
+    prompt = _render_turn_context(
+        {
+            "phase": "builds",
+            "requiredCount": -1,
+            "gameState": {"map": "standard", "phase": "1901-WINTER-ADJUSTMENT"},
+        }
+    )
+
+    assert "must DISBAND 1" in prompt
+
+
+def test_builds_context_retry_prompt_states_the_rejection_reason() -> None:
+    prompt = _render_turn_context(
+        {
+            "phase": "builds",
+            "retryReason": "Too many builds submitted for GERMANY",
+            "gameState": {"map": "standard", "phase": "1901-WINTER-ADJUSTMENT"},
+        }
+    )
+
+    assert "rejected: Too many builds submitted for GERMANY" in prompt
 
 
 def test_harness_bridge_surfaces_diary_entry_call(monkeypatch: pytest.MonkeyPatch) -> None:
