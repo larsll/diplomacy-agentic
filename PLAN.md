@@ -161,7 +161,7 @@ Validation rules (JSON Schema, `config/game-config.schema.json`):
 |---|---|---|
 | `GAME#<gameId>` | `FRAME#00001` ... `FRAME#NNNNN` | `type`, `phase` (e.g. `1901-SPRING-NEGOTIATION-R2`), `timestamp`, `payload` |
 
-`type` ∈ `MESSAGE`, `ORDER_SUBMITTED`, `RESOLUTION`, `NARRATION`, `BOARD_STATE`, `DEGRADED_EVENT`, `GUARDRAIL_INTERVENTION`, `BUDGET_STOPPED`, `ABORTED`, `GAME_END`.
+`type` ∈ `MESSAGE`, `ORDER_SUBMITTED`, `RESOLUTION`, `NARRATION`, `BOARD_STATE`, `DEGRADED_EVENT`, `GUARDRAIL_INTERVENTION`, `BUDGET_STOPPED`, `ABORTED`, `ELIMINATION`, `GAME_END`.
 
 Example payloads:
 ```json
@@ -182,6 +182,12 @@ Example payloads:
 
 // GUARDRAIL_INTERVENTION
 { "power": "TURKEY", "reason": "INSULTS" | "VIOLENCE" | "SEXUAL" | "HATE" | "CUSTOM_WORD_FILTER", "action": "BLOCKED" | "MASKED" }
+
+// ELIMINATION
+{ "powers": ["GERMANY"] }   // one or more powers dropped to zero supply centers this turn
+
+// GAME_END
+{ "reason": "SOLO_VICTORY" | "LAST_POWER_STANDING" | "TURN_LIMIT", "winners": ["FRANCE"], "standings": [{ "power": "FRANCE", "supplyCenters": 18 }, ...] }
 ```
 
 Frame numbering is monotonic per game (use a DynamoDB atomic counter or the Step Functions execution's internal step count). Replay UI queries `Frames` by `PK=GAME#<id>` sorted by `SK`, paginated — this gives message-by-message playback for free.
@@ -302,7 +308,7 @@ StartGame (init board via pydip, write initial BOARD_STATE frame)
       → RetreatsPhase (if any dislodged units): single decision pass per affected power, no multi-round negotiation (per $.timing.negotiateOnRetreatsAndBuilds, default false) — same retry/degraded handling as OrdersPhase. **Implemented** (Milestone 6): `RETREAT`/`DISBAND` order types and `engine/adjudicator.py`'s `adjudicate_retreats`/`select_retreat_powers`/`validate_retreat_orders` are wired into the state machine's `RetreatsPhase` Map subphase.
       → BuildsPhase (Winter): same pattern, single pass. **Implemented** (Milestone 6): `BUILD`/`DISBAND` order types and `adjudicate_adjustments`/`select_adjustment_powers`/`validate_adjustment_orders` are wired into `BuildsPhase`. Each power's prompt is given `availableBuildLocations` (the specific unoccupied home supply centers it may build at, with ARMY/FLEET-eligible location strings, including divided-coast disambiguation) rather than just a build count, so agents aren't left guessing which of their home centers are actually free. If a power has builds available but submits none, a one-time `ConfirmBuildForfeiture` re-ask ("are you sure?") fires before the forfeiture is accepted, reusing the existing retry-loop infrastructure via a `buildConfirmed` flag rather than counting against `orderRetryLimit`.
       → CheckSpend: read running totalSpendUsd from Games table → Choice: over $.budget.maxSpendUsd → BUDGET_STOPPED frame + end execution
-      → CheckWinCondition: a power controls majority of supply centers (18 of 34, standard map), OR configurable max-year cutoff reached → GAME_END frame
+      → CheckWinCondition: a power controls 18+ of 34 supply centers (SOLO_VICTORY), OR only one power still holds any supply centers after eliminations (LAST_POWER_STANDING), OR the configurable max-turn cutoff is reached with no outright winner (TURN_LIMIT — the power(s) tied for the most supply centers win; ties are a joint/draw result) → GAME_END frame with `reason`, `winners`, and the full final `standings`. **Implemented** (Milestone 6): after each Winter Adjustments phase (the only point supply-center ownership changes), `SelectActivePowers` (`engine/adjudicator.py`) drops any power now holding zero supply centers from `$.harnesses` for every later phase this game (negotiation, orders, diary — narrator is unaffected, since it never targets a specific power) and writes an `ELIMINATION` frame; if that leaves exactly one power, `CheckWinCondition` ends the game immediately as `LAST_POWER_STANDING` rather than waiting for the turn limit. `ComputeStandings` ranks all seven original powers by final supply-center count for the `GAME_END` frame regardless of which condition ended the game.
 ```
 
 ### 7.1 Throttling vs. degradation — two different failure classes, handled at two different layers

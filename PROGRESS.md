@@ -2,6 +2,51 @@
 
 Append concise session notes here. Record decisions, validation evidence, blockers, and the next concrete step; do not duplicate issue checklists.
 
+## 2026-08-28 (cont. 6) - Elimination and end-game victory conditions
+
+- Elimination: a power is eliminated when its `supplyCenters` list goes empty. Supply-center
+  ownership only changes during Winter Adjustments (`adjudicate_adjustments`), so that's the only
+  point elimination can happen. Added `select_active_powers` (`engine/adjudicator.py`): given the
+  still-active `$.harnesses` roster and current `gameState`, drops any power now holding zero supply
+  centers and returns `{items, eliminated, soloWinner?}` (`soloWinner` set only when exactly one
+  power remains). Wired into `cdk/lib/orchestration-stack.ts` right after
+  `WriteAdjustmentsResolutionFrames`: writes an `ELIMINATION` frame (`{"powers": [...]}`) when
+  `eliminated` is non-empty, then overwrites `$.harnesses` with the filtered `items` before
+  `DiaryPhase`. Because every later phase (negotiation, orders, diary) maps over `$.harnesses`, an
+  eliminated power is fully skipped for the rest of the game — no more negotiation turns, orders, or
+  diary entries for it (the narrator is unaffected either way, since it isn't per-power). Harness/
+  Memory resources for eliminated powers are left provisioned as-is; nothing is torn down.
+- Win conditions in `CheckWinCondition`: three ways a game now ends —
+  `SOLO_VICTORY` (any power reaches 18+ supply centers, unchanged from before), `LAST_POWER_STANDING`
+  (`$.activePowers.soloWinner` present — eliminations reduced the game to one survivor before any
+  18-center solo victory), and `TURN_LIMIT` (`turnState.turn >= config.timing.maxGameTurns`, most
+  supply centers wins; ties are joint winners/a draw). Each branch now goes through a small
+  `Mark*Victory`/`MarkTurnLimit` Pass (sets `$.gameEndReason`) → shared `ComputeStandings` (new
+  `compute_standings` engine action: ranks all seven original powers by final supply-center count,
+  returns `{standings, winners}`, `winners` being every power tied for the top count) → a single
+  shared `WriteGameEnd` task. `GAME_END` frame payload is now `{reason, winners, standings}` instead
+  of just `{reason}` — replaces the old separate `WriteGameEndSoloVictory`/`WriteGameEndTurnLimit`
+  Tasks with one shared writer.
+- Documented both in `PLAN.md` (§3's frame taxonomy/example payloads gained `ELIMINATION` and an
+  expanded `GAME_END` example; §7's game-loop pseudocode paragraph on `CheckWinCondition` rewritten
+  to describe all three end reasons and the elimination step).
+- `scripts/report_game.py` now renders `ELIMINATION` (`!! ELIMINATED: <powers>`) and `GAME_END`
+  (`-- GAME END (<reason>): winner(s) <winners> -- final standings: <power>=<count>, ...`) frames
+  inline with the rest of the turn-by-turn report.
+- Validation: 293 Python tests (`engine/ agents/ api/ config/ orchestration/ scripts/`, up from 286 —
+  added `select_active_powers`/`compute_standings` engine tests and `report_game.py` rendering
+  tests); 14/14 CDK jest tests (fixed the one chunk-ordered regex assertion the new
+  `SelectActivePowers`/`CheckWinCondition` states shifted, using the same "dump the synthesized
+  `DefinitionString` and match chunk-by-chunk" technique as the narrator-harness session); `tsc`,
+  `eslint`, `prettier --check`, and `cdk synth` all clean. Ruff flagged only pre-existing, unrelated
+  findings in files this session touched (confirmed via `git stash` — same findings present before
+  these edits).
+- Not yet deployed/smoke-tested: this session's changes are local only, not yet pushed to `dev`.
+  Next: deploy `dev/Orchestration` (and `dev/Engine`, since `adjudicator.py` changed) and run a
+  smoke game long enough (`--max-game-turns` beyond a couple of years, or a config with a very low
+  `maxGameTurns` to force a `TURN_LIMIT` end deliberately) to see an `ELIMINATION` and/or `GAME_END`
+  frame with real winners/standings, not just unit-tested engine logic.
+
 ## 2026-08-28 (cont. 5) - Added the narrator harness (PLAN.md §7.2)
 
 - Added a single, dedicated `NARRATOR` AgentCore Harness (`cdk/lib/agent-stack.ts`): a fixed cheap

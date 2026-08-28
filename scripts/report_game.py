@@ -164,6 +164,17 @@ def build_report(frames: Sequence[Mapping[str, Any]]) -> str:
         elif frame_type == "DIARY_ENTRY":
             lines.append(f"  [{payload['power']} diary] {payload.get('summary', '')}")
             lines.append(f"    plan: {payload.get('plan', '')}")
+        elif frame_type == "ELIMINATION":
+            lines.append(f"  !! ELIMINATED: {', '.join(payload.get('powers', []))}")
+        elif frame_type == "GAME_END":
+            standings_text = ", ".join(
+                f"{entry['power']}={entry['supplyCenters']}"
+                for entry in payload.get("standings", [])
+            )
+            lines.append(
+                f"-- GAME END ({payload.get('reason', '')}): winner(s) "
+                f"{', '.join(payload.get('winners', []))} -- final standings: {standings_text}"
+            )
     return "\n".join(lines)
 
 

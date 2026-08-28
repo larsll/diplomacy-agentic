@@ -88,6 +88,32 @@ def test_build_report_renders_narration() -> None:
     assert "[narrator] All seven powers opened without contact." in report
 
 
+def test_build_report_renders_elimination_and_game_end() -> None:
+    frames = [
+        _INITIAL_BOARD,
+        {"type": "ELIMINATION", "payload": {"powers": ["GERMANY"]}},
+        {
+            "type": "GAME_END",
+            "payload": {
+                "reason": "LAST_POWER_STANDING",
+                "winners": ["FRANCE"],
+                "standings": [
+                    {"power": "FRANCE", "supplyCenters": 34},
+                    {"power": "GERMANY", "supplyCenters": 0},
+                ],
+            },
+        },
+    ]
+
+    report = build_report(frames)
+
+    assert "!! ELIMINATED: GERMANY" in report
+    assert (
+        "-- GAME END (LAST_POWER_STANDING): winner(s) FRANCE -- "
+        "final standings: FRANCE=34, GERMANY=0" in report
+    )
+
+
 def test_build_report_summarizes_successful_move_and_bounce() -> None:
     resolved_board = {
         "type": "BOARD_STATE",

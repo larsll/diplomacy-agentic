@@ -7,8 +7,10 @@ from engine.adjudicator import (
     adjudicate_retreats,
     available_build_locations,
     calculate_adjustment_counts,
+    compute_standings,
     initialize_standard_game,
     lambda_handler,
+    select_active_powers,
     select_adjustment_powers,
     select_retreat_powers,
     validate_adjustment_orders,
@@ -359,6 +361,66 @@ def test_select_retreat_powers_returns_only_dislodged_powers() -> None:
     assert select_retreat_powers(state, harnesses) == [{"power": "FRANCE", "harnessArn": "fr"}]
 
 
+def test_select_active_powers_keeps_harnesses_with_supply_centers() -> None:
+    state = {**initialize_standard_game(), "supplyCenters": {"FRANCE": ["Paris"], "GERMANY": []}}
+    harnesses = [{"power": "FRANCE", "harnessArn": "fr"}, {"power": "GERMANY", "harnessArn": "de"}]
+
+    result = select_active_powers(state, harnesses)
+
+    assert result == {
+        "items": [{"power": "FRANCE", "harnessArn": "fr"}],
+        "eliminated": ["GERMANY"],
+        "soloWinner": "FRANCE",
+    }
+
+
+def test_select_active_powers_reports_no_eliminations_when_all_hold_centers() -> None:
+    state = {
+        **initialize_standard_game(),
+        "supplyCenters": {"FRANCE": ["Paris"], "GERMANY": ["Berlin"]},
+    }
+    harnesses = [{"power": "FRANCE", "harnessArn": "fr"}, {"power": "GERMANY", "harnessArn": "de"}]
+
+    assert select_active_powers(state, harnesses) == {"items": harnesses, "eliminated": []}
+
+
+def test_compute_standings_ranks_powers_by_supply_center_count() -> None:
+    state = {
+        **initialize_standard_game(),
+        "supplyCenters": {
+            "AUSTRIA": [],
+            "ENGLAND": ["London", "Edinburgh"],
+            "FRANCE": ["Paris"],
+            "GERMANY": [],
+            "ITALY": [],
+            "RUSSIA": [],
+            "TURKEY": [],
+        },
+    }
+
+    result = compute_standings(state)
+
+    assert result["standings"][0] == {"power": "ENGLAND", "supplyCenters": 2}
+    assert result["winners"] == ["ENGLAND"]
+
+
+def test_compute_standings_reports_joint_winners_on_a_tie() -> None:
+    state = {
+        **initialize_standard_game(),
+        "supplyCenters": {
+            "AUSTRIA": ["Vienna"],
+            "ENGLAND": ["London"],
+            "FRANCE": [],
+            "GERMANY": [],
+            "ITALY": [],
+            "RUSSIA": [],
+            "TURKEY": [],
+        },
+    }
+
+    assert compute_standings(state)["winners"] == ["AUSTRIA", "ENGLAND"]
+
+
 def test_validate_retreat_orders_accepts_a_legal_retreat() -> None:
     state = _state_with_dislodged_french_army()
 
@@ -536,3 +598,19 @@ def test_lambda_handler_dispatches_engine_actions() -> None:
 
     with pytest.raises(ValueError, match="Unknown adjudicator action"):
         lambda_handler({"action": "unknown"}, None)
+
+
+def test_lambda_handler_dispatches_select_active_powers_and_compute_standings() -> None:
+    state = {**initialize_standard_game(), "supplyCenters": {"FRANCE": ["Paris"], "GERMANY": []}}
+    harnesses = [{"power": "FRANCE", "harnessArn": "fr"}, {"power": "GERMANY", "harnessArn": "de"}]
+
+    assert lambda_handler(
+        {"action": "select_active_powers", "state": state, "harnesses": harnesses}, None
+    ) == {
+        "items": [{"power": "FRANCE", "harnessArn": "fr"}],
+        "eliminated": ["GERMANY"],
+        "soloWinner": "FRANCE",
+    }
+
+    standings = lambda_handler({"action": "compute_standings", "state": state}, None)
+    assert standings["winners"] == ["FRANCE"]

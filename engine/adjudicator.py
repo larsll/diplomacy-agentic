@@ -68,6 +68,10 @@ def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, Any]:
         return {"items": select_retreat_powers(event["state"], event["harnesses"])}
     if action == "select_adjustment_powers":
         return {"items": select_adjustment_powers(event["state"], event["harnesses"])}
+    if action == "select_active_powers":
+        return select_active_powers(event["state"], event["harnesses"])
+    if action == "compute_standings":
+        return compute_standings(event["state"])
     if action == "validate_retreat_orders":
         validate_retreat_orders(event["state"], event["power"], event["orders"])
         return {"valid": True}
@@ -142,6 +146,43 @@ def select_retreat_powers(
     """Return the harness entries for powers with at least one dislodged unit."""
     dislodged_powers = {unit["power"] for unit in state.get("dislodged", [])}
     return [harness for harness in harnesses if harness["power"] in dislodged_powers]
+
+
+def select_active_powers(
+    state: Mapping[str, Any], harnesses: Iterable[Mapping[str, Any]]
+) -> dict[str, Any]:
+    """Drop harness entries for powers newly holding zero supply centers (eliminated).
+
+    A power that has already been dropped from a prior call never reappears here, since
+    supply-center counts only change (and never recover for an eliminated power) during
+    adjustments; ``harnesses`` is expected to be the still-active roster carried forward
+    from the previous check.
+    """
+    harnesses = list(harnesses)
+    supply_centers = state.get("supplyCenters", {})
+    eliminated = [
+        harness["power"] for harness in harnesses if not supply_centers.get(harness["power"])
+    ]
+    items = [harness for harness in harnesses if harness["power"] not in eliminated]
+    result: dict[str, Any] = {"items": items, "eliminated": eliminated}
+    if len(items) == 1:
+        result["soloWinner"] = items[0]["power"]
+    return result
+
+
+def compute_standings(state: Mapping[str, Any]) -> dict[str, Any]:
+    """Rank every standard power by supply-center count, for a game-end report."""
+    supply_centers = state.get("supplyCenters", {})
+    standings = sorted(
+        (
+            {"power": power, "supplyCenters": len(supply_centers.get(power, []))}
+            for power in STANDARD_POWERS
+        ),
+        key=lambda entry: (-entry["supplyCenters"], entry["power"]),
+    )
+    top_count = standings[0]["supplyCenters"]
+    winners = [entry["power"] for entry in standings if entry["supplyCenters"] == top_count]
+    return {"standings": standings, "winners": winners}
 
 
 def calculate_adjustment_counts(state: Mapping[str, Any]) -> dict[str, int]:

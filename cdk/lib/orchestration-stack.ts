@@ -1043,11 +1043,45 @@ export class OrchestrationStack extends StageStack {
         resultPath: sfn.JsonPath.DISCARD,
       },
     );
+    const selectActivePowers = new sfnTasks.LambdaInvoke(this, "SelectActivePowers", {
+      lambdaFunction: props.engineFunction,
+      payload: sfn.TaskInput.fromObject({
+        action: "select_active_powers",
+        "state.$": "$.gameState",
+        "harnesses.$": "$.harnesses",
+      }),
+      payloadResponseOnly: true,
+      resultPath: "$.activePowers",
+    });
+    const writeEliminationFrame = new sfnTasks.LambdaInvoke(this, "WriteEliminationFrame", {
+      lambdaFunction: frameWriter,
+      payload: sfn.TaskInput.fromObject({
+        "gameId.$": "$.gameId",
+        frame: {
+          type: "ELIMINATION",
+          "phase.$": "$.gameState.phase",
+          "timestamp.$": "$$.State.EnteredTime",
+          payload: { "powers.$": "$.activePowers.eliminated" },
+        },
+      }),
+      payloadResponseOnly: true,
+      resultPath: sfn.JsonPath.DISCARD,
+    });
+    const updateActiveHarnesses = new sfn.Pass(this, "UpdateActiveHarnesses", {
+      inputPath: "$.activePowers.items",
+      resultPath: "$.harnesses",
+    });
+    const checkEliminations = new sfn.Choice(this, "CheckEliminations")
+      .when(sfn.Condition.isPresent("$.activePowers.eliminated[0]"), writeEliminationFrame)
+      .otherwise(updateActiveHarnesses);
+    writeEliminationFrame.next(updateActiveHarnesses);
+    updateActiveHarnesses.next(diaryPhase);
+    selectActivePowers.next(checkEliminations);
     selectAdjustmentHarnesses
       .next(buildsPhase)
       .next(adjudicateAdjustments)
       .next(writeAdjustmentsResolutionFrames)
-      .next(diaryPhase);
+      .next(selectActivePowers);
     checkNeedsAdjustments
       .when(
         sfn.Condition.stringMatches("$.gameState.phase", "*-WINTER-ADJUSTMENT"),
@@ -1055,40 +1089,63 @@ export class OrchestrationStack extends StageStack {
       )
       .otherwise(diaryPhase);
 
+    // A power's supply-center count can only reach 18 while it still has a harness entry
+    // (eliminated powers were already dropped from $.harnesses by SelectActivePowers above).
     const soloVictory = sfn.Condition.or(
       ...Object.keys(props.harnessArns).map((power) =>
         sfn.Condition.isPresent(`$.gameState.supplyCenters.${power}[17]`),
       ),
     );
+    const lastPowerStanding = sfn.Condition.isPresent("$.activePowers.soloWinner");
     const turnLimitReached = sfn.Condition.numberGreaterThanEqualsJsonPath(
       "$.turnState.turn",
       "$.config.timing.maxGameTurns",
     );
-    const gameEndFrameWriter = (id: string, reason: string): sfnTasks.LambdaInvoke =>
-      new sfnTasks.LambdaInvoke(this, id, {
-        lambdaFunction: frameWriter,
-        payload: sfn.TaskInput.fromObject({
-          "gameId.$": "$.gameId",
-          frame: {
-            type: "GAME_END",
-            "phase.$": "$.gameState.phase",
-            "timestamp.$": "$$.State.EnteredTime",
-            payload: { reason },
-          },
-        }),
-        payloadResponseOnly: true,
-        resultPath: sfn.JsonPath.DISCARD,
+    const markGameEndReason = (id: string, reason: string): sfn.Pass =>
+      new sfn.Pass(this, id, {
+        result: sfn.Result.fromString(reason),
+        resultPath: "$.gameEndReason",
       });
-    const writeGameEndSoloVictory = gameEndFrameWriter("WriteGameEndSoloVictory", "SOLO_VICTORY");
-    const writeGameEndTurnLimit = gameEndFrameWriter("WriteGameEndTurnLimit", "TURN_LIMIT");
+    const markSoloVictory = markGameEndReason("MarkSoloVictory", "SOLO_VICTORY");
+    const markLastPowerStanding = markGameEndReason("MarkLastPowerStanding", "LAST_POWER_STANDING");
+    const markTurnLimit = markGameEndReason("MarkTurnLimit", "TURN_LIMIT");
+    const computeStandings = new sfnTasks.LambdaInvoke(this, "ComputeStandings", {
+      lambdaFunction: props.engineFunction,
+      payload: sfn.TaskInput.fromObject({ action: "compute_standings", "state.$": "$.gameState" }),
+      payloadResponseOnly: true,
+      resultPath: "$.standings",
+    });
+    const writeGameEnd = new sfnTasks.LambdaInvoke(this, "WriteGameEnd", {
+      lambdaFunction: frameWriter,
+      payload: sfn.TaskInput.fromObject({
+        "gameId.$": "$.gameId",
+        frame: {
+          type: "GAME_END",
+          "phase.$": "$.gameState.phase",
+          "timestamp.$": "$$.State.EnteredTime",
+          payload: {
+            "reason.$": "$.gameEndReason",
+            "winners.$": "$.standings.winners",
+            "standings.$": "$.standings.standings",
+          },
+        },
+      }),
+      payloadResponseOnly: true,
+      resultPath: sfn.JsonPath.DISCARD,
+    });
+    markSoloVictory.next(computeStandings);
+    markLastPowerStanding.next(computeStandings);
+    markTurnLimit.next(computeStandings);
+    computeStandings.next(writeGameEnd);
     const incrementTurn = new sfn.Pass(this, "IncrementTurn", {
       parameters: { "turn.$": "States.MathAdd($.turnState.turn, 1)" },
       resultPath: "$.turnState",
     });
     incrementTurn.next(initializeNegotiationRound);
     const checkWinCondition = new sfn.Choice(this, "CheckWinCondition")
-      .when(soloVictory, writeGameEndSoloVictory)
-      .when(turnLimitReached, writeGameEndTurnLimit)
+      .when(soloVictory, markSoloVictory)
+      .when(lastPowerStanding, markLastPowerStanding)
+      .when(turnLimitReached, markTurnLimit)
       .otherwise(incrementTurn);
     diaryPhase.next(checkWinCondition);
 

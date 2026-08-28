@@ -423,7 +423,13 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
               ".*adjudicate_adjustments.*buildResults.*BuildsPhase.*adjustmentSelection\\.items.*InvokeBuildsHarness.*CheckSubmitOrdersCallBuilds.*",
             ),
             Match.stringLikeRegexp(
-              ".*select_adjustment_powers.*CheckWinCondition.*supplyCenters.*IsPresent.*WriteGameEndSoloVictory.*maxGameTurns.*WriteGameEndTurnLimit.*IncrementTurn.*",
+              ".*select_adjustment_powers.*CheckWinCondition.*supplyCenters.*IsPresent.*MarkSoloVictory.*ComputeStandings.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*compute_standings.*MarkLastPowerStanding.*MarkTurnLimit.*WriteGameEnd.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*GAME_END.*gameEndReason.*standings\\.winners.*standings\\.standings.*",
             ),
           ]),
         ],
