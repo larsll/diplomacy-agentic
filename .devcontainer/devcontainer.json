@@ -1,0 +1,49 @@
+{
+  "name": "ai-diplomacy",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "args": {
+      "USERNAME": "${localEnv:USER:vscode}"
+    }
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "lts"
+    },
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+      "moby": false
+    },
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "mounts": [
+    // Mounted, not baked into the image: credentials must never live in a committed layer.
+    "source=${localEnv:HOME}/.aws,target=/home/${localEnv:USER:vscode}/.aws,type=bind,consistency=cached",
+    // Named volume (not a host bind mount) so bash history survives container rebuilds.
+    "source=ai-diplomacy-bashhistory,target=/commandhistory,type=volume"
+  ],
+  "remoteEnv": {
+    "PATH": "${containerWorkspaceFolder}/.venv/bin:${containerEnv:PATH}",
+    // Bypasses VS Code's host-forwarded docker credential helper (broken for Windows
+    // hosts using docker-credential-wincred); see post-create.sh for the matching setup.
+    "DOCKER_CONFIG": "${containerEnv:HOME}/.docker-devcontainer"
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "ms-python.vscode-pylance",
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode",
+        "amazonwebservices.aws-toolkit-vscode",
+        "aws-amplify.aws-cdk-snippets",
+        "GitHub.vscode-pull-request-github"
+      ],
+      "settings": {
+        "python.defaultInterpreterPath": "${containerWorkspaceFolder}/.venv/bin/python3.14"
+      }
+    }
+  },
+  "containerUser": "${localEnv:USER:vscode}",
+  "remoteUser": "${localEnv:USER:vscode}"
+}

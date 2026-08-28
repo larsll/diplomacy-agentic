@@ -5,6 +5,9 @@ AI Diplomacy demo: seven LLM agents play Diplomacy through AWS CDK, Step Functio
 The complete build specification and preserved design decisions are in `PLAN.md`.
 
 ## Build and test
+- Prefer working inside the devcontainer (`.devcontainer/`): it provisions Python 3.14, Node LTS,
+  Docker-in-Docker, and the AWS/CDK CLIs, and scopes AWS credentials to a sandbox role, giving agents
+  a lower-risk environment to run builds/tests/deploys in.
 - CDK: `cd cdk && npm install && npm test && npx cdk synth`
 - Python setup: `python3.14 -m venv .venv`, activate it, then `pip install -r requirements-dev.txt`
 - Python Levels 0-1: `pytest engine/ agents/ api/ config/ orchestration/`

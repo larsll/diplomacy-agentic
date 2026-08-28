@@ -2,6 +2,23 @@
 
 Append concise session notes here. Record decisions, validation evidence, blockers, and the next concrete step; do not duplicate issue checklists.
 
+## 2026-08-28 (cont. 3) - Added `.devcontainer/` per PLAN.md §14
+
+- Added `.devcontainer/Dockerfile` (base `mcr.microsoft.com/devcontainers/base:ubuntu-26.04`, which ships
+  Python 3.14 in its default apt repos — no deadsnakes/pyenv needed), `.devcontainer/devcontainer.json`
+  (Node LTS + Docker-in-Docker + AWS CLI + GitHub CLI features, `~/.aws` bind-mounted read/write but
+  never baked into the image, VS Code extensions from PLAN.md §14), and `.devcontainer/post-create.sh`
+  (creates `.venv` with `python3.14`, installs `requirements-dev.txt`, runs `npm install --prefix cdk`,
+  installs the `aws-cdk` CLI globally). `remoteEnv.PATH` prepends `.venv/bin` so integrated terminals
+  pick up the venv automatically without a manual `source` step.
+- Noted in `AGENTS.md` that the devcontainer is the preferred place to work.
+- Not yet done (real AWS/human prerequisites from PLAN.md §18.7, out of scope for this change): scoping
+  a sandbox IAM role/credentials for agent-driven deploys, and devcontainer network-egress restriction.
+- Validation: built the devcontainer image locally is not practical inside this already-running
+  environment (no nested Docker-in-Docker here); reviewed `Dockerfile`/`devcontainer.json`/
+  `post-create.sh` by hand against PLAN.md §14's requirements list. Next: have a human open this repo
+  in VS Code / Dev Containers to build and smoke-test the container once.
+
 ## 2026-08-28 (cont.) - Milestone 6 live smoke test found and fixed diary-entry crash; added `--max-game-turns`
 
 - Deployed `dev/Engine`, `dev/Agent`, `dev/Orchestration` with the Milestone 6 season-loop code and ran
@@ -326,6 +343,21 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 - Validation: `pytest engine/ agents/ api/ config/ orchestration/ -q` -> 267 passed. `npx tsc --noEmit`
   -> clean. `npm test` (cdk) -> 12/12 passed. `npx cdk synth` -> succeeded for all stacks/stages.
   `npx eslint lib/orchestration-stack.ts test/application-stage.test.ts` -> no findings.
+- Devcontainer (`.devcontainer/post-create.sh`, `.devcontainer/devcontainer.json`): fixed
+  `docker login`/pull auth for `public.ecr.aws` (used by `cdk synth`'s Lambda-bundling Docker
+  builds and `engine/Dockerfile`'s base image). Root cause: VS Code's Dev Containers extension
+  forwards docker credential-store requests to the host's helper, which fails when the host uses
+  a helper unreachable from inside the Linux container (e.g. Windows `docker-credential-wincred`),
+  so `docker login` errored on "error storing credentials" and anonymous pulls hit rate limits.
+  Fix: point `DOCKER_CONFIG` at a container-local `~/.docker-devcontainer` dir with a plain `{}`
+  config (no `credsStore`), exported both in `post-create.sh` (for the login step) and via
+  `remoteEnv` in `devcontainer.json` (for every later terminal/CDK subprocess); `post-create.sh`
+  now runs `aws ecr-public get-login-password --region us-east-1 | docker login ... public.ecr.aws`
+  using the AWS creds already bind-mounted from the host, skipping gracefully with a warning if no
+  AWS credentials are present.
+- Validation: re-ran `post-create.sh` -> `Login Succeeded`; `docker pull
+  public.ecr.aws/sam/build-python3.14:latest` -> succeeded; `npx cdk synth` -> succeeded, Docker
+  bundling for the Lambda asset completed without auth errors.
 - Code-review checklist: adjudication/legality remain pydip-only; orders still forced-tool-call only;
   degraded events are reason-coded (`TIMEOUT`/`MALFORMED_OUTPUT`/`ILLEGAL_ORDER`) separately from
   infra-retryable Lambda errors; every new model-invoking Task has throttling retry + business-error
