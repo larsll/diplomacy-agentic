@@ -54,6 +54,11 @@
     "inputSchema": {"type": "object", "required": ["to", "body"], "properties": {"to": {"type": "string"}, "body": {"type": "string"}}}
   },
   {
+    "name": "end_negotiation",
+    "description": "Signal that you are done negotiating for this round. This does not submit any orders - during the orders phase you must call submit_orders separately.",
+    "inputSchema": {"type": "object", "properties": {}}
+  },
+  {
     "name": "diary_entry",
     "description": "Privately record what happened this phase and your plan for the next round of negotiation. Never seen by other powers.",
     "inputSchema": {

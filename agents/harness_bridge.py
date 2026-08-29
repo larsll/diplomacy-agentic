@@ -18,18 +18,32 @@ from agents.adapter_types import (
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Run one Harness turn with private per-game, per-power memory identity."""
+    invoke_kwargs: dict[str, Any] = {
+        "harnessArn": event["harnessArn"],
+        "runtimeSessionId": _agentcore_session_id(event["gameId"]),
+        "actorId": _agentcore_actor_id(event["gameId"], event["power"]),
+        "messages": [
+            {
+                "role": "user",
+                "content": [{"text": _render_turn_context(event)}],
+            }
+        ],
+    }
+    model_id = event.get("modelId")
+    if model_id:
+        invoke_kwargs["model"] = {
+            "bedrockModelConfig": {
+                "modelId": model_id,
+                "additionalParams": {
+                    "additionalModelRequestFields": {
+                        "thinking": {"type": "adaptive"},
+                        "output_config": {"effort": "low"},
+                    },
+                },
+            }
+        }
     try:
-        response = boto3.client("bedrock-agentcore").invoke_harness(
-            harnessArn=event["harnessArn"],
-            runtimeSessionId=_agentcore_session_id(event["gameId"]),
-            actorId=_agentcore_actor_id(event["gameId"], event["power"]),
-            messages=[
-                {
-                    "role": "user",
-                    "content": [{"text": _render_turn_context(event)}],
-                }
-            ],
-        )
+        response = boto3.client("bedrock-agentcore").invoke_harness(**invoke_kwargs)
     except ReadTimeoutError as error:
         raise AgentTimeoutError("AgentCore Harness invocation timed out") from error
     except ClientError as error:
@@ -43,7 +57,9 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     try:
         tool_calls = _collect_tool_calls(response["stream"])
     except (KeyError, TypeError, ValueError) as error:
-        raise AgentMalformedOutputError("Harness returned malformed tool use") from error
+        raise AgentMalformedOutputError(
+            f"Harness returned malformed tool use: {error!r}"
+        ) from error
     if not tool_calls:
         raise AgentMalformedOutputError("Harness returned no tool use")
     submit_orders = next((call for call in tool_calls if call["name"] == "submit_orders"), None)
@@ -108,8 +124,11 @@ def _render_turn_context(event: Mapping[str, Any]) -> str:
         messages = "(none)"
     return (
         f"Negotiation round {round_number}. {notice}\n"
-        "Use send_message for private or public press. Call submit_orders when you are ready; "
-        "during negotiation it records readiness only and does not execute the orders.\n\n"
+        "Use send_message for private or public press. Call end_negotiation once you have "
+        "nothing more to say this round - it only signals readiness and does not submit any "
+        "orders. submit_orders is for the separate orders phase later; calling it now will not "
+        "record or execute your orders, so you must still call submit_orders again once the "
+        "orders phase begins.\n\n"
         f"Received messages:\n{messages}\n\n"
         "Current authoritative game state:\n" + json.dumps(event["gameState"], sort_keys=True)
     )
@@ -117,7 +136,9 @@ def _render_turn_context(event: Mapping[str, Any]) -> str:
 
 def _render_orders_context(event: Mapping[str, Any]) -> str:
     notice = (
-        "Negotiation has ended. Call submit_orders now with one order for every unit you control."
+        "Negotiation has ended. You must call submit_orders now with one order for every unit "
+        "you control - calling end_negotiation or submit_orders during negotiation did not "
+        "submit anything, this is a new, required call."
     )
     retry_reason = event.get("retryReason")
     if retry_reason:

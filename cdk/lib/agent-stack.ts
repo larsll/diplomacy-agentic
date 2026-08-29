@@ -1,14 +1,21 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { CfnResource, Duration, Stack } from "aws-cdk-lib";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as lambda from "aws-cdk-lib/aws-lambda";
+import * as logs from "aws-cdk-lib/aws-logs";
+import { PythonLayerVersion } from "@aws-cdk/aws-lambda-python-alpha";
 import { Construct } from "constructs";
 
 import { StageStack, StageStackProps } from "./stage-stack";
 
 const POWERS = ["AUSTRIA", "ENGLAND", "FRANCE", "GERMANY", "ITALY", "RUSSIA", "TURKEY"];
+
+export interface AgentStackProps extends StageStackProps {
+  readonly bundlePythonDependencies?: boolean;
+}
 
 interface HarnessAction {
   readonly description: string;
@@ -30,10 +37,11 @@ const NARRATOR_MODEL_ID = "global.anthropic.claude-haiku-4-5-20251001-v1:0";
 
 export class AgentStack extends StageStack {
   public readonly harnessArns: Record<string, string> = {};
+  public readonly harnessModelIds: Record<string, string> = {};
   public readonly harnessBridge: lambda.Function;
   public readonly narratorHarnessArn: string;
 
-  public constructor(scope: Construct, id: string, props: StageStackProps) {
+  public constructor(scope: Construct, id: string, props: AgentStackProps) {
     super(scope, id, props);
 
     const deploymentConfig = JSON.parse(
@@ -182,6 +190,7 @@ export class AgentStack extends StageStack {
       });
       harness.addResourceDependency(memory);
       this.harnessArns[power] = harness.getAtt("Arn").toString();
+      this.harnessModelIds[power] = powerConfig.modelId;
       harnessResources.push(harness);
     }
 
@@ -293,7 +302,26 @@ export class AgentStack extends StageStack {
       code: lambda.Code.fromAsset(`${__dirname}/../..`, {
         exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
       }),
+      // The Lambda runtime's preinstalled boto3/botocore predates InvokeHarness's
+      // additionalParams/apiFormat fields (used to enable model thinking); pin a layer with a
+      // known-good version instead of relying on the runtime default.
+      layers: [
+        props.bundlePythonDependencies ?? true
+          ? new PythonLayerVersion(this, "HarnessBridgeDependencies", {
+              entry: join(__dirname, "../../agents/layer"),
+              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
+            })
+          : new lambda.LayerVersion(this, "HarnessBridgeDependencies", {
+              code: lambda.Code.fromAsset(join(__dirname, "../../agents/layer")),
+              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
+            }),
+      ],
       timeout: Duration.seconds(30),
+      // Explicit LogGroup (not the Lambda service's implicit one) so it inherits the stack's
+      // "Application" tag and the developer IAM policy's tag-conditioned logs:* grant applies.
+      logGroup: new logs.LogGroup(this, "HarnessBridgeLogs", {
+        retention: logs.RetentionDays.ONE_WEEK,
+      }),
     });
     this.harnessBridge.addToRolePolicy(
       new iam.PolicyStatement({

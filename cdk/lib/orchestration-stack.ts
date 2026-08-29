@@ -13,6 +13,7 @@ export interface OrchestrationStackProps extends StageStackProps {
   readonly framesTable: dynamodb.ITable;
   readonly gamesTable: dynamodb.ITable;
   readonly harnessArns: Readonly<Record<string, string>>;
+  readonly harnessModelIds: Readonly<Record<string, string>>;
   readonly harnessBridge: lambda.IFunction;
   readonly narratorHarnessArn: string;
 }
@@ -40,6 +41,9 @@ export class OrchestrationStack extends StageStack {
         FRAMES_TABLE_NAME: props.framesTable.tableName,
         GAMES_TABLE_NAME: props.gamesTable.tableName,
       },
+      // Explicit LogGroup (not the Lambda service's implicit one) so it inherits the stack's
+      // "Application" tag and the developer IAM policy's tag-conditioned logs:* grant applies.
+      logGroup: new logs.LogGroup(this, "FrameWriterLogs", { retention: logs.RetentionDays.ONE_WEEK }),
     });
     props.framesTable.grant(frameWriter, "dynamodb:BatchWriteItem");
     props.gamesTable.grant(frameWriter, "dynamodb:UpdateItem");
@@ -54,6 +58,9 @@ export class OrchestrationStack extends StageStack {
         FRAMES_TABLE_NAME: props.framesTable.tableName,
         GAMES_TABLE_NAME: props.gamesTable.tableName,
       },
+      logGroup: new logs.LogGroup(this, "NegotiationWriterLogs", {
+        retention: logs.RetentionDays.ONE_WEEK,
+      }),
     });
     props.framesTable.grant(negotiationWriter, "dynamodb:BatchWriteItem");
     props.gamesTable.grant(negotiationWriter, "dynamodb:UpdateItem");
@@ -67,6 +74,9 @@ export class OrchestrationStack extends StageStack {
       environment: {
         FRAMES_TABLE_NAME: props.framesTable.tableName,
       },
+      logGroup: new logs.LogGroup(this, "NegotiationContextLogs", {
+        retention: logs.RetentionDays.ONE_WEEK,
+      }),
     });
     props.framesTable.grant(negotiationContext, "dynamodb:Query");
     const writeInitialBoardState = new sfnTasks.LambdaInvoke(this, "WriteInitialBoardState", {
@@ -85,7 +95,11 @@ export class OrchestrationStack extends StageStack {
     });
     const prepareNegotiation = new sfn.Pass(this, "PrepareNegotiation", {
       result: sfn.Result.fromArray(
-        Object.entries(props.harnessArns).map(([power, harnessArn]) => ({ power, harnessArn })),
+        Object.entries(props.harnessArns).map(([power, harnessArn]) => ({
+          power,
+          harnessArn,
+          modelId: props.harnessModelIds[power],
+        })),
       ),
       resultPath: "$.harnesses",
     });
@@ -106,6 +120,7 @@ export class OrchestrationStack extends StageStack {
       itemSelector: {
         "harnessArn.$": "$$.Map.Item.Value.harnessArn",
         "power.$": "$$.Map.Item.Value.power",
+        "modelId.$": "$$.Map.Item.Value.modelId",
         "gameId.$": "$.gameId",
         "gameState.$": "$.gameState",
         "config.$": "$.config",
@@ -129,6 +144,7 @@ export class OrchestrationStack extends StageStack {
         "harnessArn.$": "$.harnessArn",
         "gameId.$": "$.gameId",
         "power.$": "$.power",
+        "modelId.$": "$.modelId",
         "gameState.$": "$.gameState",
         "round.$": "$.round",
         "inbox.$": "$.context.messages",
@@ -169,6 +185,7 @@ export class OrchestrationStack extends StageStack {
               "power.$": "$.power",
               reason,
               fallback: "SKIP",
+              stage: "NEGOTIATION",
               "detail.$": "$.error.Cause",
             },
           },
@@ -239,6 +256,7 @@ export class OrchestrationStack extends StageStack {
       itemSelector: {
         "harnessArn.$": "$$.Map.Item.Value.harnessArn",
         "power.$": "$$.Map.Item.Value.power",
+        "modelId.$": "$$.Map.Item.Value.modelId",
         "gameId.$": "$.gameId",
         "gameState.$": "$.gameState",
         "config.$": "$.config",
@@ -257,6 +275,7 @@ export class OrchestrationStack extends StageStack {
           "harnessArn.$": "$.harnessArn",
           "gameId.$": "$.gameId",
           "power.$": "$.power",
+          "modelId.$": "$.modelId",
           "gameState.$": "$.gameState",
           phase: "orders",
           ...(includeRetryReason ? { "retryReason.$": "$.error.Cause" } : {}),
@@ -321,6 +340,7 @@ export class OrchestrationStack extends StageStack {
               "power.$": "$.power",
               reason,
               fallback: "HOLD",
+              stage: "ORDERS",
               "detail.$": "$.error.Cause",
             },
           },
@@ -480,6 +500,7 @@ export class OrchestrationStack extends StageStack {
               power: "NARRATOR",
               reason,
               fallback: "SKIP",
+              stage: "NARRATION",
               "detail.$": "$.error.Cause",
             },
           },
@@ -506,6 +527,7 @@ export class OrchestrationStack extends StageStack {
       itemSelector: {
         "harnessArn.$": "$$.Map.Item.Value.harnessArn",
         "power.$": "$$.Map.Item.Value.power",
+        "modelId.$": "$$.Map.Item.Value.modelId",
         "gameId.$": "$.gameId",
         "gameState.$": "$.gameState",
         "config.$": "$.config",
@@ -519,6 +541,7 @@ export class OrchestrationStack extends StageStack {
         "harnessArn.$": "$.harnessArn",
         "gameId.$": "$.gameId",
         "power.$": "$.power",
+        "modelId.$": "$.modelId",
         "gameState.$": "$.gameState",
         phase: "diary",
       }),
@@ -568,6 +591,7 @@ export class OrchestrationStack extends StageStack {
               "power.$": "$.power",
               reason,
               fallback: "SKIP",
+              stage: "DIARY",
               "detail.$": "$.error.Cause",
             },
           },
@@ -610,6 +634,7 @@ export class OrchestrationStack extends StageStack {
       itemSelector: {
         "harnessArn.$": "$$.Map.Item.Value.harnessArn",
         "power.$": "$$.Map.Item.Value.power",
+        "modelId.$": "$$.Map.Item.Value.modelId",
         "gameId.$": "$.gameId",
         "gameState.$": "$.gameState",
         "config.$": "$.config",
@@ -628,6 +653,7 @@ export class OrchestrationStack extends StageStack {
           "harnessArn.$": "$.harnessArn",
           "gameId.$": "$.gameId",
           "power.$": "$.power",
+          "modelId.$": "$.modelId",
           "gameState.$": "$.gameState",
           phase: "retreats",
           ...(includeRetryReason ? { "retryReason.$": "$.error.Cause" } : {}),
@@ -687,6 +713,7 @@ export class OrchestrationStack extends StageStack {
               "power.$": "$.power",
               reason,
               fallback: "DISBAND",
+              stage: "RETREATS",
               "detail.$": "$.error.Cause",
             },
           },
@@ -825,6 +852,7 @@ export class OrchestrationStack extends StageStack {
       itemSelector: {
         "harnessArn.$": "$$.Map.Item.Value.harnessArn",
         "power.$": "$$.Map.Item.Value.power",
+        "modelId.$": "$$.Map.Item.Value.modelId",
         "requiredCount.$": "$$.Map.Item.Value.requiredCount",
         "availableBuildLocations.$": "$$.Map.Item.Value.availableBuildLocations",
         "gameId.$": "$.gameId",
@@ -846,6 +874,7 @@ export class OrchestrationStack extends StageStack {
           "harnessArn.$": "$.harnessArn",
           "gameId.$": "$.gameId",
           "power.$": "$.power",
+          "modelId.$": "$.modelId",
           "gameState.$": "$.gameState",
           "requiredCount.$": "$.requiredCount",
           "availableBuildLocations.$": "$.availableBuildLocations",
@@ -905,6 +934,7 @@ export class OrchestrationStack extends StageStack {
               "power.$": "$.power",
               reason,
               fallback: "SKIP",
+              stage: "BUILDS",
               "detail.$": "$.error.Cause",
             },
           },

@@ -37,6 +37,7 @@ export class AiDiplomacyStage extends Stage {
       env: props.env,
       stackName: `AiDiplomacy-Agent-${props.stageName}`,
       stageName: props.stageName,
+      bundlePythonDependencies: props.bundlePythonDependencies ?? true,
     });
     const orchestrationStack = new OrchestrationStack(this, "Orchestration", {
       env: props.env,
@@ -46,6 +47,7 @@ export class AiDiplomacyStage extends Stage {
       framesTable: dataStack.framesTable,
       gamesTable: dataStack.gamesTable,
       harnessArns: agentStack.harnessArns,
+      harnessModelIds: agentStack.harnessModelIds,
       harnessBridge: agentStack.harnessBridge,
       narratorHarnessArn: agentStack.narratorHarnessArn,
     });

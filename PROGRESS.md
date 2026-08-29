@@ -785,3 +785,101 @@ Append concise session notes here. Record decisions, validation evidence, blocke
   (ARMY only)]`, correctly excluding occupied Budapest/Serbia/Albania.
 - Next: none outstanding for these three fixes; all validated live. Narration and spend/budget-stop
   tracking remain the largest deferred milestones.
+## 2026-08-29: Switch power Harnesses to Claude Sonnet 5 with thinking (low)
+
+- All 7 power Harnesses (not the Narrator) now use `eu.anthropic.claude-sonnet-5` instead of
+  Claude Haiku 4.5, with Bedrock adaptive thinking at `effort: "low"`.
+- `AWS::BedrockAgentCore::Harness`'s static `Model.BedrockModelConfig` has no `thinking`/
+  `toolChoice` property, so thinking is applied via a per-call `InvokeHarness` `model`
+  override (`additionalParams`) in `agents/harness_bridge.py`, keyed off a new `modelId` field
+  threaded through every harness invocation site in `cdk/lib/orchestration-stack.ts`
+  (negotiation/orders/retreats/builds/diary + retries). Narrator invocation deliberately omits
+  `modelId`, so it stays on its fixed Haiku model with no thinking.
+- `InvokeHarness` has no `toolChoice` field at all — forced tool use for the Harness path was
+  already enforced app-side (`AgentMalformedOutputError` if no tool call appears), not via a
+  literal Bedrock `toolChoice` param, so existing timeout/malformed/illegal-order retry and
+  fallback logic in `orchestration-stack.ts` needed no changes ("normal retry" preserved).
+- Updated `config/default-game-config.json` (all 7 powers), `config/model-catalog.json` (added
+  `eu.anthropic.claude-sonnet-5` pricing entry), and fixed hardcoded model-id assertions in
+  `config/tests/test_config_merge.py` and `cdk/test/application-stage.test.ts`.
+- Validated: `pytest engine/ agents/ api/ config/ orchestration/` (296 passed, incl. a new
+  `test_harness_bridge_passes_thinking_config_when_model_id_given` test), `cdk/` `npm test`
+  (16 passed), `npm run lint`/`npm run build`/`cdk synth --quiet` clean.
+- Deployed `AiDiplomacy-Agent-dev` and `AiDiplomacy-Orchestration-dev` successfully.
+- Not yet done: not committed to git; not deployed to `demo`.
+
+## 2026-08-29 - Root-caused negotiation stalling + missed orders in game cca4a9cc-fcef-4a40-91d2-6636f7d49b31
+
+- User reported two symptoms from a played-out game: negotiation messages stopped entirely after
+  the very first phase (1901-SPRING-MOVEMENT), and many powers repeatedly got
+  `DEGRADED_EVENT(MALFORMED_OUTPUT)` fallback-to-HOLD for not calling `submit_orders` during the
+  actual orders phase. Diagnosed via `python -m scripts.report_game --stage dev --game-id
+  cca4a9cc-fcef-4a40-91d2-6636f7d49b31` (see repo memory `build-and-run.md` for the `-m` invocation
+  requirement) and reading agent diary entries embedded in the frames, which explicitly said things
+  like "I forgot to submit orders"/"orders being rejected because I failed to call submit_orders".
+- **Root cause**: `submit_orders` was overloaded with two different meanings across phases -
+  during negotiation, calling it only recorded readiness (`orchestration/negotiation_writer.py`
+  discarded the `orders` payload and set `ready=True`); during the orders phase, calling it was the
+  real, authoritative order submission. Both used the identical tool name/schema, and the
+  `AWS::BedrockAgentCore::Harness` CFN resource exposes a static tool list every turn (no per-phase
+  tool filtering is possible - confirmed in `cdk/lib/agent-stack.ts`, `Tools: actions.map(...)` over
+  the whole `agents/schema/actions.json`), so models appear to have called `submit_orders` early
+  during negotiation (believing they were done), which (a) caused all 7 powers to hit
+  `ready=True` in round 1 of most phases going forward, ending negotiation before any messages were
+  exchanged, and (b) left models believing orders had already been submitted, so they didn't call
+  `submit_orders` again when the real orders phase began, triggering the fallback-to-HOLD path.
+- **Fix**: added a new, distinct `end_negotiation` tool (no-arg) to `agents/schema/actions.json` as
+  the intended readiness signal (same "offered every turn, only meaningful in one phase" pattern
+  already used for `diary_entry`). Updated `orchestration/negotiation_writer.py` to treat
+  `end_negotiation` as the readiness signal (still also accepts bare `submit_orders` during
+  negotiation for robustness, unchanged behavior). Updated
+  `agents/harness_bridge.py`'s per-phase prompt text: the negotiation-phase notice now tells models
+  to call `end_negotiation` (not `submit_orders`) to signal readiness, and the orders-phase notice
+  now explicitly says this is a new, required call regardless of what was called during
+  negotiation. `agents/prompt_assembly.py`/CDK `Tools` list pick up the new schema automatically
+  (no code change needed there beyond the JSON addition).
+- Validation: `python -m pytest orchestration/tests/test_negotiation_writer.py
+  agents/tests/test_prompt_assembly.py -q` (7 passed, added
+  `test_negotiation_writer_treats_end_negotiation_as_readiness`); `cd cdk && npm test` (16/16,
+  `Match.arrayWith` on `Tools` tolerates the new entry with no test changes needed).
+- Not done: not deployed/redeployed to `dev` this session (would require redeploying `Agent` +
+  `Orchestration` stacks and re-running a real game to confirm the fix empirically - needs explicit
+  go-ahead since it costs real spend); no change to `agents/handler.py`/`_converse.py`/
+  `adapter_bedrock_runtime.py` (confirmed dead code per existing repo memory, not on the
+  AgentCore Harness invocation path). Next: get approval to redeploy `dev/Agent` +
+  `dev/Orchestration` and run a fresh smoke/short game to confirm negotiation messages continue
+  past round 1 and degraded-HOLD order events drop.
+
+## 2026-08-29 - Applied "the basics" from MALFORMED_OUTPUT investigation (game e104c991-195d-4f12-bd54-fd2e67ef2411)
+
+- Investigated 38 `MALFORMED_OUTPUT` `DEGRADED_EVENT`s from a subsequent test game (report saved
+  locally, not committed - it's a one-off diagnostic artifact, not source). 33 of them (NEGOTIATION
+  + DIARY stages) traced to `agents/harness_bridge.py`'s `_collect_tool_calls` swallowing the real
+  `KeyError`/`TypeError`/`ValueError` from malformed streamed tool-use JSON behind a generic
+  `AgentMalformedOutputError("Harness returned malformed tool use")` message, and to CloudWatch
+  Logs access being denied for these Lambdas' auto-created (implicit) log groups, since
+  `docs/iam/agentic-developer-policy.json`'s `LogsReadOnOurLogGroups` statement is conditioned on
+  the CDK-applied `Application: ai-diplomacy` tag, which Lambda's implicit log groups never get.
+  Root cause of the malformed JSON itself (leading unconfirmed hypothesis: adaptive thinking +
+  no explicit `MaxTokens` truncating tool-call output) could not be confirmed without log access.
+- Applied recommendation #1: `agents/harness_bridge.py` now raises
+  `AgentMalformedOutputError(f"Harness returned malformed tool use: {error!r}")`, preserving the
+  original exception's message/type in the `DEGRADED_EVENT.payload.detail` surfaced to the Replay
+  UI and `report_game.py`, instead of discarding it.
+- Applied recommendation #2: every Lambda function across `cdk/lib/agent-stack.ts`,
+  `cdk/lib/orchestration-stack.ts`, `cdk/lib/api-stack.ts`, and `cdk/lib/engine-stack.ts` now gets
+  an explicit, CDK-managed `logs.LogGroup` (via the `logGroup` prop, `RetentionDays.ONE_WEEK`)
+  instead of Lambda's implicit auto-created one, so it inherits the stack's `Application` tag and
+  the developer IAM policy's tag-conditioned `logs:*` grant applies. `api-stack.ts`/`engine-stack.ts`
+  aren't deployed to `dev` yet, so this carries no immediate deployment risk there.
+- Deferred recommendation #3 (explicit `MaxTokens`) as speculative - no confirmed evidence yet
+  that truncation is the actual root cause; revisit once log access lets us inspect a real
+  malformed-output payload.
+- Also fixed two stale test assertions in `agents/tests/test_adapters.py` that still expected the
+  pre-`end_negotiation`-fix prompt wording ("records readiness only" / old `submit_orders` phrasing)
+  from the previous round's change - unrelated regression, not caused by this round's edits.
+- Validation: `pytest engine/ agents/ api/ config/ orchestration/ -q` (297 passed); `cd cdk &&
+  npx tsc --noEmit && npx eslint bin lib test && npm test` (16/16 jest passed).
+- Not done: not deployed yet (would need `npx cdk deploy dev/Agent dev/Orchestration`); recommendation
+  #3 (MaxTokens) not applied; CloudWatch Logs access still can't be confirmed fixed without a fresh
+  game + a `logs:FilterLogEvents` check post-redeploy.

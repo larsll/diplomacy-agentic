@@ -1,13 +1,13 @@
 {
   "map": "standard",
   "powers": {
-    "AUSTRIA": {"provider": "bedrock", "modelId": "global.anthropic.claude-haiku-4-5-20251001-v1:0", "promptOverride": null},
-    "ENGLAND": {"provider": "bedrock", "modelId": "global.anthropic.claude-haiku-4-5-20251001-v1:0", "promptOverride": null},
-    "FRANCE": {"provider": "bedrock", "modelId": "global.anthropic.claude-haiku-4-5-20251001-v1:0", "promptOverride": null},
-    "GERMANY": {"provider": "bedrock", "modelId": "global.anthropic.claude-haiku-4-5-20251001-v1:0", "promptOverride": null},
-    "ITALY": {"provider": "bedrock", "modelId": "global.anthropic.claude-haiku-4-5-20251001-v1:0", "promptOverride": null},
-    "RUSSIA": {"provider": "bedrock", "modelId": "global.anthropic.claude-haiku-4-5-20251001-v1:0", "promptOverride": null},
-    "TURKEY": {"provider": "bedrock", "modelId": "global.anthropic.claude-haiku-4-5-20251001-v1:0", "promptOverride": null}
+    "AUSTRIA": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
+    "ENGLAND": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
+    "FRANCE": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
+    "GERMANY": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
+    "ITALY": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
+    "RUSSIA": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
+    "TURKEY": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null}
   },
   "timing": {
     "maxNegotiationRounds": 4,

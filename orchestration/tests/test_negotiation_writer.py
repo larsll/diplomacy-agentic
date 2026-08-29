@@ -118,6 +118,30 @@ def test_negotiation_writer_treats_orders_only_as_readiness(monkeypatch: Any) ->
 
 
 @mock_aws
+def test_negotiation_writer_treats_end_negotiation_as_readiness(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    frames_table = _create_table(dynamodb, "frames")
+    _create_table(dynamodb, "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+
+    result = lambda_handler(
+        {
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "phase": "1901-SPRING-NEGOTIATION-R1",
+            "timestamp": "2026-08-27T00:00:00Z",
+            "maxMessages": 8,
+            "toolCalls": [{"name": "end_negotiation", "input": {}}],
+        },
+        None,
+    )
+
+    assert result == {"written": 0, "ready": True}
+    assert frames_table.scan()["Items"] == []
+
+
+@mock_aws
 def test_negotiation_writer_ignores_diary_entry_calls(monkeypatch: Any) -> None:
     dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
     frames_table = _create_table(dynamodb, "frames")

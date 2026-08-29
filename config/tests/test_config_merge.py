@@ -14,8 +14,8 @@ def test_partial_override_is_deeply_merged_with_defaults() -> None:
     assert config["timing"]["maxNegotiationRounds"] == 1
     assert config["timing"]["maxMessagesPerAgentPerRound"] == 8
     assert config["timing"]["orderRetryLimit"] == 2
-    haiku_model_id = "global.anthropic.claude-haiku-4-5-20251001-v1:0"
-    assert config["powers"]["FRANCE"]["modelId"] == haiku_model_id
+    default_model_id = "eu.anthropic.claude-sonnet-5"
+    assert config["powers"]["FRANCE"]["modelId"] == default_model_id
     assert config["powers"]["FRANCE"]["promptOverride"] == "Be direct."
 
 

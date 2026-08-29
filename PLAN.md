@@ -169,7 +169,11 @@ Example payloads:
 { "from": "FRANCE", "to": "ENGLAND", "body": "..." }   // to: "PUBLIC" for press
 
 // DEGRADED_EVENT
-{ "power": "FRANCE", "reason": "ILLEGAL_ORDER" | "MALFORMED_OUTPUT" | "TIMEOUT", "fallback": "HOLD", "detail": "..." }
+{ "power": "FRANCE", "reason": "ILLEGAL_ORDER" | "MALFORMED_OUTPUT" | "TIMEOUT", "fallback": "HOLD", "stage": "NEGOTIATION" | "ORDERS" | "NARRATION" | "DIARY" | "RETREATS" | "BUILDS", "detail": "..." }
+// `stage` identifies which state-machine phase produced the failure (set by each
+// `degraded*FrameWriter` closure in `cdk/lib/orchestration-stack.ts`), so the Replay UI can route
+// the event to the tab it belongs with (negotiations/orders/narrator+diaries) instead of always
+// showing it under adjudication.
 
 // RESOLUTION
 { "phase": "1901-SPRING", "unitResults": [...], "dislodged": [...] }

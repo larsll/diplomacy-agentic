@@ -1,4 +1,5 @@
 import * as lambda from "aws-cdk-lib/aws-lambda";
+import * as logs from "aws-cdk-lib/aws-logs";
 import { Construct } from "constructs";
 import { join } from "node:path";
 
@@ -12,6 +13,9 @@ export class EngineStack extends StageStack {
 
     this.engineFunction = new lambda.DockerImageFunction(this, "Engine", {
       code: lambda.DockerImageCode.fromImageAsset(join(__dirname, "../../engine")),
+      // Explicit LogGroup (not the Lambda service's implicit one) so it inherits the stack's
+      // "Application" tag and the developer IAM policy's tag-conditioned logs:* grant applies.
+      logGroup: new logs.LogGroup(this, "EngineLogs", { retention: logs.RetentionDays.ONE_WEEK }),
     });
   }
 }

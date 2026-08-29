@@ -26,7 +26,10 @@ def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, int | b
     ready = False
     for tool_call in tool_calls:
         tool_name = tool_call.get("name")
-        if tool_name == "submit_orders":
+        # end_negotiation is the intended readiness signal; submit_orders is still accepted
+        # here (models sometimes call it out of habit) but during negotiation it never
+        # submits real orders, so treat it the same as end_negotiation.
+        if tool_name in ("end_negotiation", "submit_orders"):
             ready = True
             continue
         if tool_name == "diary_entry":

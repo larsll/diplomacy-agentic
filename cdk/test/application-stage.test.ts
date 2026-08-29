@@ -220,7 +220,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
       },
       Model: {
         BedrockModelConfig: {
-          ModelId: "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+          ModelId: "eu.anthropic.claude-sonnet-5",
         },
       },
       Tools: Match.arrayWith([
@@ -254,11 +254,11 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
       {
         Model: {
           BedrockModelConfig: {
-            ModelId: "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+            ModelId: "eu.anthropic.claude-sonnet-5",
           },
         },
       },
-      8,
+      7,
     );
   });
 

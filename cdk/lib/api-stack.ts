@@ -3,6 +3,7 @@ import * as apigateway from "aws-cdk-lib/aws-apigateway";
 import * as cognito from "aws-cdk-lib/aws-cognito";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as lambda from "aws-cdk-lib/aws-lambda";
+import * as logs from "aws-cdk-lib/aws-logs";
 import { PythonLayerVersion } from "@aws-cdk/aws-lambda-python-alpha";
 import * as ssm from "aws-cdk-lib/aws-ssm";
 import * as sfn from "aws-cdk-lib/aws-stepfunctions";
@@ -49,6 +50,9 @@ export class ApiStack extends StageStack {
         code: codeAsset,
         layers: [validationDependencies],
         timeout: Duration.seconds(30),
+        // Explicit LogGroup (not the Lambda service's implicit one) so it inherits the stack's
+        // "Application" tag and the developer IAM policy's tag-conditioned logs:* grant applies.
+        logGroup: new logs.LogGroup(this, `${name}Logs`, { retention: logs.RetentionDays.ONE_WEEK }),
       });
 
     const createGame = pythonFunction("CreateGame", "api.create_game.lambda_handler");
