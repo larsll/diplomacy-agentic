@@ -37,6 +37,15 @@ export interface GameSummary {
   totalSpendUsd: number;
 }
 
+// Mirrors api/step_functions.py's execution-status -> stored-status mapping
+// (SUCCEEDED -> COMPLETED, FAILED/TIMED_OUT -> FAILED, ABORTED -> ABORTED, plus RUNNING).
+export const GAME_STATUS_INDICATOR_TYPE: Record<string, "success" | "error" | "in-progress" | "stopped"> = {
+  RUNNING: "in-progress",
+  COMPLETED: "success",
+  ABORTED: "stopped",
+  FAILED: "error",
+};
+
 export interface GameDetail extends GameSummary {
   resolvedConfig: GameConfig;
 }
@@ -103,6 +112,14 @@ export function getFrames(gameId: string, cursor?: string): Promise<{ frames: Fr
   const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
   return request(`/games/${gameId}/frames${query}`);
 }
+
+// Builds a `getFrames` cursor pointing just past a known frame sequence, without a round trip,
+// so callers can poll for only the frames written since the last one they saw.
+export function frameCursorAfter(gameId: string, sequence: string): string {
+  const key = JSON.stringify({ PK: `GAME#${gameId}`, SK: `FRAME#${sequence}` });
+  return btoa(key).replace(/\+/g, "-").replace(/\//g, "_");
+}
+
 
 export function abortGame(gameId: string): Promise<{ gameId: string; status: string }> {
   return request(`/games/${gameId}/abort`, { method: "POST" });

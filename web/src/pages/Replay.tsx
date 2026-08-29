@@ -1,37 +1,41 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Alert from "@cloudscape-design/components/alert";
 import Badge from "@cloudscape-design/components/badge";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
-import ColumnLayout from "@cloudscape-design/components/column-layout";
 import Container from "@cloudscape-design/components/container";
 import Header from "@cloudscape-design/components/header";
-import SegmentedControl from "@cloudscape-design/components/segmented-control";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
 import Table from "@cloudscape-design/components/table";
+import Tabs from "@cloudscape-design/components/tabs";
 import { useNavigate, useParams } from "react-router-dom";
 
 import type { Frame, GameDetail } from "../api";
-import { abortGame, getFrames, getGame } from "../api";
+import { GAME_STATUS_INDICATOR_TYPE, abortGame, frameCursorAfter, getFrames, getGame } from "../api";
+import { useSplitPanel } from "../splitPanelContext";
 
-const SPEEDS = [
-  { text: "1x", id: "1000" },
-  { text: "4x", id: "250" },
-  { text: "10x", id: "100" },
-];
+const POLL_INTERVAL_MS = 4000;
+
+type BoardPayload = {
+  phase: string;
+  units: { power: string; type: string; location: string }[];
+  supplyCenters: Record<string, string[]>;
+};
 
 export default function Replay() {
   const { gameId = "" } = useParams();
   const navigate = useNavigate();
   const [game, setGame] = useState<GameDetail | null>(null);
   const [frames, setFrames] = useState<Frame[]>([]);
-  const [cursorIndex, setCursorIndex] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const [speedMs, setSpeedMs] = useState("1000");
   const [loading, setLoading] = useState(true);
   const [aborting, setAborting] = useState(false);
-  const timerRef = useRef<number | undefined>(undefined);
+  const [liveEnabled, setLiveEnabled] = useState(true);
+  const framesRef = useRef<Frame[]>([]);
+
+  useEffect(() => {
+    framesRef.current = frames;
+  }, [frames]);
 
   useEffect(() => {
     let cancelled = false;
@@ -47,7 +51,6 @@ export default function Replay() {
       if (!cancelled) {
         setGame(detail);
         setFrames(allFrames);
-        setCursorIndex(allFrames.length);
         setLoading(false);
       }
     }
@@ -57,27 +60,28 @@ export default function Replay() {
     };
   }, [gameId]);
 
+  // Live mode: poll for frames written since the last one seen, and for the game's own status
+  // (so the view can drop out of live mode as soon as the game finishes).
   useEffect(() => {
-    if (!playing) return;
-    timerRef.current = window.setInterval(() => {
-      setCursorIndex((current) => {
-        if (current >= frames.length) {
-          setPlaying(false);
-          return current;
-        }
-        return current + 1;
-      });
-    }, Number(speedMs));
-    return () => window.clearInterval(timerRef.current);
-  }, [playing, speedMs, frames.length]);
+    if (!game || game.status !== "RUNNING" || !liveEnabled) return;
+    const interval = window.setInterval(async () => {
+      const current = framesRef.current;
+      const last = current[current.length - 1];
+      const cursor = last ? frameCursorAfter(gameId, last.sequence) : undefined;
+      const [page, detail] = await Promise.all([getFrames(gameId, cursor), getGame(gameId)]);
+      if (page.frames.length > 0) {
+        setFrames((prev) => [...prev, ...page.frames]);
+      }
+      setGame(detail);
+    }, POLL_INTERVAL_MS);
+    return () => window.clearInterval(interval);
+    // Only status (not the whole `game` object) should restart the poll loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gameId, game?.status, liveEnabled]);
 
   if (loading || !game) return <Box padding="l">Loading…</Box>;
 
-  const visibleFrames = frames.slice(0, cursorIndex);
-  const boardFrame = [...visibleFrames].reverse().find((frame) => frame.type === "BOARD_STATE");
-  const boardPayload = boardFrame?.payload as
-    | { phase: string; units: { power: string; type: string; location: string }[]; supplyCenters: Record<string, string[]> }
-    | undefined;
+  const isRunning = game.status === "RUNNING";
 
   async function handleAbort() {
     setAborting(true);
@@ -94,70 +98,255 @@ export default function Replay() {
       <Header
         variant="h1"
         actions={
-          game.status === "RUNNING" ? (
+          isRunning ? (
             <Button loading={aborting} onClick={handleAbort}>
               Abort game
             </Button>
           ) : undefined
         }
       >
-        Game {gameId} — <StatusIndicator type={game.status === "RUNNING" ? "in-progress" : "success"}>{game.status}</StatusIndicator>
+        Game {gameId} —{" "}
+        <StatusIndicator type={GAME_STATUS_INDICATOR_TYPE[game.status] ?? "pending"}>{game.status}</StatusIndicator>
       </Header>
 
-      <ColumnLayout columns={2}>
-        <Container header={<Header variant="h2">Board state{boardPayload ? ` — ${boardPayload.phase}` : ""}</Header>}>
-          {boardPayload ? (
-            <Table
-              columnDefinitions={[
-                { id: "power", header: "Power", cell: (item) => item.power },
-                { id: "units", header: "Units", cell: (item) => item.unitCount },
-                { id: "centers", header: "Supply centers", cell: (item) => item.centerCount },
-              ]}
-              items={Object.keys(boardPayload.supplyCenters).map((power) => ({
-                power,
-                unitCount: boardPayload.units.filter((unit) => unit.power === power).length,
-                centerCount: boardPayload.supplyCenters[power].length,
-              }))}
-              variant="embedded"
-            />
-          ) : (
-            <Box>No board state yet.</Box>
-          )}
-        </Container>
+      {isRunning ? (
+        <LiveFrameFeed
+          frames={frames}
+          liveEnabled={liveEnabled}
+          onToggleLive={() => setLiveEnabled((v) => !v)}
+          onViewScoreboard={() => navigate(`/games/${gameId}/scoreboard`)}
+        />
+      ) : (
+        <CompletedGameSplitView frames={frames} onViewScoreboard={() => navigate(`/games/${gameId}/scoreboard`)} />
+      )}
+    </SpaceBetween>
+  );
+}
 
-        <Container
-          header={<Header variant="h2">Playback</Header>}
-        >
-          <SpaceBetween size="s">
-            <SpaceBetween direction="horizontal" size="xs">
-              <Button onClick={() => setPlaying((current) => !current)} disabled={cursorIndex >= frames.length && !playing}>
-                {playing ? "Pause" : "Play"}
-              </Button>
-              <Button onClick={() => setCursorIndex((current) => Math.max(0, current - 1))}>Step back</Button>
-              <Button onClick={() => setCursorIndex((current) => Math.min(frames.length, current + 1))}>Step forward</Button>
-              <Button onClick={() => setCursorIndex(frames.length)}>Skip to end</Button>
-            </SpaceBetween>
-            <SegmentedControl
-              selectedId={speedMs}
-              onChange={({ detail }) => setSpeedMs(detail.selectedId)}
-              options={SPEEDS}
-              label="Playback speed"
-            />
-            <Box>
-              Frame {cursorIndex} of {frames.length}
-            </Box>
-            <Button onClick={() => navigate(`/games/${gameId}/scoreboard`)}>View scoreboard</Button>
-          </SpaceBetween>
-        </Container>
-      </ColumnLayout>
-
-      <Container header={<Header variant="h2">Log</Header>}>
+function LiveFrameFeed({
+  frames,
+  liveEnabled,
+  onToggleLive,
+  onViewScoreboard,
+}: {
+  frames: Frame[];
+  liveEnabled: boolean;
+  onToggleLive: () => void;
+  onViewScoreboard: () => void;
+}) {
+  return (
+    <SpaceBetween size="l">
+      <Container
+        header={
+          <Header
+            variant="h2"
+            actions={
+              <SpaceBetween direction="horizontal" size="xs">
+                <Button onClick={onToggleLive}>
+                  {liveEnabled ? "Pause live updates" : "Resume live updates"}
+                </Button>
+                <Button onClick={onViewScoreboard}>View scoreboard</Button>
+              </SpaceBetween>
+            }
+          >
+            Live feed{" "}
+            {liveEnabled ? (
+              <StatusIndicator type="in-progress">Live</StatusIndicator>
+            ) : (
+              <StatusIndicator type="stopped">Paused</StatusIndicator>
+            )}
+          </Header>
+        }
+      >
         <SpaceBetween size="xs">
-          {[...visibleFrames].reverse().map((frame) => (
-            <FrameLine key={frame.sequence} frame={frame} />
-          ))}
+          {frames.length === 0 ? (
+            <Box>No frames yet.</Box>
+          ) : (
+            [...frames].reverse().map((frame) => <FrameLine key={frame.sequence} frame={frame} />)
+          )}
         </SpaceBetween>
       </Container>
+    </SpaceBetween>
+  );
+}
+
+interface TurnSummary {
+  phase: string;
+  frameCount: number;
+  degraded: number;
+  eliminated: boolean;
+  gameEnd: boolean;
+  endIndex: number;
+  board?: BoardPayload;
+}
+
+function CompletedGameSplitView({
+  frames,
+  onViewScoreboard,
+}: {
+  frames: Frame[];
+  onViewScoreboard: () => void;
+}) {
+  const turns = useMemo(() => {
+    const byPhase = new Map<string, TurnSummary>();
+    frames.forEach((frame, index) => {
+      const existing = byPhase.get(frame.phase);
+      const turn: TurnSummary = existing ?? {
+        phase: frame.phase,
+        frameCount: 0,
+        degraded: 0,
+        eliminated: false,
+        gameEnd: false,
+        endIndex: index,
+      };
+      turn.frameCount += 1;
+      turn.endIndex = index;
+      if (frame.type === "DEGRADED_EVENT") turn.degraded += 1;
+      if (frame.type === "ELIMINATION") turn.eliminated = true;
+      if (frame.type === "GAME_END") turn.gameEnd = true;
+      if (frame.type === "BOARD_STATE") turn.board = frame.payload as BoardPayload;
+      byPhase.set(frame.phase, turn);
+    });
+    return [...byPhase.values()];
+  }, [frames]);
+
+  const powers = useMemo(() => {
+    const set = new Set<string>();
+    turns.forEach((turn) => {
+      if (turn.board) Object.keys(turn.board.supplyCenters).forEach((power) => set.add(power));
+    });
+    return [...set].sort();
+  }, [turns]);
+
+  const [selectedPhase, setSelectedPhase] = useState<string | null>(null);
+
+  const effectivePhase =
+    selectedPhase !== null && turns.some((turn) => turn.phase === selectedPhase)
+      ? selectedPhase
+      : (turns[turns.length - 1]?.phase ?? null);
+
+  const selectedTurn = turns.find((turn) => turn.phase === effectivePhase) ?? null;
+  const selectedFrames = useMemo(
+    () => (selectedTurn ? frames.filter((frame) => frame.phase === selectedTurn.phase) : []),
+    [frames, selectedTurn],
+  );
+  const framesByTab = useMemo(() => {
+    const groups: Record<TurnTabId, Frame[]> = { narrator: [], negotiations: [], orders: [], cleanup: [] };
+    selectedFrames.forEach((frame) => groups[tabForFrame(frame)].push(frame));
+    return groups;
+  }, [selectedFrames]);
+
+  const { setPanel, setOpen } = useSplitPanel();
+
+  useEffect(() => {
+    setPanel({
+      header: selectedTurn ? `Details — ${selectedTurn.phase}` : "Details",
+      body:
+        selectedFrames.length === 0 ? (
+          <Box>Select a turn to see its frames.</Box>
+        ) : (
+          <Tabs
+            tabs={[
+              { id: "narrator", label: "Narrator & diaries", content: <FrameList frames={framesByTab.narrator} /> },
+              { id: "negotiations", label: "Negotiations", content: <FrameList frames={framesByTab.negotiations} /> },
+              { id: "orders", label: "Orders", content: <FrameList frames={framesByTab.orders} /> },
+              { id: "cleanup", label: "Adjudication", content: <FrameList frames={framesByTab.cleanup} /> },
+            ]}
+          />
+        ),
+    });
+    setOpen(true);
+    return () => {
+      setPanel(null);
+      setOpen(false);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedTurn, selectedFrames, framesByTab]);
+
+  return (
+    <Container
+      header={
+        <Header variant="h2" actions={<Button onClick={onViewScoreboard}>View scoreboard</Button>}>
+          Turns
+        </Header>
+      }
+    >
+      <Table
+        columnDefinitions={[
+          { id: "phase", header: "Phase", cell: (item) => item.phase },
+          { id: "frameCount", header: "Frames", cell: (item) => item.frameCount },
+          ...powers.map((power) => ({
+            id: `sc-${power}`,
+            header: power,
+            cell: (item: TurnSummary) => item.board?.supplyCenters[power]?.length ?? 0,
+          })),
+          {
+            id: "notable",
+            header: "Notable events",
+            cell: (item) => (
+              <SpaceBetween direction="horizontal" size="xs">
+                {item.degraded > 0 && <Badge color="red">{item.degraded} degraded</Badge>}
+                {item.eliminated && <Badge color="red">Elimination</Badge>}
+                {item.gameEnd && <Badge color="green">Game end</Badge>}
+              </SpaceBetween>
+            ),
+          },
+        ]}
+        items={turns}
+        trackBy="phase"
+        selectionType="single"
+        selectedItems={selectedTurn ? [selectedTurn] : []}
+        onSelectionChange={({ detail }) => setSelectedPhase(detail.selectedItems[0]?.phase ?? null)}
+        variant="embedded"
+        empty={<Box textAlign="center">No frames yet.</Box>}
+      />
+    </Container>
+  );
+}
+
+
+
+type TurnTabId = "narrator" | "negotiations" | "orders" | "cleanup";
+
+// Maps a DEGRADED_EVENT's originating stage (see cdk/lib/orchestration-stack.ts) to the tab it
+// should surface in, so a failed negotiation/order/etc. shows up next to its normal frames.
+const STAGE_TAB: Record<string, TurnTabId> = {
+  NARRATION: "narrator",
+  DIARY: "narrator",
+  NEGOTIATION: "negotiations",
+  ORDERS: "orders",
+  RETREATS: "orders",
+  BUILDS: "orders",
+};
+
+// Maps a frame to the turn phase it belongs to: narration/diaries happen at turn start,
+// then negotiations, then orders, then adjudication/cleanup.
+function tabForFrame(frame: Frame): TurnTabId {
+  switch (frame.type) {
+    case "NARRATION":
+    case "DIARY_ENTRY":
+      return "narrator";
+    case "MESSAGE":
+      return "negotiations";
+    case "ORDER_SUBMITTED":
+      return "orders";
+    case "DEGRADED_EVENT": {
+      const stage = (frame.payload as Record<string, unknown>).stage;
+      return (typeof stage === "string" && STAGE_TAB[stage]) || "cleanup";
+    }
+    default:
+      return "cleanup";
+  }
+}
+
+function FrameList({ frames }: { frames: Frame[] }) {
+  return (
+    <SpaceBetween size="xs">
+      {frames.length === 0 ? (
+        <Box>No frames.</Box>
+      ) : (
+        frames.map((frame) => <FrameLine key={frame.sequence} frame={frame} />)
+      )}
     </SpaceBetween>
   );
 }
@@ -168,6 +357,32 @@ function str(payload: Record<string, unknown>, key: string): string {
 
 function strArray(payload: Record<string, unknown>, key: string): string[] {
   return Array.isArray(payload[key]) ? (payload[key] as string[]) : [];
+}
+
+// Classic Diplomacy board colors, used to make a power recognizable at a glance in badges.
+const POWER_COLORS: Record<string, { background: string; color: string; borderColor?: string }> = {
+  AUSTRIA: { background: "#cc0000", color: "#ffffff" }, // Red
+  ENGLAND: { background: "#4169e1", color: "#ffffff" }, // Royal blue
+  FRANCE: { background: "#87cefa", color: "#0b3d5c" }, // Light blue
+  GERMANY: { background: "#000000", color: "#ffffff" }, // Black
+  ITALY: { background: "#228b22", color: "#ffffff" }, // Green
+  RUSSIA: { background: "#ffffff", color: "#2c3e50", borderColor: "#2c3e50" }, // White
+  TURKEY: { background: "#ffd700", color: "#2c3e50" }, // Yellow
+};
+
+function PowerBadge({ power }: { power: string }) {
+  const palette = POWER_COLORS[power];
+  return (
+    <Badge
+      style={
+        palette
+          ? { root: { background: palette.background, color: palette.color, borderColor: palette.borderColor } }
+          : undefined
+      }
+    >
+      {power}
+    </Badge>
+  );
 }
 
 function FrameLine({ frame }: { frame: Frame }) {
@@ -183,9 +398,7 @@ function FrameLine({ frame }: { frame: Frame }) {
     case "MESSAGE":
       return (
         <Box>
-          <Badge color="blue">
-            {str(payload, "from")} → {str(payload, "to")}
-          </Badge>{" "}
+          <PowerBadge power={str(payload, "from")} /> → <PowerBadge power={str(payload, "to")} />{" "}
           {str(payload, "body")}
         </Box>
       );
@@ -193,7 +406,7 @@ function FrameLine({ frame }: { frame: Frame }) {
       const orders = (payload.orders as { type: string; location: string; destination?: string }[]) ?? [];
       return (
         <Box>
-          <b>{str(payload, "power")}</b> orders:{" "}
+          <PowerBadge power={str(payload, "power")} />{" "}
           {orders
             .map((order) => `${order.type} ${order.location}${order.destination ? ` -> ${order.destination}` : ""}`)
             .join("; ")}
@@ -209,7 +422,7 @@ function FrameLine({ frame }: { frame: Frame }) {
     case "DIARY_ENTRY":
       return (
         <Box color="text-body-secondary">
-          {str(payload, "power")} diary: {str(payload, "summary")}
+          <PowerBadge power={str(payload, "power")} /> {str(payload, "summary")}
         </Box>
       );
     case "ELIMINATION":
@@ -229,7 +442,7 @@ function FrameLine({ frame }: { frame: Frame }) {
         </Box>
       );
     case "RESOLUTION":
-      return <Box color="text-body-secondary">Adjudicating…</Box>;
+      return null;
     default:
       return (
         <Box>

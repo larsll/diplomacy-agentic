@@ -7,14 +7,7 @@ import Table from "@cloudscape-design/components/table";
 import { useNavigate } from "react-router-dom";
 
 import type { GameSummary } from "../api";
-import { listGames } from "../api";
-
-const STATUS_TYPE: Record<string, "success" | "error" | "in-progress" | "stopped"> = {
-  RUNNING: "in-progress",
-  SUCCEEDED: "success",
-  ABORTED: "stopped",
-  FAILED: "error",
-};
+import { GAME_STATUS_INDICATOR_TYPE, listGames } from "../api";
 
 export default function GamesList() {
   const navigate = useNavigate();
@@ -42,7 +35,9 @@ export default function GamesList() {
           id: "status",
           header: "Status",
           cell: (item) => (
-            <StatusIndicator type={STATUS_TYPE[item.status] ?? "pending"}>{item.status}</StatusIndicator>
+            <StatusIndicator type={GAME_STATUS_INDICATOR_TYPE[item.status] ?? "pending"}>
+              {item.status}
+            </StatusIndicator>
           ),
         },
         { id: "createdAt", header: "Created", cell: (item) => item.createdAt },
