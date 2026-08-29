@@ -327,6 +327,7 @@ function tabForFrame(frame: Frame): TurnTabId {
     case "DIARY_ENTRY":
       return "narrator";
     case "MESSAGE":
+    case "NEGOTIATION_READY":
       return "negotiations";
     case "ORDER_SUBMITTED":
       return "orders";
@@ -400,6 +401,12 @@ function FrameLine({ frame }: { frame: Frame }) {
         <Box>
           <PowerBadge power={str(payload, "from")} /> → <PowerBadge power={str(payload, "to")} />{" "}
           {str(payload, "body")}
+        </Box>
+      );
+    case "NEGOTIATION_READY":
+      return (
+        <Box color="text-body-secondary">
+          <PowerBadge power={str(payload, "power")} /> is done negotiating this round (via {str(payload, "via")})
         </Box>
       );
     case "ORDER_SUBMITTED": {

@@ -23,6 +23,7 @@ def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, int | b
     max_messages = event["maxMessages"]
 
     frames = []
+    ready_frames = []
     ready = False
     for tool_call in tool_calls:
         tool_name = tool_call.get("name")
@@ -31,6 +32,14 @@ def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, int | b
         # submits real orders, so treat it the same as end_negotiation.
         if tool_name in ("end_negotiation", "submit_orders"):
             ready = True
+            ready_frames.append(
+                {
+                    "type": "NEGOTIATION_READY",
+                    "phase": event["phase"],
+                    "timestamp": event["timestamp"],
+                    "payload": {"power": power, "via": tool_name},
+                }
+            )
             continue
         if tool_name == "diary_entry":
             # Offered on every Harness turn; only meaningful during the dedicated diary phase.
@@ -58,5 +67,5 @@ def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, int | b
     if len(frames) > max_messages:
         raise ValueError("Harness returned more messages than the configured limit")
 
-    write_frames(event["gameId"], frames)
+    write_frames(event["gameId"], frames + ready_frames)
     return {"written": len(frames), "ready": ready}

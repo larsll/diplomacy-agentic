@@ -28,6 +28,9 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
                 "content": [{"text": _render_turn_context(event)}],
             }
         ],
+        # Restricts the Harness's static Tools list to the ones valid for this phase, so a
+        # model physically cannot call submit_orders during negotiation (or vice versa).
+        "allowedTools": _allowed_tools_for_phase(event),
     }
     model_id = event.get("modelId")
     if model_id:
@@ -98,6 +101,17 @@ def _sanitize_agentcore_id(value: str) -> str:
     return sanitized or "unknown"
 
 
+def _allowed_tools_for_phase(event: Mapping[str, Any]) -> list[str]:
+    phase = event.get("phase")
+    if phase in ("orders", "retreats", "builds"):
+        return ["submit_orders"]
+    if phase == "diary":
+        return ["diary_entry"]
+    if phase == "narrate":
+        return ["narrate"]
+    return ["send_message", "end_negotiation"]
+
+
 def _render_turn_context(event: Mapping[str, Any]) -> str:
     if event.get("phase") == "orders":
         return _render_orders_context(event)
@@ -125,10 +139,8 @@ def _render_turn_context(event: Mapping[str, Any]) -> str:
     return (
         f"Negotiation round {round_number}. {notice}\n"
         "Use send_message for private or public press. Call end_negotiation once you have "
-        "nothing more to say this round - it only signals readiness and does not submit any "
-        "orders. submit_orders is for the separate orders phase later; calling it now will not "
-        "record or execute your orders, so you must still call submit_orders again once the "
-        "orders phase begins.\n\n"
+        "nothing more to say this round - it only signals readiness, and does not end any "
+        "other power's turn. Orders are submitted separately once negotiation ends.\n\n"
         f"Received messages:\n{messages}\n\n"
         "Current authoritative game state:\n" + json.dumps(event["gameState"], sort_keys=True)
     )

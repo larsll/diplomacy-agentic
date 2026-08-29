@@ -1,4 +1,5 @@
 from unittest.mock import Mock
+from typing import Any
 
 import pytest
 from botocore.exceptions import ClientError
@@ -282,6 +283,57 @@ def test_harness_bridge_treats_no_argument_tool_call_as_empty_object(
     )
 
     assert response["toolCalls"] == [{"id": "tool-1", "name": "end_negotiation", "input": {}}]
+
+
+@pytest.mark.parametrize(
+    ("event_overrides", "expected_allowed_tools"),
+    [
+        ({}, ["send_message", "end_negotiation"]),
+        ({"phase": "orders"}, ["submit_orders"]),
+        ({"phase": "retreats"}, ["submit_orders"]),
+        ({"phase": "builds"}, ["submit_orders"]),
+        ({"phase": "diary"}, ["diary_entry"]),
+        ({"phase": "narrate"}, ["narrate"]),
+    ],
+)
+def test_harness_bridge_restricts_allowed_tools_per_phase(
+    monkeypatch: pytest.MonkeyPatch,
+    event_overrides: dict[str, Any],
+    expected_allowed_tools: list[str],
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": [
+            {
+                "contentBlockStart": {
+                    "contentBlockIndex": 0,
+                    "start": {"toolUse": {"toolUseId": "tool-1", "name": "submit_orders"}},
+                }
+            },
+            {
+                "contentBlockDelta": {
+                    "contentBlockIndex": 0,
+                    "delta": {"toolUse": {"input": '{"orders":[]}'}},
+                }
+            },
+        ]
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+
+    event = {
+        "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+        "gameId": "game-123",
+        "power": "FRANCE",
+        "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+        "resolution": {},
+        "previousSummary": None,
+        "round": 1,
+        "inbox": [],
+        **event_overrides,
+    }
+    harness_lambda_handler(event, None)
+
+    assert harness_client.invoke_harness.call_args.kwargs["allowedTools"] == expected_allowed_tools
 
 
 def test_harness_bridge_orders_retry_prompt_states_the_rejection_reason(

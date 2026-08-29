@@ -161,12 +161,18 @@ Validation rules (JSON Schema, `config/game-config.schema.json`):
 |---|---|---|
 | `GAME#<gameId>` | `FRAME#00001` ... `FRAME#NNNNN` | `type`, `phase` (e.g. `1901-SPRING-NEGOTIATION-R2`), `timestamp`, `payload` |
 
-`type` ∈ `MESSAGE`, `ORDER_SUBMITTED`, `RESOLUTION`, `NARRATION`, `BOARD_STATE`, `DEGRADED_EVENT`, `GUARDRAIL_INTERVENTION`, `BUDGET_STOPPED`, `ABORTED`, `ELIMINATION`, `GAME_END`.
+`type` ∈ `MESSAGE`, `NEGOTIATION_READY`, `ORDER_SUBMITTED`, `RESOLUTION`, `NARRATION`, `BOARD_STATE`, `DEGRADED_EVENT`, `GUARDRAIL_INTERVENTION`, `BUDGET_STOPPED`, `ABORTED`, `ELIMINATION`, `GAME_END`.
 
 Example payloads:
 ```json
 // MESSAGE
 { "from": "FRANCE", "to": "ENGLAND", "body": "..." }   // to: "PUBLIC" for press
+
+// NEGOTIATION_READY
+{ "power": "FRANCE", "via": "end_negotiation" | "submit_orders" }
+// Written by orchestration/negotiation_writer.py whenever a power signals it's done
+// negotiating for the round, so the Replay UI/report_game.py can show readiness explicitly
+// instead of inferring it from the absence of further messages.
 
 // DEGRADED_EVENT
 { "power": "FRANCE", "reason": "ILLEGAL_ORDER" | "MALFORMED_OUTPUT" | "TIMEOUT", "fallback": "HOLD", "stage": "NEGOTIATION" | "ORDERS" | "NARRATION" | "DIARY" | "RETREATS" | "BUILDS", "detail": "..." }

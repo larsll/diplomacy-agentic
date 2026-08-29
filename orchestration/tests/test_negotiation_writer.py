@@ -56,12 +56,14 @@ def test_negotiation_writer_persists_ordered_message_frames(monkeypatch: Any) ->
         KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("GAME#game-123")
     )["Items"]
     assert result == {"written": 2, "ready": True}
-    assert [item["SK"] for item in items] == ["FRAME#00001", "FRAME#00002"]
+    assert [item["SK"] for item in items] == ["FRAME#00001", "FRAME#00002", "FRAME#00003"]
     assert items[0]["payload"] == {
         "from": "FRANCE",
         "to": "ENGLAND",
         "body": "Let us cooperate.",
     }
+    assert items[2]["type"] == "NEGOTIATION_READY"
+    assert items[2]["payload"] == {"power": "FRANCE", "via": "submit_orders"}
 
 
 @mock_aws
@@ -114,7 +116,10 @@ def test_negotiation_writer_treats_orders_only_as_readiness(monkeypatch: Any) ->
     )
 
     assert result == {"written": 0, "ready": True}
-    assert frames_table.scan()["Items"] == []
+    items = frames_table.scan()["Items"]
+    assert len(items) == 1
+    assert items[0]["type"] == "NEGOTIATION_READY"
+    assert items[0]["payload"] == {"power": "FRANCE", "via": "submit_orders"}
 
 
 @mock_aws
@@ -138,7 +143,10 @@ def test_negotiation_writer_treats_end_negotiation_as_readiness(monkeypatch: Any
     )
 
     assert result == {"written": 0, "ready": True}
-    assert frames_table.scan()["Items"] == []
+    items = frames_table.scan()["Items"]
+    assert len(items) == 1
+    assert items[0]["type"] == "NEGOTIATION_READY"
+    assert items[0]["payload"] == {"power": "FRANCE", "via": "end_negotiation"}
 
 
 @mock_aws
@@ -165,7 +173,9 @@ def test_negotiation_writer_ignores_diary_entry_calls(monkeypatch: Any) -> None:
     )
 
     assert result == {"written": 0, "ready": True}
-    assert frames_table.scan()["Items"] == []
+    items = frames_table.scan()["Items"]
+    assert len(items) == 1
+    assert items[0]["type"] == "NEGOTIATION_READY"
 
 
 @mock_aws
