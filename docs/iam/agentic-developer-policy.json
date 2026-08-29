@@ -85,9 +85,15 @@
       "Resource": "arn:aws:states:eu-central-1:ACCOUNT_ID:execution:AiDiplomacy-*:*"
     },
     {
+      "Sid": "LogsListOnAnyLogGroup",
+      "Effect": "Allow",
+      "Action": ["logs:DescribeLogGroups", "logs:DescribeLogStreams"],
+      "Resource": "*"
+    },
+    {
       "Sid": "LogsReadOnOurLogGroups",
       "Effect": "Allow",
-      "Action": "logs:*",
+      "Action": ["logs:GetLogEvents", "logs:FilterLogEvents", "logs:GetLogRecord", "logs:GetQueryResults", "logs:StartQuery", "logs:StopQuery"],
       "Resource": "arn:aws:logs:eu-central-1:ACCOUNT_ID:log-group:*",
       "Condition": {
         "StringEquals": { "aws:ResourceTag/Application": "ai-diplomacy" }
