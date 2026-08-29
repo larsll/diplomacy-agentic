@@ -5,8 +5,8 @@
     "ENGLAND": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
     "FRANCE": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
     "GERMANY": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
-    "ITALY": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
-    "RUSSIA": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
+    "ITALY": {"provider": "bedrock", "modelId": "global.xai.grok-4.6", "promptOverride": null},
+    "RUSSIA": {"provider": "bedrock", "modelId": "global.xai.grok-4.6", "promptOverride": null},
     "TURKEY": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null}
   },
   "timing": {

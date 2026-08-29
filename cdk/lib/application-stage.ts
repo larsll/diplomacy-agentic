@@ -47,7 +47,6 @@ export class AiDiplomacyStage extends Stage {
       framesTable: dataStack.framesTable,
       gamesTable: dataStack.gamesTable,
       harnessArns: agentStack.harnessArns,
-      harnessModelIds: agentStack.harnessModelIds,
       harnessBridge: agentStack.harnessBridge,
       narratorHarnessArn: agentStack.narratorHarnessArn,
     });

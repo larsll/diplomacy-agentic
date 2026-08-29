@@ -258,7 +258,18 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
           },
         },
       },
-      7,
+      5,
+    );
+    template.resourcePropertiesCountIs(
+      "AWS::BedrockAgentCore::Harness",
+      {
+        Model: {
+          BedrockModelConfig: {
+            ModelId: "global.xai.grok-4.6",
+          },
+        },
+      },
+      2,
     );
   });
 
@@ -364,7 +375,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
           Match.arrayWith([
             Match.stringLikeRegexp(".*InitializeBoard.*\\$\\.gameState.*"),
             Match.stringLikeRegexp('.*"action":"initialize".*WriteInitialBoardState.*'),
-            Match.stringLikeRegexp(".*BOARD_STATE.*PrepareNegotiation.*AUSTRIA.*"),
+            Match.stringLikeRegexp(".*BOARD_STATE.*ComputeHarnessModels.*AUSTRIA.*"),
             ...["ENGLAND", "FRANCE", "GERMANY", "ITALY", "RUSSIA", "TURKEY"].map((power) =>
               Match.stringLikeRegexp(`.*"power":"${power}".*`),
             ),

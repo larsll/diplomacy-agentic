@@ -29,6 +29,50 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 
 ## Recent sessions (full detail)
 
+### 2026-08-30 — CDK model-override context param; deployed Grok to Russia/Italy; fixed stale-Orchestration modelId bug at the root
+
+- Added `agentModelId` / `agentModelId:<POWER>` CDK context override in `agent-stack.ts`
+  (`resolveModelId`) so a single power's model can be overridden at synth time for
+  testing without editing `config/default-game-config.json`. Verified via `cdk synth -c`.
+- Set RUSSIA/ITALY to `global.xai.grok-4.6` in `config/default-game-config.json`, deployed to
+  `dev/Agent` + `dev/Data`. Clarified for the record: this JSON file is read at synth time in two
+  places — `agent-stack.ts` (bakes Harness `ModelId` + IAM policy ARNs) and `data-stack.ts`
+  (publishes the SSM `/ai-diplomacy/<stage>/default-game-config` parameter that `create_game.py`/
+  `game_config.py` validate runtime requests against) — editing the JSON alone does nothing until
+  `cdk deploy` runs for both.
+- **Production bug found and root-caused**: execution `b2165f7a-...` failed with
+  `AccessDeniedException` — RUSSIA's harness role denied `bedrock:InvokeModelWithResponseStream` on
+  the Claude inference-profile ARN. Cause: `orchestration-stack.ts`'s old `PrepareNegotiation` Pass
+  state baked `props.harnessModelIds[power]` — a value frozen in the Step Functions
+  `DefinitionString` at whatever point `dev/Orchestration` was *last deployed* — so after
+  `dev/Agent`/`dev/Data` picked up Grok for Russia/Italy but `dev/Orchestration` didn't, the state
+  machine kept injecting the stale `eu.anthropic.claude-sonnet-5` modelId into RUSSIA's harness
+  invocation payload while RUSSIA's (freshly updated) IAM policy only allowed Grok. Confirmed via
+  `cdk diff dev/Orchestration`. Immediate fix: `cdk deploy dev/Orchestration`.
+- **Structural fix (root cause elimination)**: removed the `harnessModelIds` CDK-stack-to-stack
+  prop entirely (`orchestration-stack.ts`, `application-stage.ts`). The Step Functions definition
+  now sources `modelId` at *runtime* from the already-validated game config
+  (`$.config.powers.<POWER>.modelId`) instead of a value frozen at CDK synth time, via a two-Pass-
+  state pattern (`ComputeHarnessModels` builds the per-power `{power, harnessArn, modelId}` array
+  as a nested field since ASL `Parameters` must be a top-level JSON object, not a bare array; a
+  second `PrepareNegotiation` Pass then uses `InputPath`/`ResultPath` with no `Parameters` to
+  relocate that nested array to `$.harnesses`). This permanently removes the class of bug above —
+  Agent stack and Orchestration stack can now be redeployed independently and never disagree on
+  which model a power uses. Note: the per-call `modelId` override into `InvokeHarness` still exists
+  and is still needed (unrelated reason — the `AWS::BedrockAgentCore::Harness` CFN resource has no
+  `thinking`/`additionalModelRequestFields` property, so those must be attached at invoke time).
+- Validation: `tsc --noEmit` clean; updated 2 stale CDK jest assertions unrelated to this session's
+  code changes but exposed by it (one asserted 7/7 powers on `eu.anthropic.claude-sonnet-5`, stale
+  since the Grok change above; one regexp asserted `PrepareNegotiation` immediately followed
+  `BOARD_STATE`/`AUSTRIA` in the same `Fn::Join` string chunk, now `ComputeHarnessModels` is there
+  instead since `PrepareNegotiation`'s JSON falls in a later chunk after the per-power
+  `Fn::ImportValue` interruptions) — 16/16 CDK jest pass; `eslint` clean. Deployed
+  `dev/Orchestration`; `cdk diff` confirmed the baked literal `modelId` strings were replaced by
+  `"modelId.$":"$.config.powers.<POWER>.modelId"` JSONPath references.
+- Not done this session: `demo` stage untouched (no deploys there); full Python suite
+  (`pytest engine/ agents/ api/ config/ orchestration/`) not re-run (no Python files changed this
+  session).
+
 ### 2026-08-29 — `allowedTools` regression: broke 100% of Harness tool calls, reverted same day
 
 - Implemented and deployed a per-phase `allowedTools` restriction (`agents/harness_bridge.py`'s

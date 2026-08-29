@@ -66,6 +66,14 @@ export class AgentStack extends StageStack {
       readFileSync(`${__dirname}/../../agents/schema/actions.json`, "utf8"),
     ) as HarnessAction[];
     const stageLabel = props.stageName === "dev" ? "Dev" : "Demo";
+    // Context override for testing a model without editing default-game-config.json, e.g.:
+    //   cdk deploy dev/Agent -c agentModelId=eu.google.gemma-4-26b-a4b-v1:0
+    //   cdk deploy dev/Agent -c agentModelId:FRANCE=eu.google.gemma-4-26b-a4b-v1:0
+    // Per-power keys take precedence over the blanket "agentModelId" key.
+    const resolveModelId = (power: string, configuredModelId: string): string =>
+      (this.node.tryGetContext(`agentModelId:${power}`) as string | undefined) ??
+      (this.node.tryGetContext("agentModelId") as string | undefined) ??
+      configuredModelId;
     const bedrockModelResources = (modelId: string): string[] => {
       const foundationModelArn = (id: string, region: string): string =>
         `arn:${Stack.of(this).partition}:bedrock:${region}::foundation-model/${id}`;
@@ -93,13 +101,14 @@ export class AgentStack extends StageStack {
     const harnessResources: CfnResource[] = [];
     for (const power of POWERS) {
       const powerConfig = deploymentConfig.powers[power];
+      const modelId = resolveModelId(power, powerConfig.modelId);
       const harnessRole = new iam.Role(this, `${power}HarnessRole`, {
         assumedBy: new iam.ServicePrincipal("bedrock-agentcore.amazonaws.com"),
       });
       harnessRole.addToPolicy(
         new iam.PolicyStatement({
           actions: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
-          resources: bedrockModelResources(powerConfig.modelId),
+          resources: bedrockModelResources(modelId),
         }),
       );
       harnessRole.addToPolicy(
@@ -154,7 +163,7 @@ export class AgentStack extends StageStack {
           ExecutionRoleArn: harnessRole.roleArn,
           Model: {
             BedrockModelConfig: {
-              ModelId: powerConfig.modelId,
+              ModelId: modelId,
             },
           },
           SystemPrompt: [
@@ -190,7 +199,7 @@ export class AgentStack extends StageStack {
       });
       harness.addResourceDependency(memory);
       this.harnessArns[power] = harness.getAtt("Arn").toString();
-      this.harnessModelIds[power] = powerConfig.modelId;
+      this.harnessModelIds[power] = modelId;
       harnessResources.push(harness);
     }
 

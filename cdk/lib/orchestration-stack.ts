@@ -13,7 +13,6 @@ export interface OrchestrationStackProps extends StageStackProps {
   readonly framesTable: dynamodb.ITable;
   readonly gamesTable: dynamodb.ITable;
   readonly harnessArns: Readonly<Record<string, string>>;
-  readonly harnessModelIds: Readonly<Record<string, string>>;
   readonly harnessBridge: lambda.IFunction;
   readonly narratorHarnessArn: string;
 }
@@ -93,14 +92,22 @@ export class OrchestrationStack extends StageStack {
       payloadResponseOnly: true,
       resultPath: sfn.JsonPath.DISCARD,
     });
-    const prepareNegotiation = new sfn.Pass(this, "PrepareNegotiation", {
-      result: sfn.Result.fromArray(
-        Object.entries(props.harnessArns).map(([power, harnessArn]) => ({
+    // modelId is read from the game's own resolved config (not a value baked in at CDK synth
+    // time) so that changing a power's model only requires redeploying Agent/Data, never
+    // Orchestration too — each power name is still known at synth, so the JSONPath per entry
+    // below is a static literal, not a runtime-computed key lookup.
+    const computeHarnessModels = new sfn.Pass(this, "ComputeHarnessModels", {
+      parameters: {
+        harnesses: Object.entries(props.harnessArns).map(([power, harnessArn]) => ({
           power,
           harnessArn,
-          modelId: props.harnessModelIds[power],
+          "modelId.$": `$.config.powers.${power}.modelId`,
         })),
-      ),
+      },
+      resultPath: "$.harnessModels",
+    });
+    const prepareNegotiation = new sfn.Pass(this, "PrepareNegotiation", {
+      inputPath: "$.harnessModels.harnesses",
       resultPath: "$.harnesses",
     });
     const initializeTurnState = new sfn.Pass(this, "InitializeTurnState", {
@@ -1220,6 +1227,7 @@ export class OrchestrationStack extends StageStack {
       definitionBody: sfn.DefinitionBody.fromChainable(
         initializeBoard
           .next(writeInitialBoardState)
+          .next(computeHarnessModels)
           .next(prepareNegotiation)
           .next(initializeTurnState)
           .next(initializeNarrative)

@@ -213,6 +213,45 @@ def test_harness_bridge_passes_thinking_config_when_model_id_given(
     }
 
 
+def test_harness_bridge_omits_additional_params_for_model_without_catalog_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": [
+            {
+                "contentBlockStart": {
+                    "contentBlockIndex": 0,
+                    "start": {"toolUse": {"toolUseId": "tool-1", "name": "submit_orders"}},
+                }
+            },
+            {
+                "contentBlockDelta": {
+                    "contentBlockIndex": 0,
+                    "delta": {"toolUse": {"input": '{"orders":[]}'}},
+                }
+            },
+        ]
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+
+    harness_lambda_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/germany",
+            "gameId": "game-123",
+            "power": "GERMANY",
+            "modelId": "eu.amazon.nova-pro-v1:0",
+            "phase": "orders",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+        },
+        None,
+    )
+
+    assert harness_client.invoke_harness.call_args.kwargs["model"] == {
+        "bedrockModelConfig": {"modelId": "eu.amazon.nova-pro-v1:0"}
+    }
+
+
 def test_harness_bridge_surfaces_submit_orders_call(monkeypatch: pytest.MonkeyPatch) -> None:
     harness_client = Mock()
     harness_client.invoke_harness.return_value = {

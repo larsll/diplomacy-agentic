@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 import boto3
@@ -14,6 +16,14 @@ from agents.adapter_types import (
     AgentTimeoutError,
     BedrockThrottlingError,
 )
+
+_MODEL_CATALOG_PATH = Path(__file__).parent.parent / "config" / "model-catalog.json"
+
+
+@lru_cache(maxsize=1)
+def _model_catalog_by_id() -> Mapping[str, Mapping[str, Any]]:
+    catalog = json.loads(_MODEL_CATALOG_PATH.read_text(encoding="utf-8"))
+    return {entry["modelId"]: entry for entry in catalog}
 
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -31,17 +41,16 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     }
     model_id = event.get("modelId")
     if model_id:
-        invoke_kwargs["model"] = {
-            "bedrockModelConfig": {
-                "modelId": model_id,
-                "additionalParams": {
-                    "additionalModelRequestFields": {
-                        "thinking": {"type": "adaptive"},
-                        "output_config": {"effort": "low"},
-                    },
-                },
+        bedrock_model_config: dict[str, Any] = {"modelId": model_id}
+        # Additional inference fields (e.g. Claude's "thinking") vary per model family; look them
+        # up from the catalog rather than hardcoding one model's fields for every model.
+        catalog_entry = _model_catalog_by_id().get(model_id, {})
+        additional_model_request_fields = catalog_entry.get("additionalModelRequestFields") or {}
+        if additional_model_request_fields:
+            bedrock_model_config["additionalParams"] = {
+                "additionalModelRequestFields": additional_model_request_fields,
             }
-        }
+        invoke_kwargs["model"] = {"bedrockModelConfig": bedrock_model_config}
     try:
         response = boto3.client("bedrock-agentcore").invoke_harness(**invoke_kwargs)
     except ReadTimeoutError as error:
