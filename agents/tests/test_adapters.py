@@ -253,6 +253,37 @@ def test_harness_bridge_surfaces_submit_orders_call(monkeypatch: pytest.MonkeyPa
     assert "You must call submit_orders now with one order for every unit you control" in prompt
 
 
+def test_harness_bridge_treats_no_argument_tool_call_as_empty_object(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": [
+            {
+                "contentBlockStart": {
+                    "contentBlockIndex": 0,
+                    "start": {"toolUse": {"toolUseId": "tool-1", "name": "end_negotiation"}},
+                }
+            },
+        ]
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+
+    response = harness_lambda_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "round": 1,
+            "inbox": [],
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+        },
+        None,
+    )
+
+    assert response["toolCalls"] == [{"id": "tool-1", "name": "end_negotiation", "input": {}}]
+
+
 def test_harness_bridge_orders_retry_prompt_states_the_rejection_reason(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

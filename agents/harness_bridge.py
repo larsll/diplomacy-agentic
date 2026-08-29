@@ -264,6 +264,12 @@ def _collect_tool_calls(stream: Iterable[Mapping[str, Any]]) -> list[dict[str, A
             if tool_use and block["contentBlockIndex"] in tool_calls:
                 tool_calls[block["contentBlockIndex"]]["input"] += tool_use.get("input", "")
     return [
-        {"id": tool_call["id"], "name": tool_call["name"], "input": json.loads(tool_call["input"])}
+        {
+            "id": tool_call["id"],
+            "name": tool_call["name"],
+            # No-argument tools (e.g. end_negotiation) never receive a contentBlockDelta,
+            # leaving input as "" - treat that as an empty object rather than a parse error.
+            "input": json.loads(tool_call["input"] or "{}"),
+        }
         for _, tool_call in sorted(tool_calls.items())
     ]
