@@ -160,6 +160,14 @@ export class AgentStack extends StageStack {
               MessagesCount: 20,
             },
           },
+          Truncation: {
+            Strategy: "summarization",
+            Config: {
+              Summarization: {
+                PreserveRecentMessages: 5,
+              },
+            },
+          },
           Tools: actions.map((action) => ({
             Type: "inline_function",
             Name: action.name,
@@ -253,6 +261,14 @@ export class AgentStack extends StageStack {
           AgentCoreMemoryConfiguration: {
             Arn: memory.getAtt("MemoryArn"),
             MessagesCount: 20,
+          },
+        },
+        Truncation: {
+          Strategy: "summarization",
+          Config: {
+            Summarization: {
+              PreserveRecentMessages: 20,
+            },
           },
         },
         Tools: narratorActions.map((action) => ({

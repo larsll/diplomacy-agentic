@@ -210,9 +210,17 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
           MessagesCount: 20,
         },
       },
+      Truncation: {
+        Strategy: "summarization",
+        Config: {
+          Summarization: {
+            PreserveRecentMessages: 5,
+          },
+        },
+      },
       Model: {
         BedrockModelConfig: {
-          ModelId: "eu.amazon.nova-pro-v1:0",
+          ModelId: "global.anthropic.claude-haiku-4-5-20251001-v1:0",
         },
       },
       Tools: Match.arrayWith([
@@ -246,11 +254,11 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
       {
         Model: {
           BedrockModelConfig: {
-            ModelId: "eu.amazon.nova-pro-v1:0",
+            ModelId: "global.anthropic.claude-haiku-4-5-20251001-v1:0",
           },
         },
       },
-      7,
+      8,
     );
   });
 
