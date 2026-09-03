@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -100,31 +101,173 @@ def negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, 
         # preceding assistant turn *within this same messages list* - it isn't tracked across
         # separate invoke_harness calls. So the assistant's toolUse turn must be replayed here
         # alongside the toolResult turn, not sent as a standalone toolResult message.
-        messages = [
-            *messages,
-            {
-                "role": "assistant",
-                "content": [
-                    {"toolUse": {"toolUseId": call["id"], "name": call["name"], "input": call["input"]}}
-                    for call in tool_calls
-                ],
-            },
-            {
-                "role": "user",
-                "content": [
-                    {
-                        "toolResult": {
-                            "toolUseId": tool_result.tool_use_id,
-                            "status": tool_result.status,
-                            "content": [{"text": tool_result.text}],
-                        }
-                    }
-                    for tool_result in result.tool_results
-                ],
-            },
-        ]
+        messages = _append_tool_result_turn(
+            messages,
+            tool_calls,
+            [
+                {
+                    "toolUseId": tool_result.tool_use_id,
+                    "status": tool_result.status,
+                    "content": [{"text": tool_result.text}],
+                }
+                for tool_result in result.tool_results
+            ],
+        )
     # Unreachable: the loop above always returns on or before the final attempt.
     raise AssertionError("negotiation_turn_handler loop exited without returning")
+
+
+def orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+    """Run one power's orders turn end-to-end: invoke, validate via the engine, persist.
+
+    Consolidates what was previously a Step Functions Map itemProcessor chain (invoke Harness,
+    extract orders, validate via the engine Lambda, write frames - retried by starting a brand
+    new, disconnected Harness invocation) into one Lambda invocation with an in-session Converse
+    toolResult correction loop, mirroring negotiation_turn_handler: a missing or illegal
+    submit_orders call is fed back to the Harness as a toolResult confirming success/failure in
+    the same session, so it can correct itself instead of starting over with no memory of why.
+    """
+    game_id = event["gameId"]
+    power = event["power"]
+    game_state = event["gameState"]
+    phase = game_state["phase"]
+    retry_limit = event["config"]["timing"]["orderRetryLimit"]
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": [{"text": _render_turn_context({**event, "phase": "orders"})}]}
+    ]
+
+    for attempt in range(retry_limit + 1):
+        try:
+            tool_calls = _invoke_once(
+                harness_arn=event["harnessArn"],
+                game_id=game_id,
+                power=power,
+                model_id=event.get("modelId"),
+                messages=messages,
+            )
+        except AgentTimeoutError:
+            return _write_orders_degraded(game_id, power, phase, "TIMEOUT")
+        except AgentMalformedOutputError as error:
+            return _write_orders_degraded(game_id, power, phase, "MALFORMED_OUTPUT", str(error))
+
+        submit_orders_call = next(
+            (call for call in tool_calls if call["name"] == "submit_orders"), None
+        )
+        if submit_orders_call is None:
+            detail = (
+                "You did not call submit_orders this turn. Call submit_orders with exactly one "
+                "order for every unit you control."
+            )
+            if attempt == retry_limit:
+                return _write_orders_degraded(game_id, power, phase, "MALFORMED_OUTPUT", detail)
+            messages = _append_tool_result_turn(
+                messages, tool_calls, _uniform_error_results(tool_calls, detail)
+            )
+            continue
+
+        orders = submit_orders_call["input"]["orders"]
+        error_detail = _validate_orders(game_state, power, orders)
+        if error_detail is None:
+            write_frames(
+                game_id,
+                [
+                    {
+                        "type": "ORDER_SUBMITTED",
+                        "phase": phase,
+                        "timestamp": datetime.now(UTC).isoformat(),
+                        "payload": {"power": power, "orders": orders},
+                    }
+                ],
+            )
+            return {"power": power, "orders": orders}
+        if attempt == retry_limit:
+            return _write_orders_degraded(game_id, power, phase, "ILLEGAL_ORDER", error_detail)
+        messages = _append_tool_result_turn(
+            messages,
+            tool_calls,
+            [
+                {
+                    "toolUseId": call["id"],
+                    "status": "error",
+                    "content": [
+                        {"text": error_detail}
+                        if call["id"] == submit_orders_call["id"]
+                        else {"text": "Not evaluated: submit_orders for this turn was rejected."}
+                    ],
+                }
+                for call in tool_calls
+            ],
+        )
+    # Unreachable: the loop above always returns on or before the final attempt.
+    raise AssertionError("orders_turn_handler loop exited without returning")
+
+
+def _uniform_error_results(tool_calls: list[dict[str, Any]], detail: str) -> list[dict[str, Any]]:
+    """Build an "error" toolResult for every call in a turn, e.g. when none was submit_orders."""
+    return [
+        {"toolUseId": call["id"], "status": "error", "content": [{"text": detail}]}
+        for call in tool_calls
+    ]
+
+
+def _append_tool_result_turn(
+    messages: list[dict[str, Any]],
+    tool_calls: list[dict[str, Any]],
+    tool_results: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Replay the assistant's toolUse turn alongside a toolResult reply for every call it made.
+
+    Converse validates toolResult/toolUse correspondence within one request's messages list, so
+    every toolUse block from a turn needs a matching toolResult, not just the one being corrected.
+    """
+    return [
+        *messages,
+        {
+            "role": "assistant",
+            "content": [
+                {"toolUse": {"toolUseId": call["id"], "name": call["name"], "input": call["input"]}}
+                for call in tool_calls
+            ],
+        },
+        {"role": "user", "content": [{"toolResult": result} for result in tool_results]},
+    ]
+
+
+def _validate_orders(game_state: Mapping[str, Any], power: str, orders: Any) -> str | None:
+    """Validate submitted orders via the engine Lambda; return an error detail, or None if legal."""
+    response = boto3.client("lambda").invoke(
+        FunctionName=os.environ["ENGINE_FUNCTION_NAME"],
+        Payload=json.dumps(
+            {"action": "validate_orders", "state": game_state, "power": power, "orders": orders}
+        ).encode("utf-8"),
+    )
+    if not response.get("FunctionError"):
+        return None
+    payload = json.loads(response["Payload"].read())
+    return str(payload.get("errorMessage") or "Submitted orders are illegal.")
+
+
+def _write_orders_degraded(
+    game_id: str, power: str, phase: str, reason: str, detail: str = ""
+) -> dict[str, Any]:
+    write_frames(
+        game_id,
+        [
+            {
+                "type": "DEGRADED_EVENT",
+                "phase": phase,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "payload": {
+                    "power": power,
+                    "reason": reason,
+                    "fallback": "HOLD",
+                    "stage": "ORDERS",
+                    "detail": detail,
+                },
+            }
+        ],
+    )
+    return {"power": power, "orders": []}
 
 
 def _write_negotiation_degraded(

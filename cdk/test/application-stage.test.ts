@@ -318,6 +318,27 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
       Runtime: "python3.14",
       Timeout: 240,
     });
+    orchestrationTemplate.hasResourceProperties("AWS::Lambda::Function", {
+      Handler: "agents.harness_bridge.orders_turn_handler",
+      Runtime: "python3.14",
+      Timeout: 240,
+      Environment: {
+        Variables: Match.objectLike({
+          ENGINE_FUNCTION_NAME: Match.anyValue(),
+        }),
+      },
+    });
+    orchestrationTemplate.hasResourceProperties("AWS::IAM::Policy", {
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          {
+            Action: "lambda:InvokeFunction",
+            Effect: "Allow",
+            Resource: Match.anyValue(),
+          },
+        ]),
+      },
+    });
     orchestrationTemplate.hasResourceProperties("AWS::IAM::Policy", {
       PolicyDocument: {
         Statement: Match.arrayWith([
@@ -375,26 +396,13 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
               ".*harnessArn.*gameId.*power.*modelId.*gameState.*round.*config.*WriteNegotiationInfraFailure.*",
             ),
             Match.stringLikeRegexp(
-              ".*TIMEOUT.*SKIP.*NEGOTIATION.*MarkNegotiationInfraFailureNotReady.*MaxConcurrency.*IncrementNegotiationRound.*States.MathAdd.*EvaluateNegotiation.*ready.*NumericGreaterThanEqualsPath.*FinishNegotiation.*OrdersPhase.*InvokeOrdersHarness.*",
+              ".*TIMEOUT.*SKIP.*NEGOTIATION.*MarkNegotiationInfraFailureNotReady.*MaxConcurrency.*IncrementNegotiationRound.*States.MathAdd.*EvaluateNegotiation.*ready.*NumericGreaterThanEqualsPath.*FinishNegotiation.*OrdersPhase.*InvokeOrdersTurn.*BedrockThrottlingError.*States.ALL.*WriteOrdersInfraFailure.*",
             ),
             Match.stringLikeRegexp(
-              ".*CheckSubmitOrdersCall.*turn\\.submitOrders.*MarkMissingSubmitOrders.*RetryOrdersHarness.*WriteOrdersTimeout.*WriteOrdersMalformed.*",
+              ".*harnessArn.*gameId.*power.*modelId.*gameState.*config.*WriteOrdersInfraFailure.*",
             ),
             Match.stringLikeRegexp(
-              ".*retryReason.*EvaluateOrderRetry.*orderRetryLimit.*RetryOrdersHarness.*IncrementOrderAttempt.*ValidateOrders.*",
-            ),
-            Match.stringLikeRegexp(
-              ".*validate_orders.*ExtractOrders.*turn\\.submitOrders.*ValidateOrders.*WriteOrderSubmitted.*",
-            ),
-            Match.stringLikeRegexp(".*ORDER_SUBMITTED.*MarkOrdersAccepted.*WriteOrdersIllegal.*"),
-            Match.stringLikeRegexp(
-              ".*ILLEGAL_ORDER.*HOLD.*MarkOrdersIllegalFallback.*WriteOrdersMalformed.*",
-            ),
-            Match.stringLikeRegexp(
-              ".*MALFORMED_OUTPUT.*HOLD.*MarkOrdersMalformedFallback.*WriteOrdersTimeout.*",
-            ),
-            Match.stringLikeRegexp(
-              ".*TIMEOUT.*HOLD.*MarkOrdersTimeoutFallback.*AdjudicateOrders.*",
+              ".*TIMEOUT.*HOLD.*ORDERS.*MarkOrdersInfraFailureFallback.*MaxConcurrency.*AdjudicateOrders.*",
             ),
             Match.stringLikeRegexp(
               ".*adjudicate_movement.*orderResults.*WriteResolutionFrames.*InvokeNarratorHarness.*",

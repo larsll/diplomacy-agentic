@@ -6,9 +6,12 @@ from botocore.exceptions import ClientError
 from agents.adapter_bedrock_runtime import invoke_agent as invoke_runtime_agent
 from agents.adapter_types import AgentMalformedOutputError, AgentResponse, BedrockThrottlingError
 from agents.handler import lambda_handler
-from agents.harness_bridge import _render_turn_context
+from agents.harness_bridge import (
+    _render_turn_context,
+    negotiation_turn_handler,
+    orders_turn_handler,
+)
 from agents.harness_bridge import lambda_handler as harness_lambda_handler
-from agents.harness_bridge import negotiation_turn_handler
 
 
 def test_adapter_forces_tool_use_and_returns_only_tool_calls() -> None:
@@ -698,3 +701,122 @@ def test_negotiation_turn_handler_replays_toolUse_turn_on_correction_retry(
     assert retry_messages[-1]["role"] == "user"
     assert retry_messages[-1]["content"][0]["toolResult"]["toolUseId"] == "tool-1"
     assert retry_messages[-1]["content"][0]["toolResult"]["status"] == "error"
+
+
+def test_orders_turn_handler_writes_order_submitted_frame_on_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": _tool_use_stream(
+            "tool-1", "submit_orders", '{"orders":[{"type":"HOLD","location":"PAR"}]}'
+        )
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    monkeypatch.setattr("agents.harness_bridge._validate_orders", Mock(return_value=None))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = orders_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"orderRetryLimit": 2}},
+        },
+        None,
+    )
+
+    assert result == {"power": "FRANCE", "orders": [{"type": "HOLD", "location": "PAR"}]}
+    frames = write_frames_mock.call_args.args[1]
+    assert frames[0]["type"] == "ORDER_SUBMITTED"
+
+
+def test_orders_turn_handler_replays_toolUse_turn_on_illegal_order_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {
+            "stream": _tool_use_stream(
+                "tool-1", "submit_orders", '{"orders":[{"type":"MOVE","location":"PAR"}]}'
+            )
+        },
+        {
+            "stream": _tool_use_stream(
+                "tool-2", "submit_orders", '{"orders":[{"type":"HOLD","location":"PAR"}]}'
+            )
+        },
+    ]
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    monkeypatch.setattr(
+        "agents.harness_bridge._validate_orders",
+        Mock(side_effect=["PAR cannot move without a destination.", None]),
+    )
+    monkeypatch.setattr("agents.harness_bridge.write_frames", Mock())
+
+    result = orders_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"orderRetryLimit": 2}},
+        },
+        None,
+    )
+
+    assert result == {"power": "FRANCE", "orders": [{"type": "HOLD", "location": "PAR"}]}
+    assert harness_client.invoke_harness.call_count == 2
+    retry_messages = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
+    # The retry must replay the assistant's original toolUse turn alongside the toolResult, or
+    # Converse rejects the toolResult as unmatched to the previous turn's toolUse blocks.
+    assert retry_messages[-2] == {
+        "role": "assistant",
+        "content": [
+            {
+                "toolUse": {
+                    "toolUseId": "tool-1",
+                    "name": "submit_orders",
+                    "input": {"orders": [{"type": "MOVE", "location": "PAR"}]},
+                }
+            }
+        ],
+    }
+    assert retry_messages[-1]["content"][0]["toolResult"]["toolUseId"] == "tool-1"
+    assert retry_messages[-1]["content"][0]["toolResult"]["status"] == "error"
+    assert (
+        retry_messages[-1]["content"][0]["toolResult"]["content"][0]["text"]
+        == "PAR cannot move without a destination."
+    )
+
+
+def test_orders_turn_handler_degrades_to_hold_after_missing_submit_orders(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": _tool_use_stream("tool-1", "diary_entry", "{}")
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = orders_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"orderRetryLimit": 0}},
+        },
+        None,
+    )
+
+    assert result == {"power": "FRANCE", "orders": []}
+    frames = write_frames_mock.call_args.args[1]
+    assert frames[0]["type"] == "DEGRADED_EVENT"
+    assert frames[0]["payload"]["reason"] == "MALFORMED_OUTPUT"
+    assert frames[0]["payload"]["fallback"] == "HOLD"
+    assert frames[0]["payload"]["stage"] == "ORDERS"

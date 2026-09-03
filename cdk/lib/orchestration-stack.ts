@@ -86,6 +86,44 @@ export class OrchestrationStack extends StageStack {
         resources: [...Object.values(props.harnessArns), props.narratorHarnessArn],
       }),
     );
+    const ordersTurn = new lambda.Function(this, "OrdersTurn", {
+      runtime: lambda.Runtime.PYTHON_3_14,
+      handler: "agents.harness_bridge.orders_turn_handler",
+      code: lambda.Code.fromAsset(`${__dirname}/../..`, {
+        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
+      }),
+      // Same pinned-boto3 layer as HarnessBridge/NegotiationTurn - the preinstalled runtime
+      // boto3/botocore predates InvokeHarness's additionalParams/apiFormat fields.
+      layers: [
+        props.bundlePythonDependencies ?? true
+          ? new PythonLayerVersion(this, "OrdersTurnDependencies", {
+              entry: join(__dirname, "../../agents/layer"),
+              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
+            })
+          : new lambda.LayerVersion(this, "OrdersTurnDependencies", {
+              code: lambda.Code.fromAsset(join(__dirname, "../../agents/layer")),
+              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
+            }),
+      ],
+      timeout: Duration.seconds(240),
+      environment: {
+        FRAMES_TABLE_NAME: props.framesTable.tableName,
+        GAMES_TABLE_NAME: props.gamesTable.tableName,
+        ENGINE_FUNCTION_NAME: props.engineFunction.functionName,
+      },
+      logGroup: new logs.LogGroup(this, "OrdersTurnLogs", {
+        retention: logs.RetentionDays.ONE_WEEK,
+      }),
+    });
+    props.framesTable.grant(ordersTurn, "dynamodb:BatchWriteItem");
+    props.gamesTable.grant(ordersTurn, "dynamodb:UpdateItem");
+    ordersTurn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["bedrock-agentcore:InvokeHarness", "bedrock-agentcore:InvokeAgentRuntime"],
+        resources: [...Object.values(props.harnessArns), props.narratorHarnessArn],
+      }),
+    );
+    props.engineFunction.grantInvoke(ordersTurn);
     const writeInitialBoardState = new sfnTasks.LambdaInvoke(this, "WriteInitialBoardState", {
       lambdaFunction: frameWriter,
       payload: sfn.TaskInput.fromObject({
@@ -246,164 +284,66 @@ export class OrchestrationStack extends StageStack {
         "gameId.$": "$.gameId",
         "gameState.$": "$.gameState",
         "config.$": "$.config",
-        attemptState: { attempt: 0 },
       },
       maxConcurrency: 7,
       resultPath: "$.orderResults",
     });
-    const buildInvokeOrdersHarness = (
-      id: string,
-      includeRetryReason: boolean,
-    ): sfnTasks.LambdaInvoke => {
-      const invoke = new sfnTasks.LambdaInvoke(this, id, {
-        lambdaFunction: props.harnessBridge,
-        payload: sfn.TaskInput.fromObject({
-          "harnessArn.$": "$.harnessArn",
-          "gameId.$": "$.gameId",
-          "power.$": "$.power",
-          "modelId.$": "$.modelId",
-          "gameState.$": "$.gameState",
-          phase: "orders",
-          ...(includeRetryReason ? { "retryReason.$": "$.error.Cause" } : {}),
-        }),
-        payloadResponseOnly: true,
-        resultPath: "$.turn",
-        taskTimeout: sfn.Timeout.at("$.config.timing.modelCallTimeoutSeconds"),
-      });
-      return invoke;
-    };
-    const invokeOrdersHarness = buildInvokeOrdersHarness("InvokeOrdersHarness", false);
-    const retryOrdersHarness = buildInvokeOrdersHarness("RetryOrdersHarness", true);
-    const hasSubmitOrdersCall = sfn.Condition.isPresent("$.turn.submitOrders");
-    const extractOrders = new sfn.Pass(this, "ExtractOrders", {
-      inputPath: "$.turn.submitOrders.input.orders",
-      resultPath: "$.orders",
-    });
-    const validateOrders = new sfnTasks.LambdaInvoke(this, "ValidateOrders", {
-      lambdaFunction: props.engineFunction,
+    // Consolidates what used to be a chained Map itemProcessor (invoke Harness, extract orders,
+    // validate via the engine Lambda, write frames - retried by starting a brand new,
+    // disconnected Harness invocation) into one Lambda invocation. The Lambda now resolves a
+    // missing/illegal submit_orders call itself via an in-session toolResult correction loop, so
+    // the model actually learns whether its call succeeded or failed instead of starting a new
+    // turn with no memory of the rejection. Only a genuine infra-level failure (Lambda/task
+    // timeout, or an unexpected uncaught error) reaches this Catch.
+    const invokeOrdersTurn = new sfnTasks.LambdaInvoke(this, "InvokeOrdersTurn", {
+      lambdaFunction: ordersTurn,
       payload: sfn.TaskInput.fromObject({
-        action: "validate_orders",
-        "state.$": "$.gameState",
+        "harnessArn.$": "$.harnessArn",
+        "gameId.$": "$.gameId",
         "power.$": "$.power",
-        "orders.$": "$.orders",
+        "modelId.$": "$.modelId",
+        "gameState.$": "$.gameState",
+        "config.$": "$.config",
       }),
       payloadResponseOnly: true,
-      resultPath: "$.validated",
+      taskTimeout: sfn.Timeout.duration(Duration.seconds(260)),
     });
-    const writeOrderSubmitted = new sfnTasks.LambdaInvoke(this, "WriteOrderSubmitted", {
+    invokeOrdersTurn.addRetry({
+      errors: ["BedrockThrottlingError"],
+      interval: Duration.seconds(2),
+      backoffRate: 2,
+      maxAttempts: 4,
+    });
+    const writeOrdersInfraFailure = new sfnTasks.LambdaInvoke(this, "WriteOrdersInfraFailure", {
       lambdaFunction: frameWriter,
       payload: sfn.TaskInput.fromObject({
         "gameId.$": "$.gameId",
         frame: {
-          type: "ORDER_SUBMITTED",
+          type: "DEGRADED_EVENT",
           "phase.$": "$.gameState.phase",
           "timestamp.$": "$$.State.EnteredTime",
           payload: {
             "power.$": "$.power",
-            "orders.$": "$.orders",
+            reason: "TIMEOUT",
+            fallback: "HOLD",
+            stage: "ORDERS",
+            "detail.$": "$.error.Cause",
           },
         },
       }),
       payloadResponseOnly: true,
-      resultPath: sfn.JsonPath.DISCARD,
+      resultPath: "$.infraFailureFrame",
     });
-    const markOrdersAccepted = new sfn.Pass(this, "MarkOrdersAccepted", {
-      parameters: {
-        "power.$": "$.power",
-        "orders.$": "$.orders",
-      },
+    const markOrdersInfraFailureFallback = new sfn.Pass(this, "MarkOrdersInfraFailureFallback", {
+      parameters: { "power.$": "$.power", orders: [] },
     });
-    const degradedOrdersFrameWriter = (id: string, reason: string): sfnTasks.LambdaInvoke =>
-      new sfnTasks.LambdaInvoke(this, id, {
-        lambdaFunction: frameWriter,
-        payload: sfn.TaskInput.fromObject({
-          "gameId.$": "$.gameId",
-          frame: {
-            type: "DEGRADED_EVENT",
-            "phase.$": "$.gameState.phase",
-            "timestamp.$": "$$.State.EnteredTime",
-            payload: {
-              "power.$": "$.power",
-              reason,
-              fallback: "HOLD",
-              stage: "ORDERS",
-              "detail.$": "$.error.Cause",
-            },
-          },
-        }),
-        payloadResponseOnly: true,
-        resultPath: sfn.JsonPath.DISCARD,
-      });
-    const markOrdersFallbackHold = (id: string): sfn.Pass =>
-      new sfn.Pass(this, id, { parameters: { "power.$": "$.power", orders: [] } });
-    const writeOrdersTimeout = degradedOrdersFrameWriter("WriteOrdersTimeout", "TIMEOUT");
-    const writeOrdersMalformed = degradedOrdersFrameWriter(
-      "WriteOrdersMalformed",
-      "MALFORMED_OUTPUT",
-    );
-    const writeOrdersIllegal = degradedOrdersFrameWriter("WriteOrdersIllegal", "ILLEGAL_ORDER");
-    writeOrdersTimeout.next(markOrdersFallbackHold("MarkOrdersTimeoutFallback"));
-    writeOrdersMalformed.next(markOrdersFallbackHold("MarkOrdersMalformedFallback"));
-    writeOrdersIllegal.next(markOrdersFallbackHold("MarkOrdersIllegalFallback"));
-    invokeOrdersHarness.addCatch(writeOrdersTimeout, {
-      errors: ["States.Timeout", "Sandbox.Timedout", "AgentTimeoutError"],
+    writeOrdersInfraFailure.next(markOrdersInfraFailureFallback);
+    invokeOrdersTurn.addCatch(writeOrdersInfraFailure, {
+      errors: ["States.ALL"],
       resultPath: "$.error",
     });
-    invokeOrdersHarness.addCatch(writeOrdersMalformed, {
-      errors: ["AgentMalformedOutputError"],
-      resultPath: "$.error",
-    });
-    retryOrdersHarness.addCatch(writeOrdersTimeout, {
-      errors: ["States.Timeout", "Sandbox.Timedout", "AgentTimeoutError"],
-      resultPath: "$.error",
-    });
-    retryOrdersHarness.addCatch(writeOrdersMalformed, {
-      errors: ["AgentMalformedOutputError"],
-      resultPath: "$.error",
-    });
-    const markMissingSubmitOrders = new sfn.Pass(this, "MarkMissingSubmitOrders", {
-      parameters: {
-        Error: "MissingSubmitOrders",
-        Cause:
-          "You did not call submit_orders this turn. Call submit_orders with exactly one " +
-          "order for every unit you control.",
-      },
-      resultPath: "$.error",
-    });
-    const checkSubmitOrdersCall = new sfn.Choice(this, "CheckSubmitOrdersCall")
-      .when(hasSubmitOrdersCall, extractOrders)
-      .otherwise(markMissingSubmitOrders);
-    const incrementOrderAttempt = new sfn.Pass(this, "IncrementOrderAttempt", {
-      parameters: { "attempt.$": "States.MathAdd($.attemptState.attempt, 1)" },
-      resultPath: "$.attemptState",
-    });
-    const chooseOrdersFallback = new sfn.Choice(this, "ChooseOrdersFallback")
-      .when(
-        sfn.Condition.stringEquals("$.error.Error", "MissingSubmitOrders"),
-        writeOrdersMalformed,
-      )
-      .otherwise(writeOrdersIllegal);
-    const evaluateOrderRetry = new sfn.Choice(this, "EvaluateOrderRetry")
-      .when(
-        sfn.Condition.numberLessThanEqualsJsonPath(
-          "$.attemptState.attempt",
-          "$.config.timing.orderRetryLimit",
-        ),
-        retryOrdersHarness,
-      )
-      .otherwise(chooseOrdersFallback);
-    validateOrders.addCatch(incrementOrderAttempt, {
-      errors: ["IllegalOrderError"],
-      resultPath: "$.error",
-    });
-    incrementOrderAttempt.next(evaluateOrderRetry);
-    markMissingSubmitOrders.next(incrementOrderAttempt);
-    extractOrders.next(validateOrders);
-    validateOrders.next(writeOrderSubmitted).next(markOrdersAccepted);
-    retryOrdersHarness.next(checkSubmitOrdersCall);
-    ordersPhase.itemProcessor(invokeOrdersHarness.next(checkSubmitOrdersCall));
-    const adjudicateOrders = new sfnTasks.LambdaInvoke(this, "AdjudicateOrders", {
-      lambdaFunction: props.engineFunction,
+    ordersPhase.itemProcessor(invokeOrdersTurn);
+    const adjudicateOrders = new sfnTasks.LambdaInvoke(this, "AdjudicateOrders", {  lambdaFunction: props.engineFunction,
       payload: sfn.TaskInput.fromObject({
         action: "adjudicate_movement",
         "state.$": "$.gameState",
@@ -615,6 +555,10 @@ export class OrchestrationStack extends StageStack {
       payloadResponseOnly: true,
       resultPath: "$.retreatSelection",
     });
+    // Shared by the retreats/builds Map itemProcessors below, which still use the older
+    // per-Task chained pattern (only the orders and negotiation flows have been consolidated
+    // into single Lambdas so far).
+    const hasSubmitOrdersCall = sfn.Condition.isPresent("$.turn.submitOrders");
     const retreatsPhase = new sfn.Map(this, "RetreatsPhase", {
       itemsPath: "$.retreatSelection.items",
       itemSelector: {
