@@ -103,7 +103,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
     template.hasResourceProperties("AWS::Lambda::Function", {
       Handler: "agents.harness_bridge.lambda_handler",
       Runtime: "python3.14",
-      Timeout: 30,
+      Timeout: 240,
     });
     template.hasResourceProperties("AWS::IAM::Policy", {
       PolicyDocument: {
@@ -235,10 +235,10 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
         },
         {
           Type: "inline_function",
-          Name: "send_message",
+          Name: "send_messages",
           Config: {
             InlineFunction: Match.objectLike({
-              Description: "Send one private or public negotiation message.",
+              Description: "Send one or more private or public negotiation messages in a single call. The 'messages' array must contain at least one message.",
             }),
           },
         },
@@ -258,18 +258,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
           },
         },
       },
-      5,
-    );
-    template.resourcePropertiesCountIs(
-      "AWS::BedrockAgentCore::Harness",
-      {
-        Model: {
-          BedrockModelConfig: {
-            ModelId: "global.xai.grok-4.6",
-          },
-        },
-      },
-      2,
+      7,
     );
   });
 
@@ -325,20 +314,20 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
       Timeout: 30,
     });
     orchestrationTemplate.hasResourceProperties("AWS::Lambda::Function", {
-      Handler: "orchestration.negotiation_writer.lambda_handler",
+      Handler: "agents.harness_bridge.negotiation_turn_handler",
       Runtime: "python3.14",
-      Timeout: 30,
-    });
-    orchestrationTemplate.hasResourceProperties("AWS::Lambda::Function", {
-      Handler: "orchestration.negotiation_context.lambda_handler",
-      Runtime: "python3.14",
-      Timeout: 30,
+      Timeout: 240,
     });
     orchestrationTemplate.hasResourceProperties("AWS::IAM::Policy", {
       PolicyDocument: {
         Statement: Match.arrayWith([
           {
-            Action: "dynamodb:Query",
+            Action: ["dynamodb:Query", "dynamodb:BatchWriteItem"],
+            Effect: "Allow",
+            Resource: Match.anyValue(),
+          },
+          {
+            Action: "dynamodb:UpdateItem",
             Effect: "Allow",
             Resource: Match.anyValue(),
           },
@@ -380,20 +369,13 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
               Match.stringLikeRegexp(`.*"power":"${power}".*`),
             ),
             Match.stringLikeRegexp(
-              ".*InitializeTurnState.*InitializeNegotiationRound.*NegotiationTurns.*IncrementTurn.*States\\.MathAdd\\(\\$\\.turnState\\.turn, 1\\).*InitializeNegotiationRound.*NegotiationTurns.*LoadNegotiationContext.*",
+              ".*InitializeTurnState.*InitializeNegotiationRound.*NegotiationTurns.*IncrementTurn.*States\\.MathAdd\\(\\$\\.turnState\\.turn, 1\\).*InitializeNegotiationRound.*NegotiationTurns.*InvokeNegotiationTurn.*BedrockThrottlingError.*MaxAttempts.*States.ALL.*WriteNegotiationInfraFailure.*",
             ),
             Match.stringLikeRegexp(
-              ".*gameId.*power.*InvokeHarness.*BedrockThrottlingError.*States.Timeout.*MaxAttempts.*AgentTimeoutError.*AgentMalformedOutputError.*TimeoutSecondsPath.*ResultPath.*",
-            ),
-            Match.stringLikeRegexp(".*round.*inbox.*WriteNegotiationMessages.*States.TaskFailed.*"),
-            Match.stringLikeRegexp(
-              ".*maxMessagesPerAgentPerRound.*turn\.toolCalls.*WriteNegotiationMalformed.*",
+              ".*harnessArn.*gameId.*power.*modelId.*gameState.*round.*config.*WriteNegotiationInfraFailure.*",
             ),
             Match.stringLikeRegexp(
-              ".*MALFORMED_OUTPUT.*MarkMalformedNotReady.*WriteNegotiationTimeout.*",
-            ),
-            Match.stringLikeRegexp(
-              ".*TIMEOUT.*MarkTimeoutNotReady.*MaxConcurrency.*IncrementNegotiationRound.*States.MathAdd.*EvaluateNegotiation.*ready.*NumericGreaterThanEqualsPath.*FinishNegotiation.*OrdersPhase.*InvokeOrdersHarness.*",
+              ".*TIMEOUT.*SKIP.*NEGOTIATION.*MarkNegotiationInfraFailureNotReady.*MaxConcurrency.*IncrementNegotiationRound.*States.MathAdd.*EvaluateNegotiation.*ready.*NumericGreaterThanEqualsPath.*FinishNegotiation.*OrdersPhase.*InvokeOrdersHarness.*",
             ),
             Match.stringLikeRegexp(
               ".*CheckSubmitOrdersCall.*turn\\.submitOrders.*MarkMissingSubmitOrders.*RetryOrdersHarness.*WriteOrdersTimeout.*WriteOrdersMalformed.*",

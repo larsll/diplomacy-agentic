@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:local": "VITE_API_BASE_URL=http://localhost:8000 vite",
+    "dev:local": "VITE_API_BASE_URL=http://localhost:8000 vite --host",
     "dev:local-api": "cd .. && .venv/bin/python -m scripts.local_api_server --stage dev",
     "build": "tsc -b && vite build",
     "lint": "eslint .",

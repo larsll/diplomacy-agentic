@@ -134,7 +134,7 @@ ai-diplomacy/
     "maxNegotiationRounds": 4,
     "maxMessagesPerAgentPerRound": 8,
     "orderRetryLimit": 2,
-    "modelCallTimeoutSeconds": 30,
+    "modelCallTimeoutSeconds": 90,
     "negotiateOnRetreatsAndBuilds": false
   },
   "budget": {
@@ -327,6 +327,37 @@ StartGame (init board via pydip, write initial BOARD_STATE frame)
       → CheckSpend: read running totalSpendUsd from Games table → Choice: over $.budget.maxSpendUsd → BUDGET_STOPPED frame + end execution
       → CheckWinCondition: a power controls 18+ of 34 supply centers (SOLO_VICTORY), OR only one power still holds any supply centers after eliminations (LAST_POWER_STANDING), OR the configurable max-turn cutoff is reached with no outright winner (TURN_LIMIT — the power(s) tied for the most supply centers win; ties are a joint/draw result) → GAME_END frame with `reason`, `winners`, and the full final `standings`. **Implemented** (Milestone 6): after each Winter Adjustments phase (the only point supply-center ownership changes), `SelectActivePowers` (`engine/adjudicator.py`) drops any power now holding zero supply centers from `$.harnesses` for every later phase this game (negotiation, orders, diary — narrator is unaffected, since it never targets a specific power) and writes an `ELIMINATION` frame; if that leaves exactly one power, `CheckWinCondition` ends the game immediately as `LAST_POWER_STANDING` rather than waiting for the turn limit. `ComputeStandings` ranks all seven original powers by final supply-center count for the `GAME_END` frame regardless of which condition ended the game.
 ```
+
+### 7.0 Decision (2026-09-03): chained per-phase executions replace the single-execution loop above
+
+**Superseded:** the "Loop over phases... until game-end condition" single-execution model described
+above. Live `dev` games confirmed X-Ray traces reaching several thousand spans per execution —
+unusable for debugging a specific phase. Root cause: one Step Functions execution accumulating
+every state transition across every negotiation round, every power, every phase, for the entire
+game (`maxGameTurns` years).
+
+**New decision:** each **phase** of a turn is its own Step Functions execution, chained via a
+`states:startExecution` task at the end of one phase's execution instead of an in-execution
+`.next()` transition. Phase boundaries (matching the existing Choice-state cut points in
+`orchestration-stack.ts`): `NEGOTIATION` (the full internal multi-round Map stays one execution —
+its own span count is bounded by `maxNegotiationRounds`, no further splitting needed) → `ORDERS` →
+`RESOLUTION_NARRATION` (adjudicate + narrator) → `RETREATS` (conditional) → `BUILDS` (conditional,
+Winter only) → `DIARY` → win-condition check, which either starts the next year's `NEGOTIATION`
+execution or writes `GAME_END` and stops the chain.
+
+- **Execution input carries only `gameId`, `phase`, `year`, `season`** (per-power model/harness
+  identity is deterministic from `gameId`'s resolved config, not passed) — everything else
+  (`gameState`, `harnesses` active-power list, `turnState.turn`, `narrativeSummary`) is read from
+  and written back to the `Games` table's `META` item, not threaded through execution input. This
+  is what actually shrinks each trace, not just the execution boundary itself.
+- Each phase-boundary Lambda that currently reads `$.gameState`/`$.harnesses` etc. from state input
+  gains a DynamoDB read at the top of the execution instead; each phase-boundary write (resolution
+  frames, eliminations, narrative summary) gains a corresponding `Games` table update.
+- `keep per-power Harnesses` — reconfirmed 2026-09-03. AgentCore Memory and per-power IAM scoping
+  (§6) are unaffected by this change; only the Step Functions execution model changes.
+- Not yet implemented — this is a recorded decision pending the `orchestration-stack.ts` rewrite.
+  Rewrite proceeds phase-by-phase (start with `NEGOTIATION`→`ORDERS` boundary) so each cut is
+  jest/synth/smoke-tested independently rather than as one large untestable change.
 
 ### 7.1 Throttling vs. degradation — two different failure classes, handled at two different layers
 

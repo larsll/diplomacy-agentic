@@ -39,14 +39,16 @@ def test_negotiation_writer_persists_ordered_message_frames(monkeypatch: Any) ->
             "maxMessages": 3,
             "toolCalls": [
                 {
-                    "name": "send_message",
-                    "input": {"to": "ENGLAND", "body": "Let us cooperate."},
+                    "id": "tool-1",
+                    "name": "send_messages",
+                    "input": {
+                        "messages": [
+                            {"to": "ENGLAND", "body": "Let us cooperate."},
+                            {"to": "PUBLIC", "body": "France seeks peace."},
+                        ]
+                    },
                 },
-                {
-                    "name": "send_message",
-                    "input": {"to": "PUBLIC", "body": "France seeks peace."},
-                },
-                {"name": "submit_orders", "input": {"orders": ["A PAR - BUR"]}},
+                {"id": "tool-2", "name": "submit_orders", "input": {"orders": ["A PAR - BUR"]}},
             ],
         },
         None,
@@ -82,7 +84,11 @@ def test_negotiation_writer_normalizes_all_recipient_to_public(monkeypatch: Any)
             "timestamp": "2026-08-27T00:00:00Z",
             "maxMessages": 3,
             "toolCalls": [
-                {"name": "send_message", "input": {"to": "ALL", "body": "Peace for all."}},
+                {
+                    "id": "tool-1",
+                    "name": "send_messages",
+                    "input": {"messages": [{"to": "ALL", "body": "Peace for all."}]},
+                },
             ],
         },
         None,
@@ -110,7 +116,9 @@ def test_negotiation_writer_treats_orders_only_as_readiness(monkeypatch: Any) ->
             "phase": "1901-SPRING-NEGOTIATION-R1",
             "timestamp": "2026-08-27T00:00:00Z",
             "maxMessages": 8,
-            "toolCalls": [{"name": "submit_orders", "input": {"orders": ["A PAR - BUR"]}}],
+            "toolCalls": [
+                {"id": "tool-1", "name": "submit_orders", "input": {"orders": ["A PAR - BUR"]}}
+            ],
         },
         None,
     )
@@ -137,7 +145,7 @@ def test_negotiation_writer_treats_end_negotiation_as_readiness(monkeypatch: Any
             "phase": "1901-SPRING-NEGOTIATION-R1",
             "timestamp": "2026-08-27T00:00:00Z",
             "maxMessages": 8,
-            "toolCalls": [{"name": "end_negotiation", "input": {}}],
+            "toolCalls": [{"id": "tool-1", "name": "end_negotiation", "input": {}}],
         },
         None,
     )
@@ -165,8 +173,8 @@ def test_negotiation_writer_ignores_diary_entry_calls(monkeypatch: Any) -> None:
             "timestamp": "2026-08-27T00:00:00Z",
             "maxMessages": 8,
             "toolCalls": [
-                {"name": "diary_entry", "input": {"summary": "s", "plan": "p"}},
-                {"name": "submit_orders", "input": {"orders": []}},
+                {"id": "tool-1", "name": "diary_entry", "input": {"summary": "s", "plan": "p"}},
+                {"id": "tool-2", "name": "submit_orders", "input": {"orders": []}},
             ],
         },
         None,
@@ -186,7 +194,7 @@ def test_negotiation_writer_rejects_invalid_recipient(monkeypatch: Any) -> None:
     monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
     monkeypatch.setenv("GAMES_TABLE_NAME", "games")
 
-    with pytest.raises(ValueError, match="Invalid message recipient"):
+    with pytest.raises(ValueError, match="invalid recipient"):
         lambda_handler(
             {
                 "gameId": "game-123",
@@ -196,13 +204,40 @@ def test_negotiation_writer_rejects_invalid_recipient(monkeypatch: Any) -> None:
                 "maxMessages": 3,
                 "toolCalls": [
                     {
-                        "name": "send_message",
-                        "input": {"to": "ENGLAND", "body": "Let us cooperate."},
+                        "id": "tool-1",
+                        "name": "send_messages",
+                        "input": {
+                            "messages": [
+                                {"to": "ENGLAND", "body": "Let us cooperate."},
+                                {"to": "FRANCE", "body": "Hello"},
+                            ]
+                        },
                     },
-                    {"name": "send_message", "input": {"to": "FRANCE", "body": "Hello"}},
                 ],
             },
             None,
         )
 
     assert frames_table.scan()["Items"] == []
+
+
+@mock_aws
+def test_negotiation_writer_rejects_unknown_tool_call(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    _create_table(dynamodb, "frames")
+    _create_table(dynamodb, "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+
+    with pytest.raises(ValueError, match="Unknown tool"):
+        lambda_handler(
+            {
+                "gameId": "game-123",
+                "power": "FRANCE",
+                "phase": "1901-SPRING-NEGOTIATION-R1",
+                "timestamp": "2026-08-27T00:00:00Z",
+                "maxMessages": 3,
+                "toolCalls": [{"id": "tool-1", "name": "file_operations", "input": {}}],
+            },
+            None,
+        )

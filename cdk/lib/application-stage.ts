@@ -43,6 +43,7 @@ export class AiDiplomacyStage extends Stage {
       env: props.env,
       stackName: `AiDiplomacy-Orchestration-${props.stageName}`,
       stageName: props.stageName,
+      bundlePythonDependencies: props.bundlePythonDependencies ?? true,
       engineFunction: engineStack.engineFunction,
       framesTable: dataStack.framesTable,
       gamesTable: dataStack.gamesTable,

@@ -1,14 +1,18 @@
 import { Duration } from "aws-cdk-lib";
+import { join } from "node:path";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
+import * as iam from "aws-cdk-lib/aws-iam";
 import * as sfn from "aws-cdk-lib/aws-stepfunctions";
 import * as sfnTasks from "aws-cdk-lib/aws-stepfunctions-tasks";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as logs from "aws-cdk-lib/aws-logs";
+import { PythonLayerVersion } from "@aws-cdk/aws-lambda-python-alpha";
 import { Construct } from "constructs";
 
 import { StageStack, StageStackProps } from "./stage-stack";
 
 export interface OrchestrationStackProps extends StageStackProps {
+  readonly bundlePythonDependencies?: boolean;
   readonly engineFunction: lambda.IFunction;
   readonly framesTable: dynamodb.ITable;
   readonly gamesTable: dynamodb.ITable;
@@ -46,38 +50,42 @@ export class OrchestrationStack extends StageStack {
     });
     props.framesTable.grant(frameWriter, "dynamodb:BatchWriteItem");
     props.gamesTable.grant(frameWriter, "dynamodb:UpdateItem");
-    const negotiationWriter = new lambda.Function(this, "NegotiationWriter", {
+    const negotiationTurn = new lambda.Function(this, "NegotiationTurn", {
       runtime: lambda.Runtime.PYTHON_3_14,
-      handler: "orchestration.negotiation_writer.lambda_handler",
-      timeout: Duration.seconds(30),
+      handler: "agents.harness_bridge.negotiation_turn_handler",
       code: lambda.Code.fromAsset(`${__dirname}/../..`, {
         exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
       }),
+      // Same pinned-boto3 layer as HarnessBridge (agent-stack.ts) - the preinstalled runtime
+      // boto3/botocore predates InvokeHarness's additionalParams/apiFormat fields.
+      layers: [
+        props.bundlePythonDependencies ?? true
+          ? new PythonLayerVersion(this, "NegotiationTurnDependencies", {
+              entry: join(__dirname, "../../agents/layer"),
+              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
+            })
+          : new lambda.LayerVersion(this, "NegotiationTurnDependencies", {
+              code: lambda.Code.fromAsset(join(__dirname, "../../agents/layer")),
+              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
+            }),
+      ],
+      timeout: Duration.seconds(240),
       environment: {
         FRAMES_TABLE_NAME: props.framesTable.tableName,
         GAMES_TABLE_NAME: props.gamesTable.tableName,
       },
-      logGroup: new logs.LogGroup(this, "NegotiationWriterLogs", {
+      logGroup: new logs.LogGroup(this, "NegotiationTurnLogs", {
         retention: logs.RetentionDays.ONE_WEEK,
       }),
     });
-    props.framesTable.grant(negotiationWriter, "dynamodb:BatchWriteItem");
-    props.gamesTable.grant(negotiationWriter, "dynamodb:UpdateItem");
-    const negotiationContext = new lambda.Function(this, "NegotiationContext", {
-      runtime: lambda.Runtime.PYTHON_3_14,
-      handler: "orchestration.negotiation_context.lambda_handler",
-      timeout: Duration.seconds(30),
-      code: lambda.Code.fromAsset(`${__dirname}/../..`, {
-        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
+    props.framesTable.grant(negotiationTurn, "dynamodb:Query", "dynamodb:BatchWriteItem");
+    props.gamesTable.grant(negotiationTurn, "dynamodb:UpdateItem");
+    negotiationTurn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["bedrock-agentcore:InvokeHarness", "bedrock-agentcore:InvokeAgentRuntime"],
+        resources: [...Object.values(props.harnessArns), props.narratorHarnessArn],
       }),
-      environment: {
-        FRAMES_TABLE_NAME: props.framesTable.tableName,
-      },
-      logGroup: new logs.LogGroup(this, "NegotiationContextLogs", {
-        retention: logs.RetentionDays.ONE_WEEK,
-      }),
-    });
-    props.framesTable.grant(negotiationContext, "dynamodb:Query");
+    );
     const writeInitialBoardState = new sfnTasks.LambdaInvoke(this, "WriteInitialBoardState", {
       lambdaFunction: frameWriter,
       payload: sfn.TaskInput.fromObject({
@@ -136,17 +144,14 @@ export class OrchestrationStack extends StageStack {
       maxConcurrency: 7,
       resultPath: "$.negotiationTurns",
     });
-    const loadNegotiationContext = new sfnTasks.LambdaInvoke(this, "LoadNegotiationContext", {
-      lambdaFunction: negotiationContext,
-      payload: sfn.TaskInput.fromObject({
-        "gameId.$": "$.gameId",
-        "power.$": "$.power",
-      }),
-      payloadResponseOnly: true,
-      resultPath: "$.context",
-    });
-    const invokeHarness = new sfnTasks.LambdaInvoke(this, "InvokeHarness", {
-      lambdaFunction: props.harnessBridge,
+    // Consolidates what used to be three chained Tasks (load inbox, invoke Harness, write
+    // messages) into one Lambda invocation - collapses the Map's per-power span count from
+    // ~7 states to 1, and the Lambda now resolves malformed tool calls itself via an in-session
+    // toolResult correction loop instead of raising and hitting a Step Functions Catch. Only a
+    // genuine infra-level failure (Lambda/task timeout, or an unexpected uncaught error) reaches
+    // this Catch, since the Lambda handles AgentTimeoutError/AgentMalformedOutputError itself.
+    const invokeNegotiationTurn = new sfnTasks.LambdaInvoke(this, "InvokeNegotiationTurn", {
+      lambdaFunction: negotiationTurn,
       payload: sfn.TaskInput.fromObject({
         "harnessArn.$": "$.harnessArn",
         "gameId.$": "$.gameId",
@@ -154,33 +159,22 @@ export class OrchestrationStack extends StageStack {
         "modelId.$": "$.modelId",
         "gameState.$": "$.gameState",
         "round.$": "$.round",
-        "inbox.$": "$.context.messages",
+        "config.$": "$.config",
       }),
       payloadResponseOnly: true,
-      resultPath: "$.turn",
-      taskTimeout: sfn.Timeout.at("$.config.timing.modelCallTimeoutSeconds"),
+      resultPath: "$.result",
+      taskTimeout: sfn.Timeout.duration(Duration.seconds(260)),
     });
-    invokeHarness.addRetry({
-      errors: ["BedrockThrottlingError", "States.Timeout"],
+    invokeNegotiationTurn.addRetry({
+      errors: ["BedrockThrottlingError"],
       interval: Duration.seconds(2),
       backoffRate: 2,
       maxAttempts: 4,
     });
-    const writeNegotiationMessages = new sfnTasks.LambdaInvoke(this, "WriteNegotiationMessages", {
-      lambdaFunction: negotiationWriter,
-      payload: sfn.TaskInput.fromObject({
-        "gameId.$": "$.gameId",
-        "power.$": "$.power",
-        "phase.$": "$.gameState.phase",
-        "timestamp.$": "$$.State.EnteredTime",
-        "maxMessages.$": "$.config.timing.maxMessagesPerAgentPerRound",
-        "toolCalls.$": "$.turn.toolCalls",
-      }),
-      payloadResponseOnly: true,
-      resultPath: "$.result",
-    });
-    const degradedFrameWriter = (id: string, reason: string): sfnTasks.LambdaInvoke =>
-      new sfnTasks.LambdaInvoke(this, id, {
+    const writeNegotiationInfraFailure = new sfnTasks.LambdaInvoke(
+      this,
+      "WriteNegotiationInfraFailure",
+      {
         lambdaFunction: frameWriter,
         payload: sfn.TaskInput.fromObject({
           "gameId.$": "$.gameId",
@@ -190,7 +184,7 @@ export class OrchestrationStack extends StageStack {
             "timestamp.$": "$$.State.EnteredTime",
             payload: {
               "power.$": "$.power",
-              reason,
+              reason: "TIMEOUT",
               fallback: "SKIP",
               stage: "NEGOTIATION",
               "detail.$": "$.error.Cause",
@@ -198,38 +192,23 @@ export class OrchestrationStack extends StageStack {
           },
         }),
         payloadResponseOnly: true,
-        resultPath: sfn.JsonPath.DISCARD,
-      });
-    const writeNegotiationTimeout = degradedFrameWriter("WriteNegotiationTimeout", "TIMEOUT");
-    const writeNegotiationMalformed = degradedFrameWriter(
-      "WriteNegotiationMalformed",
-      "MALFORMED_OUTPUT",
+        resultPath: "$.infraFailureFrame",
+      },
     );
-    invokeHarness.addCatch(writeNegotiationTimeout, {
-      errors: ["States.Timeout", "Sandbox.Timedout", "AgentTimeoutError"],
-      resultPath: "$.error",
-    });
-    invokeHarness.addCatch(writeNegotiationMalformed, {
-      errors: ["AgentMalformedOutputError"],
-      resultPath: "$.error",
-    });
-    writeNegotiationMessages.addCatch(writeNegotiationMalformed, {
-      errors: ["States.TaskFailed"],
-      resultPath: "$.error",
-    });
-    const markTimeoutNotReady = new sfn.Pass(this, "MarkTimeoutNotReady", {
-      result: sfn.Result.fromObject({ written: 0, ready: false }),
-      resultPath: "$.result",
-    });
-    const markMalformedNotReady = new sfn.Pass(this, "MarkMalformedNotReady", {
-      result: sfn.Result.fromObject({ written: 0, ready: false }),
-      resultPath: "$.result",
-    });
-    writeNegotiationTimeout.next(markTimeoutNotReady);
-    writeNegotiationMalformed.next(markMalformedNotReady);
-    negotiationTurns.itemProcessor(
-      loadNegotiationContext.next(invokeHarness.next(writeNegotiationMessages)),
+    const markNegotiationInfraFailureNotReady = new sfn.Pass(
+      this,
+      "MarkNegotiationInfraFailureNotReady",
+      {
+        result: sfn.Result.fromObject({ written: 0, ready: false }),
+        resultPath: "$.result",
+      },
     );
+    writeNegotiationInfraFailure.next(markNegotiationInfraFailureNotReady);
+    invokeNegotiationTurn.addCatch(writeNegotiationInfraFailure, {
+      errors: ["States.ALL"],
+      resultPath: "$.error",
+    });
+    negotiationTurns.itemProcessor(invokeNegotiationTurn);
     const finishNegotiation = new sfn.Pass(this, "FinishNegotiation", {
       result: sfn.Result.fromObject({ complete: true }),
       resultPath: "$.negotiationComplete",

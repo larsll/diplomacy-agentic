@@ -107,7 +107,7 @@ def main() -> None:
     parser.add_argument("--stage", default="dev", choices=["dev", "demo"])
     parser.add_argument("--region", default="eu-central-1")
     parser.add_argument("--max-negotiation-rounds", type=int, default=1)
-    parser.add_argument("--max-messages-per-round", type=int, default=2)
+    parser.add_argument("--max-messages-per-round", type=int, default=8)
     parser.add_argument("--max-game-turns", type=int, default=1)
     parser.add_argument("--poll-interval", type=int, default=10)
     parser.add_argument("--timeout", type=int, default=900)

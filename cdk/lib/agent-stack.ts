@@ -325,7 +325,10 @@ export class AgentStack extends StageStack {
               compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
             }),
       ],
-      timeout: Duration.seconds(30),
+      // Matches NegotiationTurn's (orchestration-stack.ts) timeout - must exceed the largest
+      // configurable modelCallTimeoutSeconds, or Lambda kills the invocation before that HTTP
+      // read-timeout ever gets a chance to fire.
+      timeout: Duration.seconds(240),
       // Explicit LogGroup (not the Lambda service's implicit one) so it inherits the stack's
       // "Application" tag and the developer IAM policy's tag-conditioned logs:* grant applies.
       logGroup: new logs.LogGroup(this, "HarnessBridgeLogs", {

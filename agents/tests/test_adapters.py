@@ -8,6 +8,7 @@ from agents.adapter_types import AgentMalformedOutputError, AgentResponse, Bedro
 from agents.handler import lambda_handler
 from agents.harness_bridge import _render_turn_context
 from agents.harness_bridge import lambda_handler as harness_lambda_handler
+from agents.harness_bridge import negotiation_turn_handler
 
 
 def test_adapter_forces_tool_use_and_returns_only_tool_calls() -> None:
@@ -76,7 +77,7 @@ def test_handler_assembles_negotiation_prompt_and_selects_message_schema(
 ) -> None:
     invoke_agent = Mock(
         return_value=AgentResponse(
-            tool_calls=[{"name": "send_message", "input": {"to": "ENGLAND"}}],
+            tool_calls=[{"name": "send_messages", "input": {"messages": [{"to": "ENGLAND"}]}}],
             raw_usage={"input_tokens": 12, "output_tokens": 4},
             latency_ms=35,
         )
@@ -85,7 +86,7 @@ def test_handler_assembles_negotiation_prompt_and_selects_message_schema(
 
     response = lambda_handler(
         {
-            "action": "send_message",
+            "action": "send_messages",
             "power": "FRANCE",
             "provider": "bedrock",
             "modelId": "anthropic.claude-sonnet-5",
@@ -103,8 +104,8 @@ def test_handler_assembles_negotiation_prompt_and_selects_message_schema(
         None,
     )
 
-    assert response["tool_calls"][0]["name"] == "send_message"
-    assert invoke_agent.call_args.kwargs["tool_schema"]["name"] == "send_message"
+    assert response["tool_calls"][0]["name"] == "send_messages"
+    assert invoke_agent.call_args.kwargs["tool_schema"]["name"] == "send_messages"
     assert "You are FRANCE." in invoke_agent.call_args.kwargs["system_prompt"]
     assert "ENGLAND -> FRANCE: Shall we ally?" in invoke_agent.call_args.kwargs["user_content"]
 
@@ -633,3 +634,67 @@ def test_harness_bridge_rejects_missing_tool_use(monkeypatch: pytest.MonkeyPatch
             },
             None,
         )
+
+
+def _tool_use_stream(tool_use_id: str, name: str, input_json: str) -> list[dict]:
+    return [
+        {
+            "contentBlockStart": {
+                "contentBlockIndex": 0,
+                "start": {"toolUse": {"toolUseId": tool_use_id, "name": name}},
+            }
+        },
+        {
+            "contentBlockDelta": {
+                "contentBlockIndex": 0,
+                "delta": {"toolUse": {"input": input_json}},
+            }
+        },
+    ]
+
+
+def test_negotiation_turn_handler_replays_toolUse_turn_on_correction_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {"stream": _tool_use_stream("tool-1", "send_messages", '{"messages":[{"to":"GERMANY","body":"hi"}]}')},
+        {"stream": _tool_use_stream("tool-2", "end_negotiation", "{}")},
+    ]
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    monkeypatch.setattr("agents.harness_bridge.load_inbox", Mock(return_value=[]))
+    monkeypatch.setattr("agents.harness_bridge.write_frames", Mock())
+
+    result = negotiation_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/germany",
+            "gameId": "game-123",
+            "power": "GERMANY",
+            "round": 1,
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"maxMessagesPerAgentPerRound": 3}},
+        },
+        None,
+    )
+
+    assert result == {"written": 0, "ready": True}
+    assert harness_client.invoke_harness.call_count == 2
+    retry_messages = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
+    # The retry must replay the assistant's original toolUse turn (invalid recipient FRANCE
+    # sending to itself) alongside the toolResult, or Converse rejects the toolResult as
+    # unmatched ("exceeds the number of toolUse blocks of previous turn").
+    assert retry_messages[-2] == {
+        "role": "assistant",
+        "content": [
+            {
+                "toolUse": {
+                    "toolUseId": "tool-1",
+                    "name": "send_messages",
+                    "input": {"messages": [{"to": "GERMANY", "body": "hi"}]},
+                }
+            }
+        ],
+    }
+    assert retry_messages[-1]["role"] == "user"
+    assert retry_messages[-1]["content"][0]["toolResult"]["toolUseId"] == "tool-1"
+    assert retry_messages[-1]["content"][0]["toolResult"]["status"] == "error"

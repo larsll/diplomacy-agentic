@@ -49,9 +49,22 @@
     }
   },
   {
-    "name": "send_message",
-    "description": "Send one private or public negotiation message.",
-    "inputSchema": {"type": "object", "required": ["to", "body"], "properties": {"to": {"type": "string"}, "body": {"type": "string"}}}
+    "name": "send_messages",
+    "description": "Send one or more private or public negotiation messages in a single call. The 'messages' array must contain at least one message.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["messages"],
+      "properties": {
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["to", "body"],
+            "properties": {"to": {"type": "string"}, "body": {"type": "string"}}
+          }
+        }
+      }
+    }
   },
   {
     "name": "end_negotiation",

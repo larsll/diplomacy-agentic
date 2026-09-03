@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -16,8 +17,14 @@ from agents.adapter_types import (
     AgentTimeoutError,
     BedrockThrottlingError,
 )
+from orchestration.frame_writer import write_frames
+from orchestration.negotiation_context import load_inbox
+from orchestration.negotiation_writer import evaluate_negotiation_turn
 
 _MODEL_CATALOG_PATH = Path(__file__).parent.parent / "config" / "model-catalog.json"
+# Bounds how many in-session corrections a negotiation turn gets before falling back to SKIP -
+# keeps a single confused model from looping indefinitely on one power's turn.
+_MAX_TOOL_CORRECTION_ATTEMPTS = 2
 
 
 @lru_cache(maxsize=1)
@@ -28,18 +35,136 @@ def _model_catalog_by_id() -> Mapping[str, Mapping[str, Any]]:
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Run one Harness turn with private per-game, per-power memory identity."""
-    invoke_kwargs: dict[str, Any] = {
-        "harnessArn": event["harnessArn"],
-        "runtimeSessionId": _agentcore_session_id(event["gameId"]),
-        "actorId": _agentcore_actor_id(event["gameId"], event["power"]),
-        "messages": [
+    tool_calls = _invoke_once(
+        harness_arn=event["harnessArn"],
+        game_id=event["gameId"],
+        power=event["power"],
+        model_id=event.get("modelId"),
+        messages=[{"role": "user", "content": [{"text": _render_turn_context(event)}]}],
+    )
+    submit_orders = next((call for call in tool_calls if call["name"] == "submit_orders"), None)
+    diary_entry = next((call for call in tool_calls if call["name"] == "diary_entry"), None)
+    narrate = next((call for call in tool_calls if call["name"] == "narrate"), None)
+    result: dict[str, Any] = {"toolCalls": tool_calls}
+    if submit_orders is not None:
+        result["submitOrders"] = submit_orders
+    if diary_entry is not None:
+        result["diaryEntry"] = diary_entry
+    if narrate is not None:
+        result["narration"] = narrate
+    return result
+
+
+def negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+    """Run one power's negotiation turn end-to-end: load inbox, invoke, validate, persist.
+
+    Consolidates what was previously three chained Step Functions Tasks (load context, invoke
+    Harness, write messages) into one Lambda invocation, and replaces the old "raise on any
+    malformed tool call" behavior with a proper Converse toolResult loop: an invalid
+    send_messages/unknown tool call gets fed back to the Harness in the same session so it can
+    correct itself, instead of failing the whole turn on the first mistake.
+    """
+    game_id = event["gameId"]
+    power = event["power"]
+    phase = event["gameState"]["phase"]
+    max_messages = event["config"]["timing"]["maxMessagesPerAgentPerRound"]
+    inbox = load_inbox(game_id, power)
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": [{"text": _render_turn_context({**event, "inbox": inbox})}]}
+    ]
+
+    for attempt in range(_MAX_TOOL_CORRECTION_ATTEMPTS + 1):
+        try:
+            tool_calls = _invoke_once(
+                harness_arn=event["harnessArn"],
+                game_id=game_id,
+                power=power,
+                model_id=event.get("modelId"),
+                messages=messages,
+            )
+        except AgentTimeoutError:
+            return _write_negotiation_degraded(game_id, power, phase, "TIMEOUT")
+        except AgentMalformedOutputError as error:
+            return _write_negotiation_degraded(game_id, power, phase, "MALFORMED_OUTPUT", str(error))
+
+        timestamp = datetime.now(UTC).isoformat()
+        result = evaluate_negotiation_turn(power, phase, timestamp, tool_calls, max_messages)
+        if result.all_valid:
+            write_frames(game_id, result.frames)
+            written = sum(1 for frame in result.frames if frame["type"] == "MESSAGE")
+            return {"written": written, "ready": result.ready}
+        if attempt == _MAX_TOOL_CORRECTION_ATTEMPTS:
+            detail = "; ".join(r.text for r in result.tool_results if r.status == "error")
+            return _write_negotiation_degraded(game_id, power, phase, "MALFORMED_OUTPUT", detail)
+        # Converse validates toolResult counts against the toolUse blocks of the immediately
+        # preceding assistant turn *within this same messages list* - it isn't tracked across
+        # separate invoke_harness calls. So the assistant's toolUse turn must be replayed here
+        # alongside the toolResult turn, not sent as a standalone toolResult message.
+        messages = [
+            *messages,
+            {
+                "role": "assistant",
+                "content": [
+                    {"toolUse": {"toolUseId": call["id"], "name": call["name"], "input": call["input"]}}
+                    for call in tool_calls
+                ],
+            },
             {
                 "role": "user",
-                "content": [{"text": _render_turn_context(event)}],
+                "content": [
+                    {
+                        "toolResult": {
+                            "toolUseId": tool_result.tool_use_id,
+                            "status": tool_result.status,
+                            "content": [{"text": tool_result.text}],
+                        }
+                    }
+                    for tool_result in result.tool_results
+                ],
+            },
+        ]
+    # Unreachable: the loop above always returns on or before the final attempt.
+    raise AssertionError("negotiation_turn_handler loop exited without returning")
+
+
+def _write_negotiation_degraded(
+    game_id: str, power: str, phase: str, reason: str, detail: str = ""
+) -> dict[str, Any]:
+    write_frames(
+        game_id,
+        [
+            {
+                "type": "DEGRADED_EVENT",
+                "phase": phase,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "payload": {
+                    "power": power,
+                    "reason": reason,
+                    "fallback": "SKIP",
+                    "stage": "NEGOTIATION",
+                    "detail": detail,
+                },
             }
         ],
+    )
+    return {"written": 0, "ready": False}
+
+
+def _invoke_once(
+    *,
+    harness_arn: str,
+    game_id: str,
+    power: str,
+    model_id: str | None,
+    messages: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Call invoke_harness once and return its tool calls, raising on infra/protocol failures."""
+    invoke_kwargs: dict[str, Any] = {
+        "harnessArn": harness_arn,
+        "runtimeSessionId": _agentcore_session_id(game_id),
+        "actorId": _agentcore_actor_id(game_id, power),
+        "messages": messages,
     }
-    model_id = event.get("modelId")
     if model_id:
         bedrock_model_config: dict[str, Any] = {"modelId": model_id}
         # Additional inference fields (e.g. Claude's "thinking") vary per model family; look them
@@ -71,17 +196,7 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         ) from error
     if not tool_calls:
         raise AgentMalformedOutputError("Harness returned no tool use")
-    submit_orders = next((call for call in tool_calls if call["name"] == "submit_orders"), None)
-    diary_entry = next((call for call in tool_calls if call["name"] == "diary_entry"), None)
-    narrate = next((call for call in tool_calls if call["name"] == "narrate"), None)
-    result: dict[str, Any] = {"toolCalls": tool_calls}
-    if submit_orders is not None:
-        result["submitOrders"] = submit_orders
-    if diary_entry is not None:
-        result["diaryEntry"] = diary_entry
-    if narrate is not None:
-        result["narration"] = narrate
-    return result
+    return tool_calls
 
 
 def _agentcore_session_id(game_id: str) -> str:
@@ -131,15 +246,22 @@ def _render_turn_context(event: Mapping[str, Any]) -> str:
     )
     if not messages:
         messages = "(none)"
+    # Board state doesn't change during negotiation (only adjudication changes it, which happens
+    # after this phase ends) and the Harness's own session already has it from round 1 - resending
+    # it every round only burns tokens.
+    board_state = (
+        "\n\nCurrent authoritative game state:\n" + json.dumps(event["gameState"], sort_keys=True)
+        if round_number == 1
+        else ""
+    )
     return (
         f"Negotiation round {round_number}. {notice}\n"
-        "Use send_message for private or public press. Call end_negotiation once you have "
-        "nothing more to say this round - it only signals readiness and does not submit any "
-        "orders. submit_orders is for the separate orders phase later; calling it now will not "
-        "record or execute your orders, so you must still call submit_orders again once the "
-        "orders phase begins.\n\n"
-        f"Received messages:\n{messages}\n\n"
-        "Current authoritative game state:\n" + json.dumps(event["gameState"], sort_keys=True)
+        "Use send_messages for private or public press - you may include multiple messages in "
+        "a single call. Call end_negotiation once you have nothing more to say this round - it "
+        "only signals readiness and does not submit any orders. submit_orders is for the "
+        "separate orders phase later; calling it now will not record or execute your orders, "
+        "so you must still call submit_orders again once the orders phase begins.\n\n"
+        f"Received messages:\n{messages}" + board_state
     )
 
 

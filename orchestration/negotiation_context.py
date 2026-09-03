@@ -14,13 +14,17 @@ from orchestration.negotiation_writer import POWERS
 
 def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, Any]:
     """Return replay-ordered messages visible to the requested power."""
-    power = event["power"]
+    return {"messages": load_inbox(event["gameId"], event["power"])}
+
+
+def load_inbox(game_id: str, power: str) -> list[dict[str, str]]:
+    """Return replay-ordered messages visible to the requested power."""
     if power not in POWERS:
         raise ValueError(f"Unknown receiving power: {power}")
 
     table = boto3.resource("dynamodb").Table(os.environ["FRAMES_TABLE_NAME"])
     query: dict[str, Any] = {
-        "KeyConditionExpression": Key("PK").eq(f"GAME#{event['gameId']}"),
+        "KeyConditionExpression": Key("PK").eq(f"GAME#{game_id}"),
         "FilterExpression": Attr("type").eq("MESSAGE")
         & Attr("payload.to").is_in([power, "PUBLIC"]),
     }
@@ -39,4 +43,4 @@ def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, Any]:
         if "LastEvaluatedKey" not in response:
             break
         query["ExclusiveStartKey"] = response["LastEvaluatedKey"]
-    return {"messages": messages}
+    return messages
