@@ -1,0 +1,1882 @@
+Run pytest engine/ agents/ api/ config/ orchestration/
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.1.1, pluggy-1.6.0
+rootdir: /home/runner/work/diplomacy-agentic/diplomacy-agentic
+configfile: pyproject.toml
+collected 309 items
+
+engine/tests/test_adjudicator.py ....................................... [ 12%]
+.....                                                                    [ 14%]
+engine/tests/test_map_render.py ....                                     [ 15%]
+engine/vendor/pydip/pydip/test/datc_tests/test__a__basic_checks.py ..... [ 17%]
+.......                                                                  [ 19%]
+engine/vendor/pydip/pydip/test/datc_tests/test__b__coastal_issues.py ... [ 20%]
+......                                                                   [ 22%]
+engine/vendor/pydip/pydip/test/datc_tests/test__c__circular_movement.py . [ 22%]
+......                                                                   [ 24%]
+engine/vendor/pydip/pydip/test/datc_tests/test__d__supports_and_dislodges.py . [ 24%]
+..............................                                           [ 34%]
+engine/vendor/pydip/pydip/test/datc_tests/test__e__head_to_head_battles_and_beleaguered_garrison.py . [ 34%]
+.............                                                            [ 39%]
+engine/vendor/pydip/pydip/test/datc_tests/test__f__convoys.py .......... [ 42%]
+..............                                                           [ 46%]
+engine/vendor/pydip/pydip/test/datc_tests/test__g__convoying_to_adjacent_places.py . [ 47%]
+...................                                                      [ 53%]
+engine/vendor/pydip/pydip/test/datc_tests/test__h__retreating.py ....... [ 55%]
+.....                                                                    [ 57%]
+engine/vendor/pydip/pydip/test/datc_tests/test__i__building.py ......... [ 60%]
+                                                                         [ 60%]
+engine/vendor/pydip/pydip/test/datc_tests/test__j__civil_disorder_and_disbands.py . [ 60%]
+.....                                                                    [ 62%]
+engine/vendor/pydip/pydip/test/map/predefined/test_vanilla_dip.py ..     [ 62%]
+engine/vendor/pydip/pydip/test/map/test_map.py .....                     [ 64%]
+engine/vendor/pydip/pydip/test/map/test_territory.py .                   [ 64%]
+engine/vendor/pydip/pydip/test/player/command/test_convoy_move_command.py . [ 65%]
+...                                                                      [ 66%]
+engine/vendor/pydip/pydip/test/player/command/test_convoy_transport_command.py . [ 66%]
+....                                                                     [ 67%]
+engine/vendor/pydip/pydip/test/player/command/test_move_command.py ..... [ 69%]
+..                                                                       [ 69%]
+engine/vendor/pydip/pydip/test/player/command/test_support_command.py .. [ 70%]
+.....                                                                    [ 72%]
+engine/vendor/pydip/pydip/test/player/test_player.py .........           [ 75%]
+engine/vendor/pydip/pydip/test/player/test_unit.py ....                  [ 76%]
+engine/vendor/pydip/pydip/test/turn/test_circular_moves.py ......        [ 78%]
+engine/vendor/pydip/pydip/test/turn/test_command_map.py ......           [ 80%]
+engine/vendor/pydip/pydip/test/turn/test_troop_fleet_interactions.py ..  [ 80%]
+agents/tests/test_adapters.py ..............................             [ 90%]
+agents/tests/test_prompt_assembly.py ..                                  [ 91%]
+api/tests/test_api_handlers.py F.                                        [ 91%]
+api/tests/test_replay_and_config_handlers.py FFFFFFFF                    [ 94%]
+config/tests/test_config_merge.py ......                                 [ 96%]
+orchestration/tests/test_frame_writer.py FF                              [ 97%]
+orchestration/tests/test_negotiation_context.py F.                       [ 97%]
+orchestration/tests/test_negotiation_writer.py FFFFF..                   [100%]
+
+=================================== FAILURES ===================================
+_______ test_create_game_persists_resolved_config_then_starts_execution ________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f0219055a30>
+
+    @mock_aws
+    def test_create_game_persists_resolved_config_then_starts_execution(monkeypatch: Any) -> None:
+        dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+        table = dynamodb.create_table(
+            TableName="games",
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+            AttributeDefinitions=[
+                {"AttributeName": "PK", "AttributeType": "S"},
+                {"AttributeName": "SK", "AttributeType": "S"},
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        default_config = merge_game_config()
+        default_config["promptVersion"] = "ssm-v1"
+        boto3.client("ssm", region_name="eu-central-1").put_parameter(
+            Name="/ai-diplomacy/dev/default-game-config",
+            Value=json.dumps(default_config),
+            Type="String",
+        )
+        monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+        monkeypatch.setenv(
+            "STATE_MACHINE_ARN", "arn:aws:states:eu-central-1:111111111111:stateMachine:stub"
+        )
+        monkeypatch.setenv(
+            "DEFAULT_GAME_CONFIG_PARAMETER_NAME", "/ai-diplomacy/dev/default-game-config"
+        )
+        execution_client = Mock()
+        boto3_client = boto3.client
+    
+        def client(service_name: str, *args: Any, **kwargs: Any) -> Any:
+            if service_name == "stepfunctions":
+                return execution_client
+            return boto3_client(service_name, *args, **kwargs)
+    
+        with patch("api.create_game.boto3.client", side_effect=client):
+>           response = lambda_handler(
+                {
+                    "body": json.dumps({"timing": {"maxNegotiationRounds": 1}}),
+                    "requestContext": {"authorizer": {"claims": {"sub": "user-123"}}},
+                },
+                None,
+            )
+
+api/tests/test_api_handlers.py:51: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+api/create_game.py:27: in lambda_handler
+    resolved_config = merge_game_config(body, defaults=_load_default_config())
+                                                       ^^^^^^^^^^^^^^^^^^^^^^
+api/create_game.py:73: in _load_default_config
+    parameter = boto3.client("ssm").get_parameter(
+                ^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/unittest/mock.py:1176: in __call__
+    return self._mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/unittest/mock.py:1180: in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/unittest/mock.py:1247: in _execute_mock_call
+    result = effect(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^
+api/tests/test_api_handlers.py:48: in client
+    return boto3_client(service_name, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/__init__.py:93: in client
+    return _get_default_session().client(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:337: in client
+    return self._session.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/context.py:123: in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/session.py:1031: in create_client
+    client = client_creator.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:161: in create_client
+    client_args = self._get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:561: in _get_client_args
+    return args_creator.get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:121: in get_client_args
+    final_args = self.compute_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:265: in compute_client_args
+    endpoint_config = self._compute_endpoint_config(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:459: in _compute_endpoint_config
+    return self._resolve_endpoint(**resolve_endpoint_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:577: in _resolve_endpoint
+    return endpoint_bridge.resolve(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:675: in resolve
+    resolved = self.endpoint_resolver.construct_endpoint(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:237: in construct_endpoint
+    result = self._endpoint_for_partition(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <botocore.regions.EndpointResolver object at 0x7f0218e70c20>
+partition = OrderedDict({'defaults': OrderedDict({'hostname': '{service}.{region}.{dnsSuffix}', 'protocols': ['https'], 'signature...: OrderedDict({'variants': [OrderedDict({'hostname': 'xray-fips.us-west-2.amazonaws.com', 'tags': ['fips']})]})})})})})
+service_name = 'ssm', region_name = None, use_dualstack_endpoint = None
+use_fips_endpoint = None, force_partition = False
+
+    def _endpoint_for_partition(
+        self,
+        partition,
+        service_name,
+        region_name,
+        use_dualstack_endpoint,
+        use_fips_endpoint,
+        force_partition=False,
+    ):
+        partition_name = partition["partition"]
+        if (
+            use_dualstack_endpoint
+            and partition_name in self._UNSUPPORTED_DUALSTACK_PARTITIONS
+        ):
+            error_msg = (
+                "Dualstack endpoints are currently not supported"
+                f" for {partition_name} partition"
+            )
+            raise EndpointVariantError(tags=['dualstack'], error_msg=error_msg)
+    
+        # Get the service from the partition, or an empty template.
+        service_data = partition['services'].get(
+            service_name, DEFAULT_SERVICE_DATA
+        )
+        # Use the partition endpoint if no region is supplied.
+        if region_name is None:
+            if 'partitionEndpoint' in service_data:
+                region_name = service_data['partitionEndpoint']
+            else:
+>               raise NoRegionError()
+E               botocore.exceptions.NoRegionError: You must specify a region.
+
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:285: NoRegionError
+_______________________ test_get_game_returns_meta_item ________________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f0218fe3e50>
+
+    @mock_aws
+    def test_get_game_returns_meta_item(monkeypatch: Any) -> None:
+        dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+        table = _games_table(dynamodb)
+        table.put_item(
+            Item={
+                "PK": "GAME#abc",
+                "SK": "META",
+                "status": "RUNNING",
+                "resolvedConfig": {"map": "standard"},
+                "totalSpendUsd": Decimal("1.5"),
+                "createdAt": "2026-01-01T00:00:00+00:00",
+                "createdBy": "user-1",
+            }
+        )
+        monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+        monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
+    
+        with patch("api.get_game.boto3.client", return_value=_stepfunctions_stub("RUNNING")):
+>           response = get_game({"pathParameters": {"gameId": "abc"}}, None)
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+api/tests/test_replay_and_config_handlers.py:78: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+api/get_game.py:17: in lambda_handler
+    table = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/__init__.py:102: in resource
+    return _get_default_session().resource(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:475: in resource
+    client = self.client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:337: in client
+    return self._session.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/context.py:123: in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/session.py:1031: in create_client
+    client = client_creator.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:161: in create_client
+    client_args = self._get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:561: in _get_client_args
+    return args_creator.get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:121: in get_client_args
+    final_args = self.compute_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:265: in compute_client_args
+    endpoint_config = self._compute_endpoint_config(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:459: in _compute_endpoint_config
+    return self._resolve_endpoint(**resolve_endpoint_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:577: in _resolve_endpoint
+    return endpoint_bridge.resolve(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:675: in resolve
+    resolved = self.endpoint_resolver.construct_endpoint(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:237: in construct_endpoint
+    result = self._endpoint_for_partition(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <botocore.regions.EndpointResolver object at 0x7f0210914b90>
+partition = OrderedDict({'defaults': OrderedDict({'hostname': '{service}.{region}.{dnsSuffix}', 'protocols': ['https'], 'signature...: OrderedDict({'variants': [OrderedDict({'hostname': 'xray-fips.us-west-2.amazonaws.com', 'tags': ['fips']})]})})})})})
+service_name = 'dynamodb', region_name = None, use_dualstack_endpoint = None
+use_fips_endpoint = None, force_partition = False
+
+    def _endpoint_for_partition(
+        self,
+        partition,
+        service_name,
+        region_name,
+        use_dualstack_endpoint,
+        use_fips_endpoint,
+        force_partition=False,
+    ):
+        partition_name = partition["partition"]
+        if (
+            use_dualstack_endpoint
+            and partition_name in self._UNSUPPORTED_DUALSTACK_PARTITIONS
+        ):
+            error_msg = (
+                "Dualstack endpoints are currently not supported"
+                f" for {partition_name} partition"
+            )
+            raise EndpointVariantError(tags=['dualstack'], error_msg=error_msg)
+    
+        # Get the service from the partition, or an empty template.
+        service_data = partition['services'].get(
+            service_name, DEFAULT_SERVICE_DATA
+        )
+        # Use the partition endpoint if no region is supplied.
+        if region_name is None:
+            if 'partitionEndpoint' in service_data:
+                region_name = service_data['partitionEndpoint']
+            else:
+>               raise NoRegionError()
+E               botocore.exceptions.NoRegionError: You must specify a region.
+
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:285: NoRegionError
+________________ test_get_game_reconciles_a_finished_execution _________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f0211d3af20>
+
+    @mock_aws
+    def test_get_game_reconciles_a_finished_execution(monkeypatch: Any) -> None:
+        dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+        table = _games_table(dynamodb)
+        table.put_item(
+            Item={
+                "PK": "GAME#abc",
+                "SK": "META",
+                "status": "RUNNING",
+                "resolvedConfig": {"map": "standard"},
+                "totalSpendUsd": Decimal("1.5"),
+                "createdAt": "2026-01-01T00:00:00+00:00",
+                "createdBy": "user-1",
+            }
+        )
+        monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+        monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
+    
+        with patch("api.get_game.boto3.client", return_value=_stepfunctions_stub("SUCCEEDED")):
+>           response = get_game({"pathParameters": {"gameId": "abc"}}, None)
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+api/tests/test_replay_and_config_handlers.py:103: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+api/get_game.py:17: in lambda_handler
+    table = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/__init__.py:102: in resource
+    return _get_default_session().resource(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:475: in resource
+    client = self.client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:337: in client
+    return self._session.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/context.py:123: in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/session.py:1031: in create_client
+    client = client_creator.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:161: in create_client
+    client_args = self._get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:561: in _get_client_args
+    return args_creator.get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:121: in get_client_args
+    final_args = self.compute_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:265: in compute_client_args
+    endpoint_config = self._compute_endpoint_config(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:459: in _compute_endpoint_config
+    return self._resolve_endpoint(**resolve_endpoint_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:577: in _resolve_endpoint
+    return endpoint_bridge.resolve(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:675: in resolve
+    resolved = self.endpoint_resolver.construct_endpoint(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:237: in construct_endpoint
+    result = self._endpoint_for_partition(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <botocore.regions.EndpointResolver object at 0x7f0211463ac0>
+partition = OrderedDict({'defaults': OrderedDict({'hostname': '{service}.{region}.{dnsSuffix}', 'protocols': ['https'], 'signature...: OrderedDict({'variants': [OrderedDict({'hostname': 'xray-fips.us-west-2.amazonaws.com', 'tags': ['fips']})]})})})})})
+service_name = 'dynamodb', region_name = None, use_dualstack_endpoint = None
+use_fips_endpoint = None, force_partition = False
+
+    def _endpoint_for_partition(
+        self,
+        partition,
+        service_name,
+        region_name,
+        use_dualstack_endpoint,
+        use_fips_endpoint,
+        force_partition=False,
+    ):
+        partition_name = partition["partition"]
+        if (
+            use_dualstack_endpoint
+            and partition_name in self._UNSUPPORTED_DUALSTACK_PARTITIONS
+        ):
+            error_msg = (
+                "Dualstack endpoints are currently not supported"
+                f" for {partition_name} partition"
+            )
+            raise EndpointVariantError(tags=['dualstack'], error_msg=error_msg)
+    
+        # Get the service from the partition, or an empty template.
+        service_data = partition['services'].get(
+            service_name, DEFAULT_SERVICE_DATA
+        )
+        # Use the partition endpoint if no region is supplied.
+        if region_name is None:
+            if 'partitionEndpoint' in service_data:
+                region_name = service_data['partitionEndpoint']
+            else:
+>               raise NoRegionError()
+E               botocore.exceptions.NoRegionError: You must specify a region.
+
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:285: NoRegionError
+____________________ test_get_game_returns_404_when_missing ____________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f020fc5f540>
+
+    @mock_aws
+    def test_get_game_returns_404_when_missing(monkeypatch: Any) -> None:
+        dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+        _games_table(dynamodb)
+        monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    
+>       response = get_game({"pathParameters": {"gameId": "missing"}}, None)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+api/tests/test_replay_and_config_handlers.py:116: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+api/get_game.py:17: in lambda_handler
+    table = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/__init__.py:102: in resource
+    return _get_default_session().resource(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:475: in resource
+    client = self.client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:337: in client
+    return self._session.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/context.py:123: in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/session.py:1031: in create_client
+    client = client_creator.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:161: in create_client
+    client_args = self._get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:561: in _get_client_args
+    return args_creator.get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:121: in get_client_args
+    final_args = self.compute_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:265: in compute_client_args
+    endpoint_config = self._compute_endpoint_config(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:459: in _compute_endpoint_config
+    return self._resolve_endpoint(**resolve_endpoint_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:577: in _resolve_endpoint
+    return endpoint_bridge.resolve(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:675: in resolve
+    resolved = self.endpoint_resolver.construct_endpoint(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:237: in construct_endpoint
+    result = self._endpoint_for_partition(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <botocore.regions.EndpointResolver object at 0x7f020fc93680>
+partition = OrderedDict({'defaults': OrderedDict({'hostname': '{service}.{region}.{dnsSuffix}', 'protocols': ['https'], 'signature...: OrderedDict({'variants': [OrderedDict({'hostname': 'xray-fips.us-west-2.amazonaws.com', 'tags': ['fips']})]})})})})})
+service_name = 'dynamodb', region_name = None, use_dualstack_endpoint = None
+use_fips_endpoint = None, force_partition = False
+
+    def _endpoint_for_partition(
+        self,
+        partition,
+        service_name,
+        region_name,
+        use_dualstack_endpoint,
+        use_fips_endpoint,
+        force_partition=False,
+    ):
+        partition_name = partition["partition"]
+        if (
+            use_dualstack_endpoint
+            and partition_name in self._UNSUPPORTED_DUALSTACK_PARTITIONS
+        ):
+            error_msg = (
+                "Dualstack endpoints are currently not supported"
+                f" for {partition_name} partition"
+            )
+            raise EndpointVariantError(tags=['dualstack'], error_msg=error_msg)
+    
+        # Get the service from the partition, or an empty template.
+        service_data = partition['services'].get(
+            service_name, DEFAULT_SERVICE_DATA
+        )
+        # Use the partition endpoint if no region is supplied.
+        if region_name is None:
+            if 'partitionEndpoint' in service_data:
+                region_name = service_data['partitionEndpoint']
+            else:
+>               raise NoRegionError()
+E               botocore.exceptions.NoRegionError: You must specify a region.
+
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:285: NoRegionError
+______________________ test_list_games_sorts_newest_first ______________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f0212bdf9a0>
+
+    @mock_aws
+    def test_list_games_sorts_newest_first(monkeypatch: Any) -> None:
+        dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+        table = _games_table(dynamodb)
+        game_records = [
+            ("older", "2026-01-01T00:00:00+00:00"),
+            ("newer", "2026-02-01T00:00:00+00:00"),
+        ]
+        for game_id, created_at in game_records:
+            table.put_item(
+                Item={
+                    "PK": f"GAME#{game_id}",
+                    "SK": "META",
+                    "status": "RUNNING",
+                    "createdAt": created_at,
+                    "createdBy": "user-1",
+                    "totalSpendUsd": Decimal("0"),
+                }
+            )
+        monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+        monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
+    
+        with patch("api.list_games.boto3.client", return_value=_stepfunctions_stub("RUNNING")):
+>           response = list_games({"queryStringParameters": None}, None)
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+api/tests/test_replay_and_config_handlers.py:144: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+api/list_games.py:18: in lambda_handler
+    table = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/__init__.py:102: in resource
+    return _get_default_session().resource(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:475: in resource
+    client = self.client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:337: in client
+    return self._session.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/context.py:123: in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/session.py:1031: in create_client
+    client = client_creator.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:161: in create_client
+    client_args = self._get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:561: in _get_client_args
+    return args_creator.get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:121: in get_client_args
+    final_args = self.compute_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:265: in compute_client_args
+    endpoint_config = self._compute_endpoint_config(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:459: in _compute_endpoint_config
+    return self._resolve_endpoint(**resolve_endpoint_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:577: in _resolve_endpoint
+    return endpoint_bridge.resolve(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:675: in resolve
+    resolved = self.endpoint_resolver.construct_endpoint(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:237: in construct_endpoint
+    result = self._endpoint_for_partition(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <botocore.regions.EndpointResolver object at 0x7f0211f11a50>
+partition = OrderedDict({'defaults': OrderedDict({'hostname': '{service}.{region}.{dnsSuffix}', 'protocols': ['https'], 'signature...: OrderedDict({'variants': [OrderedDict({'hostname': 'xray-fips.us-west-2.amazonaws.com', 'tags': ['fips']})]})})})})})
+service_name = 'dynamodb', region_name = None, use_dualstack_endpoint = None
+use_fips_endpoint = None, force_partition = False
+
+    def _endpoint_for_partition(
+        self,
+        partition,
+        service_name,
+        region_name,
+        use_dualstack_endpoint,
+        use_fips_endpoint,
+        force_partition=False,
+    ):
+        partition_name = partition["partition"]
+        if (
+            use_dualstack_endpoint
+            and partition_name in self._UNSUPPORTED_DUALSTACK_PARTITIONS
+        ):
+            error_msg = (
+                "Dualstack endpoints are currently not supported"
+                f" for {partition_name} partition"
+            )
+            raise EndpointVariantError(tags=['dualstack'], error_msg=error_msg)
+    
+        # Get the service from the partition, or an empty template.
+        service_data = partition['services'].get(
+            service_name, DEFAULT_SERVICE_DATA
+        )
+        # Use the partition endpoint if no region is supplied.
+        if region_name is None:
+            if 'partitionEndpoint' in service_data:
+                region_name = service_data['partitionEndpoint']
+            else:
+>               raise NoRegionError()
+E               botocore.exceptions.NoRegionError: You must specify a region.
+
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:285: NoRegionError
+___________________ test_get_frames_returns_frames_in_order ____________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f0211d38f30>
+
+    @mock_aws
+    def test_get_frames_returns_frames_in_order(monkeypatch: Any) -> None:
+        dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+        table = _frames_table(dynamodb)
+        for sequence in (1, 2):
+            table.put_item(
+                Item={
+                    "PK": "GAME#abc",
+                    "SK": f"FRAME#{sequence:05d}",
+                    "type": "BOARD_STATE",
+                    "phase": "S1901M",
+                    "timestamp": "2026-01-01T00:00:00+00:00",
+                    "payload": {"turn": sequence},
+                }
+            )
+        monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    
+>       response = get_frames(
+            {"pathParameters": {"gameId": "abc"}, "queryStringParameters": None}, None
+        )
+
+api/tests/test_replay_and_config_handlers.py:167: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+api/get_frames.py:20: in lambda_handler
+    table = boto3.resource("dynamodb").Table(os.environ["FRAMES_TABLE_NAME"])
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/__init__.py:102: in resource
+    return _get_default_session().resource(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:475: in resource
+    client = self.client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:337: in client
+    return self._session.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/context.py:123: in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/session.py:1031: in create_client
+    client = client_creator.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:161: in create_client
+    client_args = self._get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:561: in _get_client_args
+    return args_creator.get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:121: in get_client_args
+    final_args = self.compute_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:265: in compute_client_args
+    endpoint_config = self._compute_endpoint_config(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:459: in _compute_endpoint_config
+    return self._resolve_endpoint(**resolve_endpoint_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:577: in _resolve_endpoint
+    return endpoint_bridge.resolve(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:675: in resolve
+    resolved = self.endpoint_resolver.construct_endpoint(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:237: in construct_endpoint
+    result = self._endpoint_for_partition(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <botocore.regions.EndpointResolver object at 0x7f0211abe350>
+partition = OrderedDict({'defaults': OrderedDict({'hostname': '{service}.{region}.{dnsSuffix}', 'protocols': ['https'], 'signature...: OrderedDict({'variants': [OrderedDict({'hostname': 'xray-fips.us-west-2.amazonaws.com', 'tags': ['fips']})]})})})})})
+service_name = 'dynamodb', region_name = None, use_dualstack_endpoint = None
+use_fips_endpoint = None, force_partition = False
+
+    def _endpoint_for_partition(
+        self,
+        partition,
+        service_name,
+        region_name,
+        use_dualstack_endpoint,
+        use_fips_endpoint,
+        force_partition=False,
+    ):
+        partition_name = partition["partition"]
+        if (
+            use_dualstack_endpoint
+            and partition_name in self._UNSUPPORTED_DUALSTACK_PARTITIONS
+        ):
+            error_msg = (
+                "Dualstack endpoints are currently not supported"
+                f" for {partition_name} partition"
+            )
+            raise EndpointVariantError(tags=['dualstack'], error_msg=error_msg)
+    
+        # Get the service from the partition, or an empty template.
+        service_data = partition['services'].get(
+            service_name, DEFAULT_SERVICE_DATA
+        )
+        # Use the partition endpoint if no region is supplied.
+        if region_name is None:
+            if 'partitionEndpoint' in service_data:
+                region_name = service_data['partitionEndpoint']
+            else:
+>               raise NoRegionError()
+E               botocore.exceptions.NoRegionError: You must specify a region.
+
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:285: NoRegionError
+_______________ test_abort_game_stops_execution_and_writes_frame _______________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f02163281a0>
+
+    @mock_aws
+    def test_abort_game_stops_execution_and_writes_frame(monkeypatch: Any) -> None:
+        dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+        games_table = _games_table(dynamodb)
+        _frames_table(dynamodb)
+        games_table.put_item(
+            Item={
+                "PK": "GAME#abc",
+                "SK": "META",
+                "status": "RUNNING",
+                "createdAt": "2026-01-01T00:00:00+00:00",
+                "createdBy": "user-1",
+                "totalSpendUsd": Decimal("0"),
+            }
+        )
+        monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+        monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+        monkeypatch.setenv(
+            "STATE_MACHINE_ARN", "arn:aws:states:eu-central-1:111111111111:stateMachine:stub"
+        )
+        stepfunctions_client = Mock()
+        boto3_client = boto3.client
+    
+        def client(service_name: str, *args: Any, **kwargs: Any) -> Any:
+            if service_name == "stepfunctions":
+                return stepfunctions_client
+            return boto3_client(service_name, *args, **kwargs)
+    
+        with patch("api.abort_game.boto3.client", side_effect=client):
+>           response = abort_game({"pathParameters": {"gameId": "abc"}}, None)
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+api/tests/test_replay_and_config_handlers.py:205: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+api/abort_game.py:19: in lambda_handler
+    games_table = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/__init__.py:102: in resource
+    return _get_default_session().resource(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:475: in resource
+    client = self.client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:337: in client
+    return self._session.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/context.py:123: in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/session.py:1031: in create_client
+    client = client_creator.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:161: in create_client
+    client_args = self._get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:561: in _get_client_args
+    return args_creator.get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:121: in get_client_args
+    final_args = self.compute_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:265: in compute_client_args
+    endpoint_config = self._compute_endpoint_config(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:459: in _compute_endpoint_config
+    return self._resolve_endpoint(**resolve_endpoint_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:577: in _resolve_endpoint
+    return endpoint_bridge.resolve(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:675: in resolve
+    resolved = self.endpoint_resolver.construct_endpoint(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:237: in construct_endpoint
+    result = self._endpoint_for_partition(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <botocore.regions.EndpointResolver object at 0x7f02113c9f40>
+partition = OrderedDict({'defaults': OrderedDict({'hostname': '{service}.{region}.{dnsSuffix}', 'protocols': ['https'], 'signature...: OrderedDict({'variants': [OrderedDict({'hostname': 'xray-fips.us-west-2.amazonaws.com', 'tags': ['fips']})]})})})})})
+service_name = 'dynamodb', region_name = None, use_dualstack_endpoint = None
+use_fips_endpoint = None, force_partition = False
+
+    def _endpoint_for_partition(
+        self,
+        partition,
+        service_name,
+        region_name,
+        use_dualstack_endpoint,
+        use_fips_endpoint,
+        force_partition=False,
+    ):
+        partition_name = partition["partition"]
+        if (
+            use_dualstack_endpoint
+            and partition_name in self._UNSUPPORTED_DUALSTACK_PARTITIONS
+        ):
+            error_msg = (
+                "Dualstack endpoints are currently not supported"
+                f" for {partition_name} partition"
+            )
+            raise EndpointVariantError(tags=['dualstack'], error_msg=error_msg)
+    
+        # Get the service from the partition, or an empty template.
+        service_data = partition['services'].get(
+            service_name, DEFAULT_SERVICE_DATA
+        )
+        # Use the partition endpoint if no region is supplied.
+        if region_name is None:
+            if 'partitionEndpoint' in service_data:
+                region_name = service_data['partitionEndpoint']
+            else:
+>               raise NoRegionError()
+E               botocore.exceptions.NoRegionError: You must specify a region.
+
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:285: NoRegionError
+___________________ test_abort_game_rejects_non_running_game ___________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f021a8535b0>
+
+    @mock_aws
+    def test_abort_game_rejects_non_running_game(monkeypatch: Any) -> None:
+        dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+        games_table = _games_table(dynamodb)
+        games_table.put_item(
+            Item={
+                "PK": "GAME#abc",
+                "SK": "META",
+                "status": "ABORTED",
+                "createdAt": "2026-01-01T00:00:00+00:00",
+                "createdBy": "user-1",
+                "totalSpendUsd": Decimal("0"),
+            }
+        )
+        monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+        monkeypatch.setenv("STATE_MACHINE_ARN", "unused")
+    
+>       response = abort_game({"pathParameters": {"gameId": "abc"}}, None)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+api/tests/test_replay_and_config_handlers.py:235: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+api/abort_game.py:19: in lambda_handler
+    games_table = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/__init__.py:102: in resource
+    return _get_default_session().resource(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:475: in resource
+    client = self.client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:337: in client
+    return self._session.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/context.py:123: in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/session.py:1031: in create_client
+    client = client_creator.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:161: in create_client
+    client_args = self._get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:561: in _get_client_args
+    return args_creator.get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:121: in get_client_args
+    final_args = self.compute_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:265: in compute_client_args
+    endpoint_config = self._compute_endpoint_config(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:459: in _compute_endpoint_config
+    return self._resolve_endpoint(**resolve_endpoint_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:577: in _resolve_endpoint
+    return endpoint_bridge.resolve(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:675: in resolve
+    resolved = self.endpoint_resolver.construct_endpoint(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:237: in construct_endpoint
+    result = self._endpoint_for_partition(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <botocore.regions.EndpointResolver object at 0x7f020ff13b60>
+partition = OrderedDict({'defaults': OrderedDict({'hostname': '{service}.{region}.{dnsSuffix}', 'protocols': ['https'], 'signature...: OrderedDict({'variants': [OrderedDict({'hostname': 'xray-fips.us-west-2.amazonaws.com', 'tags': ['fips']})]})})})})})
+service_name = 'dynamodb', region_name = None, use_dualstack_endpoint = None
+use_fips_endpoint = None, force_partition = False
+
+    def _endpoint_for_partition(
+        self,
+        partition,
+        service_name,
+        region_name,
+        use_dualstack_endpoint,
+        use_fips_endpoint,
+        force_partition=False,
+    ):
+        partition_name = partition["partition"]
+        if (
+            use_dualstack_endpoint
+            and partition_name in self._UNSUPPORTED_DUALSTACK_PARTITIONS
+        ):
+            error_msg = (
+                "Dualstack endpoints are currently not supported"
+                f" for {partition_name} partition"
+            )
+            raise EndpointVariantError(tags=['dualstack'], error_msg=error_msg)
+    
+        # Get the service from the partition, or an empty template.
+        service_data = partition['services'].get(
+            service_name, DEFAULT_SERVICE_DATA
+        )
+        # Use the partition endpoint if no region is supplied.
+        if region_name is None:
+            if 'partitionEndpoint' in service_data:
+                region_name = service_data['partitionEndpoint']
+            else:
+>               raise NoRegionError()
+E               botocore.exceptions.NoRegionError: You must specify a region.
+
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:285: NoRegionError
+_________________ test_get_config_returns_defaults_and_catalog _________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f0211c8c6e0>
+
+    @mock_aws
+    def test_get_config_returns_defaults_and_catalog(monkeypatch: Any) -> None:
+        default_config = merge_game_config()
+        boto3.client("ssm", region_name="eu-central-1").put_parameter(
+            Name="/ai-diplomacy/dev/default-game-config",
+            Value=json.dumps(default_config),
+            Type="String",
+        )
+        monkeypatch.setenv(
+            "DEFAULT_GAME_CONFIG_PARAMETER_NAME", "/ai-diplomacy/dev/default-game-config"
+        )
+    
+>       response = get_config({}, None)
+                   ^^^^^^^^^^^^^^^^^^^^
+
+api/tests/test_replay_and_config_handlers.py:252: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+api/get_config.py:18: in lambda_handler
+    boto3.client("ssm")
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/__init__.py:93: in client
+    return _get_default_session().client(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:337: in client
+    return self._session.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/context.py:123: in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/session.py:1031: in create_client
+    client = client_creator.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:161: in create_client
+    client_args = self._get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:561: in _get_client_args
+    return args_creator.get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:121: in get_client_args
+    final_args = self.compute_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:265: in compute_client_args
+    endpoint_config = self._compute_endpoint_config(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:459: in _compute_endpoint_config
+    return self._resolve_endpoint(**resolve_endpoint_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:577: in _resolve_endpoint
+    return endpoint_bridge.resolve(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:675: in resolve
+    resolved = self.endpoint_resolver.construct_endpoint(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:237: in construct_endpoint
+    result = self._endpoint_for_partition(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <botocore.regions.EndpointResolver object at 0x7f02117c7150>
+partition = OrderedDict({'defaults': OrderedDict({'hostname': '{service}.{region}.{dnsSuffix}', 'protocols': ['https'], 'signature...: OrderedDict({'variants': [OrderedDict({'hostname': 'xray-fips.us-west-2.amazonaws.com', 'tags': ['fips']})]})})})})})
+service_name = 'ssm', region_name = None, use_dualstack_endpoint = None
+use_fips_endpoint = None, force_partition = False
+
+    def _endpoint_for_partition(
+        self,
+        partition,
+        service_name,
+        region_name,
+        use_dualstack_endpoint,
+        use_fips_endpoint,
+        force_partition=False,
+    ):
+        partition_name = partition["partition"]
+        if (
+            use_dualstack_endpoint
+            and partition_name in self._UNSUPPORTED_DUALSTACK_PARTITIONS
+        ):
+            error_msg = (
+                "Dualstack endpoints are currently not supported"
+                f" for {partition_name} partition"
+            )
+            raise EndpointVariantError(tags=['dualstack'], error_msg=error_msg)
+    
+        # Get the service from the partition, or an empty template.
+        service_data = partition['services'].get(
+            service_name, DEFAULT_SERVICE_DATA
+        )
+        # Use the partition endpoint if no region is supplied.
+        if region_name is None:
+            if 'partitionEndpoint' in service_data:
+                region_name = service_data['partitionEndpoint']
+            else:
+>               raise NoRegionError()
+E               botocore.exceptions.NoRegionError: You must specify a region.
+
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:285: NoRegionError
+______________ test_frame_writer_persists_structured_board_state _______________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f021907f690>
+
+    @mock_aws
+    def test_frame_writer_persists_structured_board_state(monkeypatch: Any) -> None:
+        dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+        frames_table = dynamodb.create_table(
+            TableName="frames",
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+            AttributeDefinitions=[
+                {"AttributeName": "PK", "AttributeType": "S"},
+                {"AttributeName": "SK", "AttributeType": "S"},
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        games_table = dynamodb.create_table(
+            TableName="games",
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+            AttributeDefinitions=[
+                {"AttributeName": "PK", "AttributeType": "S"},
+                {"AttributeName": "SK", "AttributeType": "S"},
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+        monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    
+>       lambda_handler(
+            {
+                "gameId": "game-123",
+                "frame": {
+                    "type": "BOARD_STATE",
+                    "phase": "1901-SPRING-MOVEMENT",
+                    "timestamp": "2026-08-26T00:00:00Z",
+                    "payload": {"units": [{"power": "FRANCE", "location": "Paris"}]},
+                },
+            },
+            None,
+        )
+
+orchestration/tests/test_frame_writer.py:39: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+orchestration/frame_writer.py:18: in lambda_handler
+    write_frame(event["gameId"], event["frame"])
+orchestration/frame_writer.py:24: in write_frame
+    write_frames(game_id, [frame])
+orchestration/frame_writer.py:32: in write_frames
+    counter = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/__init__.py:102: in resource
+    return _get_default_session().resource(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:475: in resource
+    client = self.client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:337: in client
+    return self._session.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/context.py:123: in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/session.py:1031: in create_client
+    client = client_creator.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:161: in create_client
+    client_args = self._get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:561: in _get_client_args
+    return args_creator.get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:121: in get_client_args
+    final_args = self.compute_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:265: in compute_client_args
+    endpoint_config = self._compute_endpoint_config(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:459: in _compute_endpoint_config
+    return self._resolve_endpoint(**resolve_endpoint_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:577: in _resolve_endpoint
+    return endpoint_bridge.resolve(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:675: in resolve
+    resolved = self.endpoint_resolver.construct_endpoint(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:237: in construct_endpoint
+    result = self._endpoint_for_partition(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <botocore.regions.EndpointResolver object at 0x7f0216b76cf0>
+partition = OrderedDict({'defaults': OrderedDict({'hostname': '{service}.{region}.{dnsSuffix}', 'protocols': ['https'], 'signature...: OrderedDict({'variants': [OrderedDict({'hostname': 'xray-fips.us-west-2.amazonaws.com', 'tags': ['fips']})]})})})})})
+service_name = 'dynamodb', region_name = None, use_dualstack_endpoint = None
+use_fips_endpoint = None, force_partition = False
+
+    def _endpoint_for_partition(
+        self,
+        partition,
+        service_name,
+        region_name,
+        use_dualstack_endpoint,
+        use_fips_endpoint,
+        force_partition=False,
+    ):
+        partition_name = partition["partition"]
+        if (
+            use_dualstack_endpoint
+            and partition_name in self._UNSUPPORTED_DUALSTACK_PARTITIONS
+        ):
+            error_msg = (
+                "Dualstack endpoints are currently not supported"
+                f" for {partition_name} partition"
+            )
+            raise EndpointVariantError(tags=['dualstack'], error_msg=error_msg)
+    
+        # Get the service from the partition, or an empty template.
+        service_data = partition['services'].get(
+            service_name, DEFAULT_SERVICE_DATA
+        )
+        # Use the partition endpoint if no region is supplied.
+        if region_name is None:
+            if 'partitionEndpoint' in service_data:
+                region_name = service_data['partitionEndpoint']
+            else:
+>               raise NoRegionError()
+E               botocore.exceptions.NoRegionError: You must specify a region.
+
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:285: NoRegionError
+____________ test_frame_writer_persists_multiple_frames_in_sequence ____________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f020f05e190>
+
+    @mock_aws
+    def test_frame_writer_persists_multiple_frames_in_sequence(monkeypatch: Any) -> None:
+        dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+        frames_table = dynamodb.create_table(
+            TableName="frames",
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+            AttributeDefinitions=[
+                {"AttributeName": "PK", "AttributeType": "S"},
+                {"AttributeName": "SK", "AttributeType": "S"},
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        games_table = dynamodb.create_table(
+            TableName="games",
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+            AttributeDefinitions=[
+                {"AttributeName": "PK", "AttributeType": "S"},
+                {"AttributeName": "SK", "AttributeType": "S"},
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+        monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    
+>       lambda_handler(
+            {
+                "gameId": "game-123",
+                "frames": [
+                    {
+                        "type": "RESOLUTION",
+                        "phase": "1901-SPRING-MOVEMENT",
+                        "timestamp": "2026-08-26T00:00:00Z",
+                        "payload": {"dislodged": []},
+                    },
+                    {
+                        "type": "BOARD_STATE",
+                        "phase": "1901-FALL-MOVEMENT",
+                        "timestamp": "2026-08-26T00:00:01Z",
+                        "payload": {"units": [{"power": "FRANCE", "location": "Paris"}]},
+                    },
+                ],
+            },
+            None,
+        )
+
+orchestration/tests/test_frame_writer.py:89: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+orchestration/frame_writer.py:16: in lambda_handler
+    write_frames(event["gameId"], event["frames"])
+orchestration/frame_writer.py:32: in write_frames
+    counter = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/__init__.py:102: in resource
+    return _get_default_session().resource(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:475: in resource
+    client = self.client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:337: in client
+    return self._session.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/context.py:123: in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/session.py:1031: in create_client
+    client = client_creator.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:161: in create_client
+    client_args = self._get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:561: in _get_client_args
+    return args_creator.get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:121: in get_client_args
+    final_args = self.compute_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:265: in compute_client_args
+    endpoint_config = self._compute_endpoint_config(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:459: in _compute_endpoint_config
+    return self._resolve_endpoint(**resolve_endpoint_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:577: in _resolve_endpoint
+    return endpoint_bridge.resolve(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:675: in resolve
+    resolved = self.endpoint_resolver.construct_endpoint(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:237: in construct_endpoint
+    result = self._endpoint_for_partition(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <botocore.regions.EndpointResolver object at 0x7f020f058390>
+partition = OrderedDict({'defaults': OrderedDict({'hostname': '{service}.{region}.{dnsSuffix}', 'protocols': ['https'], 'signature...: OrderedDict({'variants': [OrderedDict({'hostname': 'xray-fips.us-west-2.amazonaws.com', 'tags': ['fips']})]})})})})})
+service_name = 'dynamodb', region_name = None, use_dualstack_endpoint = None
+use_fips_endpoint = None, force_partition = False
+
+    def _endpoint_for_partition(
+        self,
+        partition,
+        service_name,
+        region_name,
+        use_dualstack_endpoint,
+        use_fips_endpoint,
+        force_partition=False,
+    ):
+        partition_name = partition["partition"]
+        if (
+            use_dualstack_endpoint
+            and partition_name in self._UNSUPPORTED_DUALSTACK_PARTITIONS
+        ):
+            error_msg = (
+                "Dualstack endpoints are currently not supported"
+                f" for {partition_name} partition"
+            )
+            raise EndpointVariantError(tags=['dualstack'], error_msg=error_msg)
+    
+        # Get the service from the partition, or an empty template.
+        service_data = partition['services'].get(
+            service_name, DEFAULT_SERVICE_DATA
+        )
+        # Use the partition endpoint if no region is supplied.
+        if region_name is None:
+            if 'partitionEndpoint' in service_data:
+                region_name = service_data['partitionEndpoint']
+            else:
+>               raise NoRegionError()
+E               botocore.exceptions.NoRegionError: You must specify a region.
+
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:285: NoRegionError
+___________ test_context_returns_only_private_inbox_and_public_press ___________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f020e8bdd30>
+
+    @mock_aws
+    def test_context_returns_only_private_inbox_and_public_press(monkeypatch: Any) -> None:
+        table = _create_frames_table(boto3.resource("dynamodb", region_name="eu-central-1"))
+        monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+        for sequence, sender, recipient, body in [
+            (1, "ENGLAND", "FRANCE", "Private for France."),
+            (2, "GERMANY", "PUBLIC", "Public announcement."),
+            (3, "ITALY", "AUSTRIA", "Private for Austria."),
+        ]:
+            table.put_item(
+                Item={
+                    "PK": "GAME#game-123",
+                    "SK": f"FRAME#{sequence:05d}",
+                    "type": "MESSAGE",
+                    "payload": {"from": sender, "to": recipient, "body": body},
+                }
+            )
+    
+>       result = lambda_handler({"gameId": "game-123", "power": "FRANCE"}, None)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+orchestration/tests/test_negotiation_context.py:43: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+orchestration/negotiation_context.py:17: in lambda_handler
+    return {"messages": load_inbox(event["gameId"], event["power"])}
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+orchestration/negotiation_context.py:25: in load_inbox
+    table = boto3.resource("dynamodb").Table(os.environ["FRAMES_TABLE_NAME"])
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/__init__.py:102: in resource
+    return _get_default_session().resource(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:475: in resource
+    client = self.client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:337: in client
+    return self._session.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/context.py:123: in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/session.py:1031: in create_client
+    client = client_creator.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:161: in create_client
+    client_args = self._get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:561: in _get_client_args
+    return args_creator.get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:121: in get_client_args
+    final_args = self.compute_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:265: in compute_client_args
+    endpoint_config = self._compute_endpoint_config(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:459: in _compute_endpoint_config
+    return self._resolve_endpoint(**resolve_endpoint_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:577: in _resolve_endpoint
+    return endpoint_bridge.resolve(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:675: in resolve
+    resolved = self.endpoint_resolver.construct_endpoint(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:237: in construct_endpoint
+    result = self._endpoint_for_partition(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <botocore.regions.EndpointResolver object at 0x7f0219067110>
+partition = OrderedDict({'defaults': OrderedDict({'hostname': '{service}.{region}.{dnsSuffix}', 'protocols': ['https'], 'signature...: OrderedDict({'variants': [OrderedDict({'hostname': 'xray-fips.us-west-2.amazonaws.com', 'tags': ['fips']})]})})})})})
+service_name = 'dynamodb', region_name = None, use_dualstack_endpoint = None
+use_fips_endpoint = None, force_partition = False
+
+    def _endpoint_for_partition(
+        self,
+        partition,
+        service_name,
+        region_name,
+        use_dualstack_endpoint,
+        use_fips_endpoint,
+        force_partition=False,
+    ):
+        partition_name = partition["partition"]
+        if (
+            use_dualstack_endpoint
+            and partition_name in self._UNSUPPORTED_DUALSTACK_PARTITIONS
+        ):
+            error_msg = (
+                "Dualstack endpoints are currently not supported"
+                f" for {partition_name} partition"
+            )
+            raise EndpointVariantError(tags=['dualstack'], error_msg=error_msg)
+    
+        # Get the service from the partition, or an empty template.
+        service_data = partition['services'].get(
+            service_name, DEFAULT_SERVICE_DATA
+        )
+        # Use the partition endpoint if no region is supplied.
+        if region_name is None:
+            if 'partitionEndpoint' in service_data:
+                region_name = service_data['partitionEndpoint']
+            else:
+>               raise NoRegionError()
+E               botocore.exceptions.NoRegionError: You must specify a region.
+
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:285: NoRegionError
+___________ test_negotiation_writer_persists_ordered_message_frames ____________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f020df3de10>
+
+    @mock_aws
+    def test_negotiation_writer_persists_ordered_message_frames(monkeypatch: Any) -> None:
+        dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+        frames_table = _create_table(dynamodb, "frames")
+        _create_table(dynamodb, "games")
+        monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+        monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    
+>       result = lambda_handler(
+            {
+                "gameId": "game-123",
+                "power": "FRANCE",
+                "phase": "1901-SPRING-NEGOTIATION-R1",
+                "timestamp": "2026-08-27T00:00:00Z",
+                "maxMessages": 3,
+                "toolCalls": [
+                    {
+                        "id": "tool-1",
+                        "name": "send_messages",
+                        "input": {
+                            "messages": [
+                                {"to": "ENGLAND", "body": "Let us cooperate."},
+                                {"to": "PUBLIC", "body": "France seeks peace."},
+                            ]
+                        },
+                    },
+                    {"id": "tool-2", "name": "submit_orders", "input": {"orders": ["A PAR - BUR"]}},
+                ],
+            },
+            None,
+        )
+
+orchestration/tests/test_negotiation_writer.py:33: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+orchestration/negotiation_writer.py:160: in lambda_handler
+    write_frames(event["gameId"], result.frames)
+orchestration/frame_writer.py:32: in write_frames
+    counter = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/__init__.py:102: in resource
+    return _get_default_session().resource(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:475: in resource
+    client = self.client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:337: in client
+    return self._session.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/context.py:123: in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/session.py:1031: in create_client
+    client = client_creator.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:161: in create_client
+    client_args = self._get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:561: in _get_client_args
+    return args_creator.get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:121: in get_client_args
+    final_args = self.compute_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:265: in compute_client_args
+    endpoint_config = self._compute_endpoint_config(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:459: in _compute_endpoint_config
+    return self._resolve_endpoint(**resolve_endpoint_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:577: in _resolve_endpoint
+    return endpoint_bridge.resolve(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:675: in resolve
+    resolved = self.endpoint_resolver.construct_endpoint(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:237: in construct_endpoint
+    result = self._endpoint_for_partition(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <botocore.regions.EndpointResolver object at 0x7f021109c350>
+partition = OrderedDict({'defaults': OrderedDict({'hostname': '{service}.{region}.{dnsSuffix}', 'protocols': ['https'], 'signature...: OrderedDict({'variants': [OrderedDict({'hostname': 'xray-fips.us-west-2.amazonaws.com', 'tags': ['fips']})]})})})})})
+service_name = 'dynamodb', region_name = None, use_dualstack_endpoint = None
+use_fips_endpoint = None, force_partition = False
+
+    def _endpoint_for_partition(
+        self,
+        partition,
+        service_name,
+        region_name,
+        use_dualstack_endpoint,
+        use_fips_endpoint,
+        force_partition=False,
+    ):
+        partition_name = partition["partition"]
+        if (
+            use_dualstack_endpoint
+            and partition_name in self._UNSUPPORTED_DUALSTACK_PARTITIONS
+        ):
+            error_msg = (
+                "Dualstack endpoints are currently not supported"
+                f" for {partition_name} partition"
+            )
+            raise EndpointVariantError(tags=['dualstack'], error_msg=error_msg)
+    
+        # Get the service from the partition, or an empty template.
+        service_data = partition['services'].get(
+            service_name, DEFAULT_SERVICE_DATA
+        )
+        # Use the partition endpoint if no region is supplied.
+        if region_name is None:
+            if 'partitionEndpoint' in service_data:
+                region_name = service_data['partitionEndpoint']
+            else:
+>               raise NoRegionError()
+E               botocore.exceptions.NoRegionError: You must specify a region.
+
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:285: NoRegionError
+__________ test_negotiation_writer_normalizes_all_recipient_to_public __________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f020d772c80>
+
+    @mock_aws
+    def test_negotiation_writer_normalizes_all_recipient_to_public(monkeypatch: Any) -> None:
+        dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+        frames_table = _create_table(dynamodb, "frames")
+        _create_table(dynamodb, "games")
+        monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+        monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    
+>       result = lambda_handler(
+            {
+                "gameId": "game-123",
+                "power": "FRANCE",
+                "phase": "1901-SPRING-NEGOTIATION-R1",
+                "timestamp": "2026-08-27T00:00:00Z",
+                "maxMessages": 3,
+                "toolCalls": [
+                    {
+                        "id": "tool-1",
+                        "name": "send_messages",
+                        "input": {"messages": [{"to": "ALL", "body": "Peace for all."}]},
+                    },
+                ],
+            },
+            None,
+        )
+
+orchestration/tests/test_negotiation_writer.py:79: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+orchestration/negotiation_writer.py:160: in lambda_handler
+    write_frames(event["gameId"], result.frames)
+orchestration/frame_writer.py:32: in write_frames
+    counter = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/__init__.py:102: in resource
+    return _get_default_session().resource(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:475: in resource
+    client = self.client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:337: in client
+    return self._session.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/context.py:123: in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/session.py:1031: in create_client
+    client = client_creator.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:161: in create_client
+    client_args = self._get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:561: in _get_client_args
+    return args_creator.get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:121: in get_client_args
+    final_args = self.compute_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:265: in compute_client_args
+    endpoint_config = self._compute_endpoint_config(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:459: in _compute_endpoint_config
+    return self._resolve_endpoint(**resolve_endpoint_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:577: in _resolve_endpoint
+    return endpoint_bridge.resolve(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:675: in resolve
+    resolved = self.endpoint_resolver.construct_endpoint(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:237: in construct_endpoint
+    result = self._endpoint_for_partition(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <botocore.regions.EndpointResolver object at 0x7f0218c32fc0>
+partition = OrderedDict({'defaults': OrderedDict({'hostname': '{service}.{region}.{dnsSuffix}', 'protocols': ['https'], 'signature...: OrderedDict({'variants': [OrderedDict({'hostname': 'xray-fips.us-west-2.amazonaws.com', 'tags': ['fips']})]})})})})})
+service_name = 'dynamodb', region_name = None, use_dualstack_endpoint = None
+use_fips_endpoint = None, force_partition = False
+
+    def _endpoint_for_partition(
+        self,
+        partition,
+        service_name,
+        region_name,
+        use_dualstack_endpoint,
+        use_fips_endpoint,
+        force_partition=False,
+    ):
+        partition_name = partition["partition"]
+        if (
+            use_dualstack_endpoint
+            and partition_name in self._UNSUPPORTED_DUALSTACK_PARTITIONS
+        ):
+            error_msg = (
+                "Dualstack endpoints are currently not supported"
+                f" for {partition_name} partition"
+            )
+            raise EndpointVariantError(tags=['dualstack'], error_msg=error_msg)
+    
+        # Get the service from the partition, or an empty template.
+        service_data = partition['services'].get(
+            service_name, DEFAULT_SERVICE_DATA
+        )
+        # Use the partition endpoint if no region is supplied.
+        if region_name is None:
+            if 'partitionEndpoint' in service_data:
+                region_name = service_data['partitionEndpoint']
+            else:
+>               raise NoRegionError()
+E               botocore.exceptions.NoRegionError: You must specify a region.
+
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:285: NoRegionError
+___________ test_negotiation_writer_treats_orders_only_as_readiness ____________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f020cfda7b0>
+
+    @mock_aws
+    def test_negotiation_writer_treats_orders_only_as_readiness(monkeypatch: Any) -> None:
+        dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+        frames_table = _create_table(dynamodb, "frames")
+        _create_table(dynamodb, "games")
+        monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+        monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    
+>       result = lambda_handler(
+            {
+                "gameId": "game-123",
+                "power": "FRANCE",
+                "phase": "1901-SPRING-NEGOTIATION-R1",
+                "timestamp": "2026-08-27T00:00:00Z",
+                "maxMessages": 8,
+                "toolCalls": [
+                    {"id": "tool-1", "name": "submit_orders", "input": {"orders": ["A PAR - BUR"]}}
+                ],
+            },
+            None,
+        )
+
+orchestration/tests/test_negotiation_writer.py:112: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+orchestration/negotiation_writer.py:160: in lambda_handler
+    write_frames(event["gameId"], result.frames)
+orchestration/frame_writer.py:32: in write_frames
+    counter = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/__init__.py:102: in resource
+    return _get_default_session().resource(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:475: in resource
+    client = self.client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:337: in client
+    return self._session.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/context.py:123: in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/session.py:1031: in create_client
+    client = client_creator.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:161: in create_client
+    client_args = self._get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:561: in _get_client_args
+    return args_creator.get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:121: in get_client_args
+    final_args = self.compute_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:265: in compute_client_args
+    endpoint_config = self._compute_endpoint_config(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:459: in _compute_endpoint_config
+    return self._resolve_endpoint(**resolve_endpoint_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:577: in _resolve_endpoint
+    return endpoint_bridge.resolve(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:675: in resolve
+    resolved = self.endpoint_resolver.construct_endpoint(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:237: in construct_endpoint
+    result = self._endpoint_for_partition(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <botocore.regions.EndpointResolver object at 0x7f0218f34ec0>
+partition = OrderedDict({'defaults': OrderedDict({'hostname': '{service}.{region}.{dnsSuffix}', 'protocols': ['https'], 'signature...: OrderedDict({'variants': [OrderedDict({'hostname': 'xray-fips.us-west-2.amazonaws.com', 'tags': ['fips']})]})})})})})
+service_name = 'dynamodb', region_name = None, use_dualstack_endpoint = None
+use_fips_endpoint = None, force_partition = False
+
+    def _endpoint_for_partition(
+        self,
+        partition,
+        service_name,
+        region_name,
+        use_dualstack_endpoint,
+        use_fips_endpoint,
+        force_partition=False,
+    ):
+        partition_name = partition["partition"]
+        if (
+            use_dualstack_endpoint
+            and partition_name in self._UNSUPPORTED_DUALSTACK_PARTITIONS
+        ):
+            error_msg = (
+                "Dualstack endpoints are currently not supported"
+                f" for {partition_name} partition"
+            )
+            raise EndpointVariantError(tags=['dualstack'], error_msg=error_msg)
+    
+        # Get the service from the partition, or an empty template.
+        service_data = partition['services'].get(
+            service_name, DEFAULT_SERVICE_DATA
+        )
+        # Use the partition endpoint if no region is supplied.
+        if region_name is None:
+            if 'partitionEndpoint' in service_data:
+                region_name = service_data['partitionEndpoint']
+            else:
+>               raise NoRegionError()
+E               botocore.exceptions.NoRegionError: You must specify a region.
+
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:285: NoRegionError
+_________ test_negotiation_writer_treats_end_negotiation_as_readiness __________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f0212bd12b0>
+
+    @mock_aws
+    def test_negotiation_writer_treats_end_negotiation_as_readiness(monkeypatch: Any) -> None:
+        dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+        frames_table = _create_table(dynamodb, "frames")
+        _create_table(dynamodb, "games")
+        monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+        monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    
+>       result = lambda_handler(
+            {
+                "gameId": "game-123",
+                "power": "FRANCE",
+                "phase": "1901-SPRING-NEGOTIATION-R1",
+                "timestamp": "2026-08-27T00:00:00Z",
+                "maxMessages": 8,
+                "toolCalls": [{"id": "tool-1", "name": "end_negotiation", "input": {}}],
+            },
+            None,
+        )
+
+orchestration/tests/test_negotiation_writer.py:141: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+orchestration/negotiation_writer.py:160: in lambda_handler
+    write_frames(event["gameId"], result.frames)
+orchestration/frame_writer.py:32: in write_frames
+    counter = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/__init__.py:102: in resource
+    return _get_default_session().resource(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:475: in resource
+    client = self.client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:337: in client
+    return self._session.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/context.py:123: in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/session.py:1031: in create_client
+    client = client_creator.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:161: in create_client
+    client_args = self._get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:561: in _get_client_args
+    return args_creator.get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:121: in get_client_args
+    final_args = self.compute_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:265: in compute_client_args
+    endpoint_config = self._compute_endpoint_config(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:459: in _compute_endpoint_config
+    return self._resolve_endpoint(**resolve_endpoint_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:577: in _resolve_endpoint
+    return endpoint_bridge.resolve(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:675: in resolve
+    resolved = self.endpoint_resolver.construct_endpoint(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:237: in construct_endpoint
+    result = self._endpoint_for_partition(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <botocore.regions.EndpointResolver object at 0x7f02126a2670>
+partition = OrderedDict({'defaults': OrderedDict({'hostname': '{service}.{region}.{dnsSuffix}', 'protocols': ['https'], 'signature...: OrderedDict({'variants': [OrderedDict({'hostname': 'xray-fips.us-west-2.amazonaws.com', 'tags': ['fips']})]})})})})})
+service_name = 'dynamodb', region_name = None, use_dualstack_endpoint = None
+use_fips_endpoint = None, force_partition = False
+
+    def _endpoint_for_partition(
+        self,
+        partition,
+        service_name,
+        region_name,
+        use_dualstack_endpoint,
+        use_fips_endpoint,
+        force_partition=False,
+    ):
+        partition_name = partition["partition"]
+        if (
+            use_dualstack_endpoint
+            and partition_name in self._UNSUPPORTED_DUALSTACK_PARTITIONS
+        ):
+            error_msg = (
+                "Dualstack endpoints are currently not supported"
+                f" for {partition_name} partition"
+            )
+            raise EndpointVariantError(tags=['dualstack'], error_msg=error_msg)
+    
+        # Get the service from the partition, or an empty template.
+        service_data = partition['services'].get(
+            service_name, DEFAULT_SERVICE_DATA
+        )
+        # Use the partition endpoint if no region is supplied.
+        if region_name is None:
+            if 'partitionEndpoint' in service_data:
+                region_name = service_data['partitionEndpoint']
+            else:
+>               raise NoRegionError()
+E               botocore.exceptions.NoRegionError: You must specify a region.
+
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:285: NoRegionError
+______________ test_negotiation_writer_ignores_diary_entry_calls _______________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f0211c8f380>
+
+    @mock_aws
+    def test_negotiation_writer_ignores_diary_entry_calls(monkeypatch: Any) -> None:
+        dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+        frames_table = _create_table(dynamodb, "frames")
+        _create_table(dynamodb, "games")
+        monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+        monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    
+>       result = lambda_handler(
+            {
+                "gameId": "game-123",
+                "power": "FRANCE",
+                "phase": "1901-SPRING-NEGOTIATION-R1",
+                "timestamp": "2026-08-27T00:00:00Z",
+                "maxMessages": 8,
+                "toolCalls": [
+                    {"id": "tool-1", "name": "diary_entry", "input": {"summary": "s", "plan": "p"}},
+                    {"id": "tool-2", "name": "submit_orders", "input": {"orders": []}},
+                ],
+            },
+            None,
+        )
+
+orchestration/tests/test_negotiation_writer.py:168: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+orchestration/negotiation_writer.py:160: in lambda_handler
+    write_frames(event["gameId"], result.frames)
+orchestration/frame_writer.py:32: in write_frames
+    counter = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/__init__.py:102: in resource
+    return _get_default_session().resource(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:475: in resource
+    client = self.client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/boto3/session.py:337: in client
+    return self._session.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/context.py:123: in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/session.py:1031: in create_client
+    client = client_creator.create_client(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:161: in create_client
+    client_args = self._get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:561: in _get_client_args
+    return args_creator.get_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:121: in get_client_args
+    final_args = self.compute_client_args(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:265: in compute_client_args
+    endpoint_config = self._compute_endpoint_config(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:459: in _compute_endpoint_config
+    return self._resolve_endpoint(**resolve_endpoint_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/args.py:577: in _resolve_endpoint
+    return endpoint_bridge.resolve(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/client.py:675: in resolve
+    resolved = self.endpoint_resolver.construct_endpoint(
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:237: in construct_endpoint
+    result = self._endpoint_for_partition(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <botocore.regions.EndpointResolver object at 0x7f020fe7e490>
+partition = OrderedDict({'defaults': OrderedDict({'hostname': '{service}.{region}.{dnsSuffix}', 'protocols': ['https'], 'signature...: OrderedDict({'variants': [OrderedDict({'hostname': 'xray-fips.us-west-2.amazonaws.com', 'tags': ['fips']})]})})})})})
+service_name = 'dynamodb', region_name = None, use_dualstack_endpoint = None
+use_fips_endpoint = None, force_partition = False
+
+    def _endpoint_for_partition(
+        self,
+        partition,
+        service_name,
+        region_name,
+        use_dualstack_endpoint,
+        use_fips_endpoint,
+        force_partition=False,
+    ):
+        partition_name = partition["partition"]
+        if (
+            use_dualstack_endpoint
+            and partition_name in self._UNSUPPORTED_DUALSTACK_PARTITIONS
+        ):
+            error_msg = (
+                "Dualstack endpoints are currently not supported"
+                f" for {partition_name} partition"
+            )
+            raise EndpointVariantError(tags=['dualstack'], error_msg=error_msg)
+    
+        # Get the service from the partition, or an empty template.
+        service_data = partition['services'].get(
+            service_name, DEFAULT_SERVICE_DATA
+        )
+        # Use the partition endpoint if no region is supplied.
+        if region_name is None:
+            if 'partitionEndpoint' in service_data:
+                region_name = service_data['partitionEndpoint']
+            else:
+>               raise NoRegionError()
+E               botocore.exceptions.NoRegionError: You must specify a region.
+
+/opt/hostedtoolcache/Python/3.14.7/x64/lib/python3.14/site-packages/botocore/regions.py:285: NoRegionError
+=========================== short test summary info ============================
+FAILED api/tests/test_api_handlers.py::test_create_game_persists_resolved_config_then_starts_execution - botocore.exceptions.NoRegionError: You must specify a region.
+FAILED api/tests/test_replay_and_config_handlers.py::test_get_game_returns_meta_item - botocore.exceptions.NoRegionError: You must specify a region.
+FAILED api/tests/test_replay_and_config_handlers.py::test_get_game_reconciles_a_finished_execution - botocore.exceptions.NoRegionError: You must specify a region.
+FAILED api/tests/test_replay_and_config_handlers.py::test_get_game_returns_404_when_missing - botocore.exceptions.NoRegionError: You must specify a region.
+FAILED api/tests/test_replay_and_config_handlers.py::test_list_games_sorts_newest_first - botocore.exceptions.NoRegionError: You must specify a region.
+FAILED api/tests/test_replay_and_config_handlers.py::test_get_frames_returns_frames_in_order - botocore.exceptions.NoRegionError: You must specify a region.
+FAILED api/tests/test_replay_and_config_handlers.py::test_abort_game_stops_execution_and_writes_frame - botocore.exceptions.NoRegionError: You must specify a region.
+FAILED api/tests/test_replay_and_config_handlers.py::test_abort_game_rejects_non_running_game - botocore.exceptions.NoRegionError: You must specify a region.
+FAILED api/tests/test_replay_and_config_handlers.py::test_get_config_returns_defaults_and_catalog - botocore.exceptions.NoRegionError: You must specify a region.
+FAILED orchestration/tests/test_frame_writer.py::test_frame_writer_persists_structured_board_state - botocore.exceptions.NoRegionError: You must specify a region.
+FAILED orchestration/tests/test_frame_writer.py::test_frame_writer_persists_multiple_frames_in_sequence - botocore.exceptions.NoRegionError: You must specify a region.
+FAILED orchestration/tests/test_negotiation_context.py::test_context_returns_only_private_inbox_and_public_press - botocore.exceptions.NoRegionError: You must specify a region.
+FAILED orchestration/tests/test_negotiation_writer.py::test_negotiation_writer_persists_ordered_message_frames - botocore.exceptions.NoRegionError: You must specify a region.
+FAILED orchestration/tests/test_negotiation_writer.py::test_negotiation_writer_normalizes_all_recipient_to_public - botocore.exceptions.NoRegionError: You must specify a region.
+FAILED orchestration/tests/test_negotiation_writer.py::test_negotiation_writer_treats_orders_only_as_readiness - botocore.exceptions.NoRegionError: You must specify a region.
+FAILED orchestration/tests/test_negotiation_writer.py::test_negotiation_writer_treats_end_negotiation_as_readiness - botocore.exceptions.NoRegionError: You must specify a region.
+FAILED orchestration/tests/test_negotiation_writer.py::test_negotiation_writer_ignores_diary_entry_calls - botocore.exceptions.NoRegionError: You must specify a region.
+======================== 17 failed, 292 passed in 6.84s ========================
+Error: Process completed with exit code 1.
