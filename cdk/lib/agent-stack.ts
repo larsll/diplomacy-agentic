@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { CfnResource, Duration, Stack } from "aws-cdk-lib";
@@ -57,8 +57,12 @@ export class AgentStack extends StageStack {
     ).trim();
     // Single source of truth for adjacency is the vendored pydip map; render it here so the
     // Harness's baked-in system prompt never drifts from engine/map_render.py's own tests.
+    // Falls back to the PATH python3 (e.g. in CI, which installs deps into the system interpreter
+    // rather than a project-local .venv) when no .venv exists.
+    const venvPython = `${__dirname}/../../.venv/bin/python`;
+    const pythonExecutable = existsSync(venvPython) ? venvPython : "python3";
     const mapAdjacency = execFileSync(
-      `${__dirname}/../../.venv/bin/python`,
+      pythonExecutable,
       ["-c", "from engine.map_render import render_static_map; print(render_static_map())"],
       { cwd: `${__dirname}/../..`, encoding: "utf8" },
     ).trim();
