@@ -386,6 +386,21 @@ function PowerBadge({ power }: { power: string }) {
   );
 }
 
+function formatOrder(order: {
+  type: string;
+  location: string;
+  destination?: string;
+  unitType?: string;
+}): string {
+  if (order.type === "BUILD") {
+    return `BUILD ${order.unitType ?? "UNIT"} ${order.location}`;
+  }
+  if (order.destination) {
+    return `${order.type} ${order.location} -> ${order.destination}`;
+  }
+  return `${order.type} ${order.location}`;
+}
+
 function FrameLine({ frame }: { frame: Frame }) {
   const payload = frame.payload as Record<string, unknown>;
   switch (frame.type) {
@@ -410,13 +425,17 @@ function FrameLine({ frame }: { frame: Frame }) {
         </Box>
       );
     case "ORDER_SUBMITTED": {
-      const orders = (payload.orders as { type: string; location: string; destination?: string }[]) ?? [];
+      const orders =
+        (payload.orders as {
+          type: string;
+          location: string;
+          destination?: string;
+          unitType?: string;
+        }[]) ?? [];
       return (
         <Box>
           <PowerBadge power={str(payload, "power")} />{" "}
-          {orders
-            .map((order) => `${order.type} ${order.location}${order.destination ? ` -> ${order.destination}` : ""}`)
-            .join("; ")}
+          {orders.map((order) => formatOrder(order)).join("; ")}
         </Box>
       );
     }

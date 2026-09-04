@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from collections.abc import Iterable, Mapping
@@ -86,13 +87,35 @@ def negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, 
         except AgentTimeoutError:
             return _write_negotiation_degraded(game_id, power, phase, "TIMEOUT")
         except AgentMalformedOutputError as error:
-            return _write_negotiation_degraded(game_id, power, phase, "MALFORMED_OUTPUT", str(error))
+            return _write_negotiation_degraded(
+                game_id,
+                power,
+                phase,
+                "MALFORMED_OUTPUT",
+                str(error),
+            )
 
         timestamp = datetime.now(UTC).isoformat()
         result = evaluate_negotiation_turn(power, phase, timestamp, tool_calls, max_messages)
         if result.all_valid:
             write_frames(game_id, result.frames)
             written = sum(1 for frame in result.frames if frame["type"] == "MESSAGE")
+            _send_confirmation(
+                harness_arn=event["harnessArn"],
+                game_id=game_id,
+                power=power,
+                model_id=event.get("modelId"),
+                messages=messages,
+                tool_calls=tool_calls,
+                tool_results=[
+                    {
+                        "toolUseId": tool_result.tool_use_id,
+                        "status": tool_result.status,
+                        "content": [{"text": tool_result.text}],
+                    }
+                    for tool_result in result.tool_results
+                ],
+            )
             return {"written": written, "ready": result.ready}
         if attempt == _MAX_TOOL_CORRECTION_ATTEMPTS:
             detail = "; ".join(r.text for r in result.tool_results if r.status == "error")
@@ -179,6 +202,17 @@ def orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
                     }
                 ],
             )
+            _send_confirmation(
+                harness_arn=event["harnessArn"],
+                game_id=game_id,
+                power=power,
+                model_id=event.get("modelId"),
+                messages=messages,
+                tool_calls=tool_calls,
+                tool_results=_uniform_success_results(
+                    tool_calls, submit_orders_call["id"], "Orders accepted and applied."
+                ),
+            )
             return {"power": power, "orders": orders}
         if attempt == retry_limit:
             return _write_orders_degraded(game_id, power, phase, "ILLEGAL_ORDER", error_detail)
@@ -202,12 +236,245 @@ def orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     raise AssertionError("orders_turn_handler loop exited without returning")
 
 
+def retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+    """Run one power's retreats turn end-to-end: invoke, validate via the engine, persist.
+
+    Consolidates what was previously a Step Functions Map itemProcessor chain
+    (invoke Harness, extract retreat orders, validate via the engine Lambda,
+    write frames - retried by starting a brand new, disconnected Harness
+    invocation) into one Lambda invocation with an in-session Converse
+    toolResult correction loop, mirroring negotiation_turn_handler.
+    """
+    game_id = event["gameId"]
+    power = event["power"]
+    game_state = event["gameState"]
+    phase = game_state["phase"]
+    retry_limit = event["config"]["timing"]["orderRetryLimit"]
+    messages: list[dict[str, Any]] = [
+        {
+            "role": "user",
+            "content": [{"text": _render_turn_context({**event, "phase": "retreats"})}],
+        }
+    ]
+
+    for attempt in range(retry_limit + 1):
+        try:
+            tool_calls = _invoke_once(
+                harness_arn=event["harnessArn"],
+                game_id=game_id,
+                power=power,
+                model_id=event.get("modelId"),
+                messages=messages,
+            )
+        except AgentTimeoutError:
+            return _write_retreats_degraded(game_id, power, phase, "TIMEOUT")
+        except AgentMalformedOutputError as error:
+            return _write_retreats_degraded(game_id, power, phase, "MALFORMED_OUTPUT", str(error))
+
+        # Check for submit_orders call
+        submit_orders_call = next(
+            (call for call in tool_calls if call["name"] == "submit_orders"), None
+        )
+        if submit_orders_call is None:
+            detail = (
+                "You did not call submit_orders this turn. Call submit_orders with exactly one "
+                "RETREAT or DISBAND order for every unit you control."
+            )
+            if attempt == retry_limit:
+                return _write_retreats_degraded(game_id, power, phase, "MALFORMED_OUTPUT", detail)
+            messages = _append_tool_result_turn(
+                messages, tool_calls, _uniform_error_results(tool_calls, detail)
+            )
+            continue
+
+        orders = submit_orders_call["input"]["orders"]
+        error_detail = _validate_retreat_orders(game_state, power, orders)
+        if error_detail is None:
+            write_frames(
+                game_id,
+                [
+                    {
+                        "type": "ORDER_SUBMITTED",
+                        "phase": phase,
+                        "timestamp": datetime.now(UTC).isoformat(),
+                        "payload": {"power": power, "orders": orders},
+                    }
+                ],
+            )
+            _send_confirmation(
+                harness_arn=event["harnessArn"],
+                game_id=game_id,
+                power=power,
+                model_id=event.get("modelId"),
+                messages=messages,
+                tool_calls=tool_calls,
+                tool_results=_uniform_success_results(
+                    tool_calls, submit_orders_call["id"], "Retreat orders accepted and applied."
+                ),
+            )
+            return {"power": power, "orders": orders}
+        if attempt == retry_limit:
+            return _write_retreats_degraded(game_id, power, phase, "ILLEGAL_ORDER", error_detail)
+        messages = _append_tool_result_turn(
+            messages,
+            tool_calls,
+            [
+                {
+                    "toolUseId": call["id"],
+                    "status": "error",
+                    "content": [
+                        {"text": error_detail}
+                        if call["id"] == submit_orders_call["id"]
+                        else {"text": "Not evaluated: retreat order for this turn was rejected."}
+                    ],
+                }
+                for call in tool_calls
+            ],
+        )
+    # Unreachable: the loop above always returns on or before the final attempt.
+    raise AssertionError("retreats_turn_handler loop exited without returning")
+
+
+def builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+    """Run one power's builds turn end-to-end: invoke, validate, persist."""
+    game_id = event["gameId"]
+    power = event["power"]
+    game_state = event["gameState"]
+    phase = game_state["phase"]
+    retry_limit = event["config"]["timing"]["orderRetryLimit"]
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": [{"text": _render_turn_context({**event, "phase": "builds"})}]}
+    ]
+
+    for attempt in range(retry_limit + 1):
+        try:
+            tool_calls = _invoke_once(
+                harness_arn=event["harnessArn"],
+                game_id=game_id,
+                power=power,
+                model_id=event.get("modelId"),
+                messages=messages,
+            )
+        except AgentTimeoutError:
+            return _write_builds_degraded(game_id, power, phase, "TIMEOUT")
+        except AgentMalformedOutputError as error:
+            return _write_builds_degraded(game_id, power, phase, "MALFORMED_OUTPUT", str(error))
+
+        # Check for submit_orders call
+        submit_orders_call = next(
+            (call for call in tool_calls if call["name"] == "submit_orders"), None
+        )
+        if submit_orders_call is None:
+            detail = (
+                "You did not call submit_orders this turn. Call submit_orders with exactly one "
+                "BUILD or DISBAND order for every unit you control."
+            )
+            if attempt == retry_limit:
+                return _write_builds_degraded(game_id, power, phase, "MALFORMED_OUTPUT", detail)
+            messages = _append_tool_result_turn(
+                messages, tool_calls, _uniform_error_results(tool_calls, detail)
+            )
+            continue
+
+        orders = submit_orders_call["input"]["orders"]
+        error_detail = _validate_builds_orders(game_state, power, orders)
+        if error_detail is None:
+            write_frames(
+                game_id,
+                [
+                    {
+                        "type": "ORDER_SUBMITTED",
+                        "phase": phase,
+                        "timestamp": datetime.now(UTC).isoformat(),
+                        "payload": {"power": power, "orders": orders},
+                    }
+                ],
+            )
+            _send_confirmation(
+                harness_arn=event["harnessArn"],
+                game_id=game_id,
+                power=power,
+                model_id=event.get("modelId"),
+                messages=messages,
+                tool_calls=tool_calls,
+                tool_results=_uniform_success_results(
+                    tool_calls, submit_orders_call["id"], "Build orders accepted and applied."
+                ),
+            )
+            return {"power": power, "orders": orders}
+        if attempt == retry_limit:
+            return _write_builds_degraded(game_id, power, phase, "ILLEGAL_ORDER", error_detail)
+        messages = _append_tool_result_turn(
+            messages,
+            tool_calls,
+            [
+                {
+                    "toolUseId": call["id"],
+                    "status": "error",
+                    "content": [
+                        {"text": error_detail}
+                        if call["id"] == submit_orders_call["id"]
+                        else {"text": "Not evaluated: build order for this turn was rejected."}
+                    ],
+                }
+                for call in tool_calls
+            ],
+        )
+    # Unreachable: the loop above always returns on or before the final attempt.
+    raise AssertionError("builds_turn_handler loop exited without returning")
+
+
 def _uniform_error_results(tool_calls: list[dict[str, Any]], detail: str) -> list[dict[str, Any]]:
     """Build an "error" toolResult for every call in a turn, e.g. when none was submit_orders."""
     return [
         {"toolUseId": call["id"], "status": "error", "content": [{"text": detail}]}
         for call in tool_calls
     ]
+
+
+def _uniform_success_results(
+    tool_calls: list[dict[str, Any]], accepted_call_id: str, accepted_text: str
+) -> list[dict[str, Any]]:
+    """Build a "success" toolResult for every call, crediting the one that was actually applied."""
+    return [
+        {
+            "toolUseId": call["id"],
+            "status": "success",
+            "content": [
+                {"text": accepted_text}
+                if call["id"] == accepted_call_id
+                else {"text": "Not evaluated: this turn's action already succeeded."}
+            ],
+        }
+        for call in tool_calls
+    ]
+
+
+def _send_confirmation(
+    *,
+    harness_arn: str,
+    game_id: str,
+    power: str,
+    model_id: str | None,
+    messages: list[dict[str, Any]],
+    tool_calls: list[dict[str, Any]],
+    tool_results: list[dict[str, Any]],
+) -> None:
+    """Replay a final toolResult turn so the Harness session records this turn's outcome.
+
+    Fire-and-forget: the turn's work is already validated and persisted, so a timeout or
+    malformed reply here is not fatal to the caller - it would only leave the model's own
+    session memory of "did this succeed?" incomplete for its next turn.
+    """
+    confirm_messages = _append_tool_result_turn(messages, tool_calls, tool_results)
+    with contextlib.suppress(AgentTimeoutError, AgentMalformedOutputError):
+        _invoke_once(
+            harness_arn=harness_arn,
+            game_id=game_id,
+            power=power,
+            model_id=model_id,
+            messages=confirm_messages,
+        )
 
 
 def _append_tool_result_turn(
@@ -245,6 +512,48 @@ def _validate_orders(game_state: Mapping[str, Any], power: str, orders: Any) -> 
         return None
     payload = json.loads(response["Payload"].read())
     return str(payload.get("errorMessage") or "Submitted orders are illegal.")
+
+
+def _validate_retreat_orders(
+    game_state: Mapping[str, Any], power: str, orders: Any
+) -> str | None:
+    """Validate submitted retreat orders via the engine Lambda."""
+    response = boto3.client("lambda").invoke(
+        FunctionName=os.environ["ENGINE_FUNCTION_NAME"],
+        Payload=json.dumps(
+            {
+                "action": "validate_retreat_orders",
+                "state": game_state,
+                "power": power,
+                "orders": orders,
+            }
+        ).encode("utf-8"),
+    )
+    if not response.get("FunctionError"):
+        return None
+    payload = json.loads(response["Payload"].read())
+    return str(payload.get("errorMessage") or "Submitted retreat orders are illegal.")
+
+
+def _validate_builds_orders(
+    game_state: Mapping[str, Any], power: str, orders: Any
+) -> str | None:
+    """Validate submitted build orders via the engine Lambda."""
+    response = boto3.client("lambda").invoke(
+        FunctionName=os.environ["ENGINE_FUNCTION_NAME"],
+        Payload=json.dumps(
+            {
+                "action": "validate_adjustment_orders",
+                "state": game_state,
+                "power": power,
+                "orders": orders,
+            }
+        ).encode("utf-8"),
+    )
+    if not response.get("FunctionError"):
+        return None
+    payload = json.loads(response["Payload"].read())
+    return str(payload.get("errorMessage") or "Submitted build orders are illegal.")
 
 
 def _write_orders_degraded(
@@ -291,6 +600,52 @@ def _write_negotiation_degraded(
         ],
     )
     return {"written": 0, "ready": False}
+
+
+def _write_retreats_degraded(
+    game_id: str, power: str, phase: str, reason: str, detail: str = ""
+) -> dict[str, Any]:
+    write_frames(
+        game_id,
+        [
+            {
+                "type": "DEGRADED_EVENT",
+                "phase": phase,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "payload": {
+                    "power": power,
+                    "reason": reason,
+                    "fallback": "DISBAND",
+                    "stage": "RETREATS",
+                    "detail": detail,
+                },
+            }
+        ],
+    )
+    return {"power": power, "orders": []}
+
+
+def _write_builds_degraded(
+    game_id: str, power: str, phase: str, reason: str, detail: str = ""
+) -> dict[str, Any]:
+    write_frames(
+        game_id,
+        [
+            {
+                "type": "DEGRADED_EVENT",
+                "phase": phase,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "payload": {
+                    "power": power,
+                    "reason": reason,
+                    "fallback": "DISBAND",
+                    "stage": "BUILDS",
+                    "detail": detail,
+                },
+            }
+        ],
+    )
+    return {"power": power, "orders": []}
 
 
 def _invoke_once(
@@ -447,9 +802,15 @@ def _describe_build_location(location: Mapping[str, Any]) -> str:
     if not fleet_coasts:
         return f"{territory} (ARMY only, location='{territory}')"
     if len(fleet_coasts) == 1:
-        return f"{territory} (ARMY at location='{territory}' or FLEET at location='{fleet_coasts[0]}')"
+        return (
+            f"{territory} (ARMY at location='{territory}' or FLEET at "
+            f"location='{fleet_coasts[0]}')"
+        )
     coasts = ", ".join(f"'{coast}'" for coast in fleet_coasts)
-    return f"{territory} (ARMY at location='{territory}' or FLEET at one of: {coasts})"
+    return (
+        f"{territory} (ARMY at location='{territory}' or FLEET at one of: "
+        f"{coasts})"
+    )
 
 
 def _render_builds_context(event: Mapping[str, Any]) -> str:

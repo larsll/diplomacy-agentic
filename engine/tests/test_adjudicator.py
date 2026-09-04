@@ -235,6 +235,30 @@ def test_adjudicate_movement_resolves_equal_strength_bounce() -> None:
     assert ("GERMANY", "Burgundy") not in occupied
 
 
+def test_adjudicate_movement_recomputes_supply_centers_entering_winter_adjustment() -> None:
+    """A fleet occupying a coastal SC like Norway at Fall's end must count as owned as soon as
+    the state transitions to WINTER-ADJUSTMENT, not only later inside adjudicate_adjustments -
+    build-eligibility selection and the builds-phase prompt both read this field immediately."""
+    state = initialize_standard_game()
+    spring_result = adjudicate_movement(
+        state,
+        {
+            "ENGLAND": [
+                {"type": "MOVE", "location": "Edinburgh Coast", "destination": "Norwegian Sea"}
+            ]
+        },
+    )
+    assert spring_result["phase"] == "1901-FALL-MOVEMENT"
+
+    fall_result = adjudicate_movement(
+        spring_result,
+        {"ENGLAND": [{"type": "MOVE", "location": "Norwegian Sea", "destination": "Norway"}]},
+    )
+
+    assert fall_result["phase"] == "1901-WINTER-ADJUSTMENT"
+    assert "Norway" in fall_result["supplyCenters"]["ENGLAND"]
+
+
 def test_adjudicate_movement_serializes_dislodgement_and_retreat_options() -> None:
     state = {
         **initialize_standard_game(),
@@ -286,6 +310,32 @@ def test_adjudicate_retreats_moves_to_legal_destination() -> None:
     assert ("FRANCE", "Paris") in {(unit["power"], unit["location"]) for unit in result["units"]}
     assert result["dislodged"] == []
     assert result["phase"] == "1901-FALL-MOVEMENT"
+
+
+def test_adjudicate_retreats_recomputes_supply_centers_entering_winter_adjustment() -> None:
+    """Same coverage as the movement-path test, but for a unit that captures a supply center by
+    retreating into it at Fall's end rather than moving there directly."""
+    state = {
+        **initialize_standard_game(),
+        "phase": "1901-FALL-RETREAT",
+        "units": [{"power": "ENGLAND", "type": "ARMY", "location": "Yorkshire"}],
+        "dislodged": [
+            {
+                "power": "ENGLAND",
+                "type": "FLEET",
+                "location": "North Sea",
+                "retreatOptions": ["Norway Coast"],
+            }
+        ],
+    }
+
+    result = adjudicate_retreats(
+        state,
+        {"ENGLAND": [{"type": "RETREAT", "location": "North Sea", "destination": "Norway Coast"}]},
+    )
+
+    assert result["phase"] == "1901-WINTER-ADJUSTMENT"
+    assert "Norway" in result["supplyCenters"]["ENGLAND"]
 
 
 def test_adjudicate_retreats_rejects_illegal_destination() -> None:
@@ -683,6 +733,16 @@ def test_lambda_handler_dispatches_engine_actions() -> None:
             "state": state,
             "power": "ENGLAND",
             "orders": [{"type": "MOVE", "location": "Liverpool", "destination": "Wales"}],
+        },
+        None,
+    ) == {"valid": True}
+
+    assert lambda_handler(
+        {
+            "action": "validate_build_orders",
+            "state": state,
+            "power": "ENGLAND",
+            "orders": [],
         },
         None,
     ) == {"valid": True}

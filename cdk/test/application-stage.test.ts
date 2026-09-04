@@ -328,6 +328,26 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
         }),
       },
     });
+    orchestrationTemplate.hasResourceProperties("AWS::Lambda::Function", {
+      Handler: "agents.harness_bridge.retreats_turn_handler",
+      Runtime: "python3.14",
+      Timeout: 240,
+      Environment: {
+        Variables: Match.objectLike({
+          ENGINE_FUNCTION_NAME: Match.anyValue(),
+        }),
+      },
+    });
+    orchestrationTemplate.hasResourceProperties("AWS::Lambda::Function", {
+      Handler: "agents.harness_bridge.builds_turn_handler",
+      Runtime: "python3.14",
+      Timeout: 240,
+      Environment: {
+        Variables: Match.objectLike({
+          ENGINE_FUNCTION_NAME: Match.anyValue(),
+        }),
+      },
+    });
     orchestrationTemplate.hasResourceProperties("AWS::IAM::Policy", {
       PolicyDocument: {
         Statement: Match.arrayWith([
@@ -427,7 +447,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
                 "SelectAdjustmentHarnesses.*MarkMidYear.*WriteRetreatsResolutionFrames.*CheckNeedsAdjustments.*",
             ),
             Match.stringLikeRegexp(
-              ".*adjudicate_retreats.*retreatResults.*RetreatsPhase.*retreatSelection\\.items.*InvokeRetreatsHarness.*CheckSubmitOrdersCallRetreats.*",
+              ".*adjudicate_retreats.*retreatResults.*RetreatTurns.*retreatSelection\\.items.*InvokeRetreatTurn.*WriteRetreatsInfraFailure.*",
             ),
             Match.stringLikeRegexp(
               ".*select_retreat_powers.*DiaryPhase.*AfterDiaryPhase.*harnesses.*InvokeDiaryHarness.*CheckDiaryEntryCall.*",
@@ -442,7 +462,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
               ".*RESOLUTION.*buildResults.*BOARD_STATE.*AdjudicateAdjustments.*WriteAdjustmentsResolutionFrames.*",
             ),
             Match.stringLikeRegexp(
-              ".*adjudicate_adjustments.*buildResults.*BuildsPhase.*adjustmentSelection\\.items.*InvokeBuildsHarness.*CheckSubmitOrdersCallBuilds.*",
+              ".*adjudicate_adjustments.*buildResults.*BuildTurns.*adjustmentSelection\\.items.*InvokeBuildTurn.*WriteBuildsInfraFailure.*",
             ),
             Match.stringLikeRegexp(
               ".*select_adjustment_powers.*CheckWinCondition.*supplyCenters.*IsPresent.*MarkSoloVictory.*ComputeStandings.*",

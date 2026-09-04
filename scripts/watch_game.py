@@ -15,6 +15,24 @@ import boto3
 from scripts.run_smoke_game import _physical_resource_id
 
 _TERMINAL_STATUSES = {"SUCCEEDED", "FAILED", "TIMED_OUT", "ABORTED"}
+_UNIT_LABEL = {"ARMY": "A", "FLEET": "F"}
+
+
+def _format_order(order: dict[str, Any]) -> str:
+    order_type = order["type"]
+    location = order["location"]
+    if order_type == "BUILD":
+        unit_type = _UNIT_LABEL.get(order.get("unitType"), order.get("unitType", "UNIT"))
+        return f"BUILD {unit_type} {location}"
+    if order_type == "DISBAND":
+        return f"DISBAND {location}"
+    if order_type == "HOLD":
+        return f"HOLD {location}"
+    if order_type == "MOVE":
+        return f"MOVE {location} -> {order['destination']}"
+    if order_type == "SUPPORT":
+        return f"SUPPORT {location} -> {order['destination']}"
+    return f"{order_type} {location}"
 
 
 def _describe_line(frame: dict[str, Any]) -> str:
@@ -25,6 +43,9 @@ def _describe_line(frame: dict[str, Any]) -> str:
     if frame_type == "MESSAGE":
         return f"  [{payload['from']} -> {payload['to']}] {payload['body']}"
     if frame_type == "ORDER_SUBMITTED":
+        orders = "; ".join(_format_order(order) for order in payload.get("orders", []))
+        if orders:
+            return f"  {payload['power']} submitted {len(payload['orders'])} order(s): {orders}"
         return f"  {payload['power']} submitted {len(payload['orders'])} order(s)"
     if frame_type == "DEGRADED_EVENT":
         return (

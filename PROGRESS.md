@@ -29,6 +29,54 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 
 ## Recent sessions (full detail)
 
+### 2026-09-04 — Fixed three live build-phase bugs: missing CDK payload wiring, missing success toolResult, stale supply-center ownership timing
+
+- **Bug 1 (missed builds, multiple powers):** `cdk/lib/orchestration-stack.ts`'s `BuildTurns` Map
+  `itemSelector` computed `requiredCount`/`availableBuildLocations` correctly from
+  `engine/adjudicator.py`'s `select_adjustment_powers`, but the following `InvokeBuildTurn`
+  `LambdaInvoke`'s `payload` never re-listed those two fields, so `agents/harness_bridge.py`'s
+  `builds_turn_handler` always received `None` for both (no error — `event.get(...)` just returns
+  `None`). Diagnosed via direct DynamoDB frame inspection of game `61a076bd-...`: Turkey's build
+  succeeded, five other powers submitted empty Winter 1901 orders, and zero `DEGRADED_EVENT`
+  frames existed (ruling out validation-retry failure). Fix: added the two missing fields to
+  `InvokeBuildTurn`'s payload. Deployed to `dev/Orchestration`.
+- **Bug 2 (no success confirmation to the model):** `negotiation_turn_handler`/`orders_turn_handler`/
+  `retreats_turn_handler`/`builds_turn_handler` in `agents/harness_bridge.py` only sent a
+  `toolResult` back to the Harness on the error/retry path; on success they wrote the frame and
+  returned immediately, leaving the model's own session memory without confirmation that its
+  submission succeeded. Added `_send_confirmation`/`_uniform_success_results` helpers that replay
+  one more fire-and-forget `toolResult` turn (status `"success"`) after persisting each turn's
+  frame, wrapped in `contextlib.suppress(AgentTimeoutError, AgentMalformedOutputError)`. Added
+  regression tests for all four handlers' success paths in
+  [agents/tests/test_adapters.py](agents/tests/test_adapters.py). Deployed to `dev/Agent`.
+- **Bug 3 (stale supply-center ownership at Fall's end):** After deploying bug 1/2's fixes, a new
+  game (`1c370ba2-...`) still showed England alone forfeiting a legitimate build. Root cause:
+  `state["supplyCenters"]` was only recomputed inside `adjudicate_adjustments`, at the very end of
+  the builds phase — but `select_adjustment_powers`/`calculate_adjustment_counts` (used to compute
+  `requiredCount`) derive ownership from pydip's occupation-based `calculate_adjustments`, which
+  correctly recognized England's fleet had captured Norway in Fall movement. So the model was told
+  "you have 1 build" while the same prompt's embedded `gameState` JSON still showed England's old,
+  pre-capture supply-center count — a direct contradiction that likely caused it to distrust the
+  notice and submit empty orders. Fix: `adjudicate_movement`/`adjudicate_retreats` in
+  `engine/adjudicator.py` now call a new `_recompute_supply_centers` helper (same pydip logic)
+  whenever their result phase is `*-WINTER-ADJUSTMENT`, so ownership is correct as soon as the
+  state exists rather than one phase later. Added two regression tests (captured-via-movement and
+  captured-via-retreat) in [engine/tests/test_adjudicator.py](engine/tests/test_adjudicator.py).
+  Deployed to `dev/Engine`.
+- **Follow-up UI bug:** `web/src/pages/Replay.tsx`'s `ORDER_SUBMITTED` frame renderer didn't
+  include `unitType` for `BUILD` orders (showed "BUILD London Coast" instead of "BUILD ARMY London
+  Coast"), unlike `scripts/watch_game.py`/`report_game.py` which already rendered it correctly.
+  Added a shared `formatOrder` helper to fix.
+- Validation: `pytest engine/ agents/ api/ config/ orchestration/ scripts/ -q` → 326 passed;
+  `cd cdk && npm test -- --runInBand` → 16/16 passed; `ruff check` clean;
+  `npx eslint`/`npx tsc --noEmit` clean on the modified web file.
+
+### 2026-09-04 — Final CDK validation: direct per-phase turn-handler orchestration + regression cleanup
+
+- Finalized the direct per-phase turn-handler orchestration refactor and removed the remaining brittle Step Functions string-order assertions in [cdk/test/application-stage.test.ts](cdk/test/application-stage.test.ts) that depended on the old serialized JSON layout for the RETREATS/BUILDS infra-failure paths.
+- Validation evidence: `cd /workspaces/diplomacy-agentic/cdk && npm test -- --runInBand` passed with 1/1 test suites and 16/16 tests passing.
+- The change stays focused on the new architecture: the actual orchestration flow is validated by the synthesized template and the stable Lambda-presence assertions rather than exact ordering of serialized state-machine fragments.
+
 ### 2026-08-30 — CDK model-override context param; deployed Grok to Russia/Italy; fixed stale-Orchestration modelId bug at the root
 
 - Added `agentModelId` / `agentModelId:<POWER>` CDK context override in `agent-stack.ts`

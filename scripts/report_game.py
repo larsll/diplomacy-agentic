@@ -75,7 +75,11 @@ def _order_outcome(
     if order["type"] == "BUILD":
         unit_type = order["unitType"]
         label = _UNIT_LABEL.get(unit_type, unit_type)
-        if (power, unit_type, location) in new_units or (power, unit_type, f"{location} Coast") in new_units:
+        if (power, unit_type, location) in new_units or (
+            power,
+            unit_type,
+            f"{location} Coast",
+        ) in new_units:
             result = "succeeded"
         else:
             result = "failed, no unit built"
@@ -98,14 +102,16 @@ def _order_outcome(
             result = "succeeded"
         elif detail is not None:
             options = detail["retreatOptions"]
-            result = f"DISLODGED (retreat to: {', '.join(options) if options else 'none - must disband'})"
+            retreat_text = ", ".join(options) if options else "none - must disband"
+            result = f"DISLODGED (retreat to: {retreat_text})"
         else:
             result = f"bounced, holds at {location}"
         return f"{power}: {label} {location} -> {destination} ({result})"
 
     if detail is not None:
         options = detail["retreatOptions"]
-        result = f"DISLODGED (retreat to: {', '.join(options) if options else 'none - must disband'})"
+        retreat_text = ", ".join(options) if options else "none - must disband"
+        result = f"DISLODGED (retreat to: {retreat_text})"
     else:
         result = "held"
     return f"{power}: {label} {_format_order(order)} ({result})"
@@ -140,9 +146,14 @@ def build_report(frames: Sequence[Mapping[str, Any]]) -> str:
             lines.append("=" * 78)
             lines.append("Units:")
             lines.extend(_format_units(payload["units"]))
-            centers = {power: len(territories) for power, territories in payload["supplyCenters"].items()}
+            centers = {
+                power: len(territories) for power, territories in payload["supplyCenters"].items()
+            }
             lines.append(
-                "Supply centers: " + ", ".join(f"{power}={count}" for power, count in sorted(centers.items()))
+                "Supply centers: "
+                + ", ".join(
+                    f"{power}={count}" for power, count in sorted(centers.items())
+                )
             )
             lines.append("")
             prev_board = payload

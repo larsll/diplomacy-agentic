@@ -12,8 +12,17 @@ def test_describe_line_renders_each_frame_type() -> None:
     assert "[FRANCE -> GERMANY] hi" in _describe_line(
         {"type": "MESSAGE", "payload": {"from": "FRANCE", "to": "GERMANY", "body": "hi"}}
     )
-    assert "FRANCE submitted 2 order(s)" in _describe_line(
-        {"type": "ORDER_SUBMITTED", "payload": {"power": "FRANCE", "orders": [{}, {}]}}
+    assert "FRANCE submitted 2 order(s): BUILD A Paris; BUILD A Marseilles" in _describe_line(
+        {
+            "type": "ORDER_SUBMITTED",
+            "payload": {
+                "power": "FRANCE",
+                "orders": [
+                    {"type": "BUILD", "unitType": "ARMY", "location": "Paris"},
+                    {"type": "BUILD", "unitType": "ARMY", "location": "Marseilles"},
+                ],
+            },
+        }
     )
     assert "!! ELIMINATED: GERMANY" in _describe_line(
         {"type": "ELIMINATION", "payload": {"powers": ["GERMANY"]}}

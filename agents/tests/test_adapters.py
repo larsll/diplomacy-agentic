@@ -8,8 +8,10 @@ from agents.adapter_types import AgentMalformedOutputError, AgentResponse, Bedro
 from agents.handler import lambda_handler
 from agents.harness_bridge import (
     _render_turn_context,
+    builds_turn_handler,
     negotiation_turn_handler,
     orders_turn_handler,
+    retreats_turn_handler,
 )
 from agents.harness_bridge import lambda_handler as harness_lambda_handler
 
@@ -661,8 +663,15 @@ def test_negotiation_turn_handler_replays_toolUse_turn_on_correction_retry(
 ) -> None:
     harness_client = Mock()
     harness_client.invoke_harness.side_effect = [
-        {"stream": _tool_use_stream("tool-1", "send_messages", '{"messages":[{"to":"GERMANY","body":"hi"}]}')},
+        {
+            "stream": _tool_use_stream(
+                "tool-1",
+                "send_messages",
+                '{"messages":[{"to":"GERMANY","body":"hi"}]}',
+            )
+        },
         {"stream": _tool_use_stream("tool-2", "end_negotiation", "{}")},
+        {"stream": _tool_use_stream("tool-3", "end_negotiation", "{}")},
     ]
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     monkeypatch.setattr("agents.harness_bridge.load_inbox", Mock(return_value=[]))
@@ -681,7 +690,7 @@ def test_negotiation_turn_handler_replays_toolUse_turn_on_correction_retry(
     )
 
     assert result == {"written": 0, "ready": True}
-    assert harness_client.invoke_harness.call_count == 2
+    assert harness_client.invoke_harness.call_count == 3
     retry_messages = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
     # The retry must replay the assistant's original toolUse turn (invalid recipient FRANCE
     # sending to itself) alongside the toolResult, or Converse rejects the toolResult as
@@ -733,6 +742,121 @@ def test_orders_turn_handler_writes_order_submitted_frame_on_success(
     assert frames[0]["type"] == "ORDER_SUBMITTED"
 
 
+def test_orders_turn_handler_sends_success_toolresult_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {
+            "stream": _tool_use_stream(
+                "tool-1", "submit_orders", '{"orders":[{"type":"HOLD","location":"PAR"}]}'
+            )
+        },
+        {"stream": _tool_use_stream("tool-2", "diary_entry", "{}")},
+    ]
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    monkeypatch.setattr("agents.harness_bridge._validate_orders", Mock(return_value=None))
+    monkeypatch.setattr("agents.harness_bridge.write_frames", Mock())
+
+    result = orders_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"orderRetryLimit": 2}},
+        },
+        None,
+    )
+
+    assert result == {"power": "FRANCE", "orders": [{"type": "HOLD", "location": "PAR"}]}
+    assert harness_client.invoke_harness.call_count == 2
+    confirm_messages = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
+    tool_result = confirm_messages[-1]["content"][0]["toolResult"]
+    assert tool_result["toolUseId"] == "tool-1"
+    assert tool_result["status"] == "success"
+    assert tool_result["content"][0]["text"] == "Orders accepted and applied."
+
+
+def test_retreats_turn_handler_sends_success_toolresult_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {
+            "stream": _tool_use_stream(
+                "tool-1", "submit_orders", '{"orders":[{"type":"DISBAND","location":"PAR"}]}'
+            )
+        },
+        {"stream": _tool_use_stream("tool-2", "diary_entry", "{}")},
+    ]
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    monkeypatch.setattr("agents.harness_bridge._validate_retreat_orders", Mock(return_value=None))
+    monkeypatch.setattr("agents.harness_bridge.write_frames", Mock())
+
+    result = retreats_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-FALL-RETREAT"},
+            "config": {"timing": {"orderRetryLimit": 2}},
+        },
+        None,
+    )
+
+    assert result == {"power": "FRANCE", "orders": [{"type": "DISBAND", "location": "PAR"}]}
+    assert harness_client.invoke_harness.call_count == 2
+    confirm_messages = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
+    tool_result = confirm_messages[-1]["content"][0]["toolResult"]
+    assert tool_result["toolUseId"] == "tool-1"
+    assert tool_result["status"] == "success"
+    assert tool_result["content"][0]["text"] == "Retreat orders accepted and applied."
+
+
+def test_builds_turn_handler_sends_success_toolresult_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {
+            "stream": _tool_use_stream(
+                "tool-1",
+                "submit_orders",
+                '{"orders":[{"type":"BUILD","unitType":"ARMY","location":"PAR"}]}',
+            )
+        },
+        {"stream": _tool_use_stream("tool-2", "diary_entry", "{}")},
+    ]
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    monkeypatch.setattr("agents.harness_bridge._validate_builds_orders", Mock(return_value=None))
+    monkeypatch.setattr("agents.harness_bridge.write_frames", Mock())
+
+    result = builds_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "requiredCount": 1,
+            "availableBuildLocations": [{"territory": "PAR", "army": "PAR"}],
+            "gameState": {"map": "standard", "phase": "1901-WINTER-ADJUSTMENT"},
+            "config": {"timing": {"orderRetryLimit": 2}},
+        },
+        None,
+    )
+
+    assert result == {
+        "power": "FRANCE",
+        "orders": [{"type": "BUILD", "unitType": "ARMY", "location": "PAR"}],
+    }
+    assert harness_client.invoke_harness.call_count == 2
+    confirm_messages = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
+    tool_result = confirm_messages[-1]["content"][0]["toolResult"]
+    assert tool_result["toolUseId"] == "tool-1"
+    assert tool_result["status"] == "success"
+    assert tool_result["content"][0]["text"] == "Build orders accepted and applied."
+
+
 def test_orders_turn_handler_replays_toolUse_turn_on_illegal_order_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -746,6 +870,11 @@ def test_orders_turn_handler_replays_toolUse_turn_on_illegal_order_retry(
         {
             "stream": _tool_use_stream(
                 "tool-2", "submit_orders", '{"orders":[{"type":"HOLD","location":"PAR"}]}'
+            )
+        },
+        {
+            "stream": _tool_use_stream(
+                "tool-3", "submit_orders", '{"orders":[{"type":"HOLD","location":"PAR"}]}'
             )
         },
     ]
@@ -768,7 +897,7 @@ def test_orders_turn_handler_replays_toolUse_turn_on_illegal_order_retry(
     )
 
     assert result == {"power": "FRANCE", "orders": [{"type": "HOLD", "location": "PAR"}]}
-    assert harness_client.invoke_harness.call_count == 2
+    assert harness_client.invoke_harness.call_count == 3
     retry_messages = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
     # The retry must replay the assistant's original toolUse turn alongside the toolResult, or
     # Converse rejects the toolResult as unmatched to the previous turn's toolUse blocks.

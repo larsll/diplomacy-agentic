@@ -81,6 +81,9 @@ def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, Any]:
     if action == "validate_retreat_orders":
         validate_retreat_orders(event["state"], event["power"], event["orders"])
         return {"valid": True}
+    if action == "validate_build_orders":
+        validate_adjustment_orders(event["state"], event["power"], event["orders"])
+        return {"valid": True}
     if action == "validate_adjustment_orders":
         validate_adjustment_orders(event["state"], event["power"], event["orders"])
         return {"valid": True}
@@ -307,8 +310,7 @@ def validate_adjustment_orders(
     updated_ownership, adjustment_counts = calculate_adjustments(ownership_map, units_by_player)
     player = players[power]
     required_count = adjustment_counts[player.name]
-    submitted = 0
-    for order in orders:
+    for submitted, order in enumerate(orders, start=1):
         try:
             if order["type"] == "BUILD":
                 if required_count <= 0:
@@ -333,7 +335,6 @@ def validate_adjustment_orders(
                 "unoccupied (for BUILD) or a unit you currently control (for DISBAND), and that "
                 "you did not exceed your permitted build/disband count."
             ) from error
-        submitted += 1
         if submitted > abs(required_count):
             raise IllegalOrderError(
                 f"Too many adjustment orders submitted for {power}: permitted "
@@ -399,12 +400,16 @@ def adjudicate_movement(
                     }
                 )
 
-    return {
+    new_phase = _phase_after_movement(state["phase"], bool(dislodged))
+    result = {
         **dict(state),
-        "phase": _phase_after_movement(state["phase"], bool(dislodged)),
+        "phase": new_phase,
         "units": _serialize_units(active_units),
         "dislodged": sorted(dislodged, key=lambda item: (item["power"], item["location"])),
     }
+    if new_phase.endswith("WINTER-ADJUSTMENT"):
+        result["supplyCenters"] = _recompute_supply_centers(state, active_units)
+    return result
 
 
 def adjudicate_retreats(
@@ -446,12 +451,16 @@ def adjudicate_retreats(
         raise IllegalOrderError("At least one submitted retreat order is illegal") from error
 
     resolved_units = resolve_retreats(retreat_map, list(commands_by_unit.values()))
-    return {
+    new_phase = _phase_after_retreats(state["phase"])
+    result = {
         **dict(state),
-        "phase": _phase_after_retreats(state["phase"]),
+        "phase": new_phase,
         "units": _serialize_units(resolved_units),
         "dislodged": [],
     }
+    if new_phase.endswith("WINTER-ADJUSTMENT"):
+        result["supplyCenters"] = _recompute_supply_centers(state, resolved_units)
+    return result
 
 
 def adjudicate_adjustments(
@@ -510,6 +519,26 @@ def adjudicate_adjustments(
             _POWER_FROM_PYDIP[player_name]: count
             for player_name, count in adjustment_counts.items()
         },
+    }
+
+
+def _recompute_supply_centers(
+    state: Mapping[str, Any], units_by_player: Mapping[str, Iterable[Unit]]
+) -> dict[str, list[str]]:
+    """Return each power's supply centers after occupation-based ownership changes at Fall's end.
+
+    Must run as soon as a Fall movement/retreat phase resolves into WINTER-ADJUSTMENT, not only
+    later inside adjudicate_adjustments - otherwise the state seen by build-eligibility selection
+    and the builds-phase prompt still shows stale ownership (e.g. a fleet now sitting on a
+    coastal supply center it just captured, like Norway, not yet reflected as owned).
+    """
+    ownership_map = _reconstruct_ownership(state)
+    updated_ownership, _ = calculate_adjustments(
+        ownership_map, {name: set(units) for name, units in units_by_player.items()}
+    )
+    return {
+        _POWER_FROM_PYDIP[player_name]: sorted(territories)
+        for player_name, territories in updated_ownership.owned_territories.items()
     }
 
 
