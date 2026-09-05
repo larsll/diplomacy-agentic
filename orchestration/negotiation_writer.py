@@ -196,4 +196,3 @@ def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, int | b
     write_frames(event["gameId"], result.frames)
     written = sum(1 for frame in result.frames if frame["type"] == "MESSAGE")
     return {"written": written, "ready": result.ready}
-

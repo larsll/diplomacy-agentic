@@ -98,9 +98,7 @@ def test_validate_orders_reports_which_units_a_power_actually_has() -> None:
 def test_validate_orders_reports_the_non_adjacent_destination_and_real_neighbors() -> None:
     state = initialize_standard_game()
 
-    with pytest.raises(
-        IllegalOrderError, match="'Paris' is not adjacent to 'Liverpool'.*Wales"
-    ):
+    with pytest.raises(IllegalOrderError, match="'Paris' is not adjacent to 'Liverpool'.*Wales"):
         validate_orders(
             state,
             "ENGLAND",
@@ -234,6 +232,10 @@ def test_adjudicate_movement_resolves_equal_strength_bounce() -> None:
     assert ("FRANCE", "Burgundy") not in occupied
     assert ("GERMANY", "Burgundy") not in occupied
 
+    outcomes = {(o["power"], o["location"]): o["result"] for o in result["orderOutcomes"]}
+    assert outcomes[("FRANCE", "Marseilles")] == "bounced, holds at Marseilles"
+    assert outcomes[("GERMANY", "Munich")] == "bounced, holds at Munich"
+
 
 def test_adjudicate_movement_recomputes_supply_centers_entering_winter_adjustment() -> None:
     """A fleet occupying a coastal SC like Norway at Fall's end must count as owned as soon as
@@ -295,6 +297,10 @@ def test_adjudicate_movement_serializes_dislodgement_and_retreat_options() -> No
     ]
     assert result["phase"] == "1901-SPRING-RETREAT"
 
+    outcomes = {(o["power"], o["location"]): o["result"] for o in result["orderOutcomes"]}
+    assert outcomes[("GERMANY", "Munich")] == "succeeded"
+    assert outcomes[("GERMANY", "Ruhr")] == "held"
+
 
 def test_adjudicate_retreats_moves_to_legal_destination() -> None:
     state = {
@@ -310,6 +316,15 @@ def test_adjudicate_retreats_moves_to_legal_destination() -> None:
     assert ("FRANCE", "Paris") in {(unit["power"], unit["location"]) for unit in result["units"]}
     assert result["dislodged"] == []
     assert result["phase"] == "1901-FALL-MOVEMENT"
+    assert result["orderOutcomes"] == [
+        {
+            "type": "RETREAT",
+            "location": "Burgundy",
+            "destination": "Paris",
+            "power": "FRANCE",
+            "result": "succeeded",
+        }
+    ]
 
 
 def test_adjudicate_retreats_recomputes_supply_centers_entering_winter_adjustment() -> None:
@@ -418,6 +433,15 @@ def test_adjudicate_adjustments_updates_ownership_and_builds_at_home_center() ->
     assert ("GERMANY", "ARMY", "Berlin") in {
         (unit["power"], unit["type"], unit["location"]) for unit in result["units"]
     }
+    assert result["orderOutcomes"] == [
+        {
+            "type": "BUILD",
+            "unitType": "ARMY",
+            "location": "Berlin",
+            "power": "GERMANY",
+            "result": "succeeded",
+        }
+    ]
 
 
 def test_adjudicate_adjustments_rejects_illegal_build_location() -> None:
@@ -696,9 +720,7 @@ def test_validate_adjustment_orders_reports_a_missing_or_invalid_unit_type() -> 
     state = _state_requiring_one_german_build()
 
     with pytest.raises(IllegalOrderError, match="invalid 'unitType'"):
-        validate_adjustment_orders(
-            state, "GERMANY", [{"type": "BUILD", "location": "Berlin"}]
-        )
+        validate_adjustment_orders(state, "GERMANY", [{"type": "BUILD", "location": "Berlin"}])
 
 
 def test_validate_adjustment_orders_rejects_a_build_when_none_are_permitted() -> None:

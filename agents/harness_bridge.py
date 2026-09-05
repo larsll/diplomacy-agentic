@@ -35,6 +35,7 @@ def _log_event(level: int, message: str, **fields: Any) -> None:
     # fields into the message text itself so they always show up.
     logger.log(level, "%s %s", message, json.dumps(fields, default=str))
 
+
 _MODEL_CATALOG_PATH = Path(__file__).parent.parent / "config" / "model-catalog.json"
 # Bounds how many in-session corrections a negotiation turn gets before falling back to SKIP -
 # keeps a single confused model from looping indefinitely on one power's turn.
@@ -117,13 +118,16 @@ def negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, 
         except AgentTimeoutError:
             return _write_negotiation_degraded(game_id, power, phase, "TIMEOUT")
         except AgentMalformedOutputError as error:
-            return _write_negotiation_degraded(
-                game_id,
-                power,
-                phase,
-                "MALFORMED_OUTPUT",
-                str(error),
-            )
+            if attempt == _MAX_TOOL_CORRECTION_ATTEMPTS:
+                return _write_negotiation_degraded(
+                    game_id,
+                    power,
+                    phase,
+                    "MALFORMED_OUTPUT",
+                    str(error),
+                )
+            messages = _no_tool_use_correction_message(str(error))
+            continue
 
         timestamp = datetime.now(UTC).isoformat()
         result = evaluate_negotiation_turn(
@@ -203,7 +207,10 @@ def orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         except AgentTimeoutError:
             return _write_orders_degraded(game_id, power, phase, "TIMEOUT")
         except AgentMalformedOutputError as error:
-            return _write_orders_degraded(game_id, power, phase, "MALFORMED_OUTPUT", str(error))
+            if attempt == retry_limit:
+                return _write_orders_degraded(game_id, power, phase, "MALFORMED_OUTPUT", str(error))
+            messages = _no_tool_use_correction_message(str(error))
+            continue
 
         submit_orders_call = next(
             (call for call in tool_calls if call["name"] == "submit_orders"), None
@@ -330,7 +337,12 @@ def retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any
         except AgentTimeoutError:
             return _write_retreats_degraded(game_id, power, phase, "TIMEOUT")
         except AgentMalformedOutputError as error:
-            return _write_retreats_degraded(game_id, power, phase, "MALFORMED_OUTPUT", str(error))
+            if attempt == retry_limit:
+                return _write_retreats_degraded(
+                    game_id, power, phase, "MALFORMED_OUTPUT", str(error)
+                )
+            messages = _no_tool_use_correction_message(str(error))
+            continue
 
         # Check for submit_orders call
         submit_orders_call = next(
@@ -433,7 +445,10 @@ def builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         except AgentTimeoutError:
             return _write_builds_degraded(game_id, power, phase, "TIMEOUT")
         except AgentMalformedOutputError as error:
-            return _write_builds_degraded(game_id, power, phase, "MALFORMED_OUTPUT", str(error))
+            if attempt == retry_limit:
+                return _write_builds_degraded(game_id, power, phase, "MALFORMED_OUTPUT", str(error))
+            messages = _no_tool_use_correction_message(str(error))
+            continue
 
         # Check for submit_orders call
         submit_orders_call = next(
@@ -450,6 +465,7 @@ def builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             continue
 
         orders = submit_orders_call["input"]["orders"]
+        orders, order_warnings = _recover_build_unit_type(power, orders)
         error_detail = _validate_builds_orders(game_state, power, orders)
         if error_detail is not None:
             orders, error_detail = _recover_orders_fixed(
@@ -467,6 +483,9 @@ def builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
                     orders=orders,
                 )
         if error_detail is None:
+            payload: dict[str, Any] = {"power": power, "orders": orders}
+            if order_warnings:
+                payload["warnings"] = order_warnings
             write_frames(
                 game_id,
                 [
@@ -474,7 +493,7 @@ def builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
                         "type": "ORDER_SUBMITTED",
                         "phase": phase,
                         "timestamp": datetime.now(UTC).isoformat(),
-                        "payload": {"power": power, "orders": orders},
+                        "payload": payload,
                     }
                 ],
             )
@@ -564,6 +583,29 @@ def _send_confirmation(
         )
 
 
+def _no_tool_use_correction_message(detail: str) -> list[dict[str, Any]]:
+    """Build a corrective turn for when the Harness returned no tool-use content at all.
+
+    Some models (observed: gpt-oss-120b) sometimes describe the intended submit_orders call as
+    prose/JSON text instead of invoking it - there's no toolUse block to reply to as a toolResult
+    here, so send a plain corrective instruction instead and give the model one more attempt
+    rather than spending zero of the configured retry budget on this failure mode.
+    """
+    return [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "text": (
+                        f"{detail} You must invoke the tool directly via tool-calling - do not "
+                        "write the call or its arguments as plain text or inside a code block."
+                    )
+                }
+            ],
+        }
+    ]
+
+
 def _tool_result_message(
     tool_calls: list[dict[str, Any]], tool_results: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -591,10 +633,12 @@ def _recover_move_destination(power: str, orders: Any) -> tuple[list[Any], list[
     """Recover a MOVE order's destination from a common model mistake.
 
     Some models (observed: Gemma) confuse `submit_orders`'s `destination` field with
-    `send_messages`'s `to` field and put the real destination there instead - recover it rather
-    than discarding an otherwise well-formed move. Anything still missing a destination is left
-    as-is here; `_validate_orders` will reject it and the normal illegal-order retry loop asks
-    the model to resubmit, rather than this function silently guessing HOLD.
+    `send_messages`'s `to` field, or with a `target` field, or garble the key name entirely
+    (observed: `destination-province`, `unitType sinusoid`) and put the real destination there
+    instead - recover it rather than discarding an otherwise well-formed move. Anything still
+    missing a destination is left as-is here; `_validate_orders` will reject it and the normal
+    illegal-order retry loop asks the model to resubmit, rather than this function silently
+    guessing HOLD.
     """
     normalized: list[Any] = []
     warnings: list[str] = []
@@ -604,16 +648,69 @@ def _recover_move_destination(power: str, orders: Any) -> tuple[list[Any], list[
             and order.get("type") == "MOVE"
             and order.get("destination") in (None, "None")
         ):
-            recovered = order.get("to")
+            alias_key = None
+            recovered = None
+            for key in ("to", "target"):
+                if order.get(key) not in (None, "None"):
+                    alias_key = key
+                    recovered = order[key]
+                    break
+            if recovered is None:
+                for key, value in order.items():
+                    if key in ("location", "type", "destination", "source"):
+                        continue
+                    if "destination" in key.lower() and value not in (None, "None"):
+                        alias_key = key
+                        recovered = value
+                        break
             if recovered not in (None, "None"):
                 warnings.append(
                     f"{power}'s MOVE order for the unit at '{order.get('location')}' used "
-                    f"'to' instead of 'destination'; treated as MOVE to '{recovered}'."
+                    f"'{alias_key}' instead of 'destination'; treated as MOVE to '{recovered}'."
                 )
                 order = {
                     "location": order.get("location"),
                     "type": "MOVE",
                     "destination": recovered,
+                }
+        normalized.append(order)
+    return normalized, warnings
+
+
+def _recover_build_unit_type(power: str, orders: Any) -> tuple[list[Any], list[str]]:
+    """Recover a BUILD order's unitType from a common model mistake.
+
+    Some models (observed: Gemma, google.gemma-4-31b) emit a corrupted key name for the
+    'unitType' field (e.g. literally 'unitType softmax') instead of 'unitType' itself, leaving
+    the real 'unitType' key missing/None. Since the exact garbage key text isn't stable, scan
+    the order's other keys for one whose value is a valid unit type and adopt it, rather than
+    discarding an otherwise well-formed build.
+    """
+    normalized: list[Any] = []
+    warnings: list[str] = []
+    for order in orders:
+        if (
+            isinstance(order, Mapping)
+            and order.get("type") == "BUILD"
+            and order.get("unitType") not in ("ARMY", "FLEET")
+        ):
+            alias_key, recovered = next(
+                (
+                    (key, value)
+                    for key, value in order.items()
+                    if key not in ("location", "type", "unitType") and value in ("ARMY", "FLEET")
+                ),
+                (None, None),
+            )
+            if recovered is not None:
+                warnings.append(
+                    f"{power}'s BUILD order for '{order.get('location')}' used "
+                    f"'{alias_key}' instead of 'unitType'; treated as BUILD {recovered}."
+                )
+                order = {
+                    "location": order.get("location"),
+                    "type": "BUILD",
+                    "unitType": recovered,
                 }
         normalized.append(order)
     return normalized, warnings
@@ -654,9 +751,7 @@ def _validate_orders(game_state: Mapping[str, Any], power: str, orders: Any) -> 
     return str(payload.get("errorMessage") or "Submitted orders are illegal.")
 
 
-def _validate_retreat_orders(
-    game_state: Mapping[str, Any], power: str, orders: Any
-) -> str | None:
+def _validate_retreat_orders(game_state: Mapping[str, Any], power: str, orders: Any) -> str | None:
     """Validate submitted retreat orders via the engine Lambda."""
     response = boto3.client("lambda").invoke(
         FunctionName=os.environ["ENGINE_FUNCTION_NAME"],
@@ -675,9 +770,7 @@ def _validate_retreat_orders(
     return str(payload.get("errorMessage") or "Submitted retreat orders are illegal.")
 
 
-def _validate_builds_orders(
-    game_state: Mapping[str, Any], power: str, orders: Any
-) -> str | None:
+def _validate_builds_orders(game_state: Mapping[str, Any], power: str, orders: Any) -> str | None:
     """Validate submitted build orders via the engine Lambda."""
     response = boto3.client("lambda").invoke(
         FunctionName=os.environ["ENGINE_FUNCTION_NAME"],
@@ -952,7 +1045,9 @@ def _render_turn_context(event: Mapping[str, Any]) -> str:
     # after this phase ends) and the Harness's own session already has it from round 1 - resending
     # it every round only burns tokens.
     board_state = (
-        "\n\nCurrent authoritative game state:\n" + json.dumps(event["gameState"], sort_keys=True)
+        _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
+        + "\n\nCurrent authoritative game state:\n"
+        + json.dumps(event["gameState"], sort_keys=True)
         if round_number == 1
         else ""
     )
@@ -979,7 +1074,8 @@ def _render_orders_context(event: Mapping[str, Any]) -> str:
             f"Your previous submission was rejected: {retry_reason} Call submit_orders again "
             "with a corrected, fully legal order set for every unit you control."
         )
-    return f"{notice}\n\nCurrent authoritative game state:\n" + json.dumps(
+    outcomes = _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
+    return f"{notice}{outcomes}\n\nCurrent authoritative game state:\n" + json.dumps(
         event["gameState"], sort_keys=True
     )
 
@@ -995,8 +1091,32 @@ def _render_retreats_context(event: Mapping[str, Any]) -> str:
             f"Your previous submission was rejected: {retry_reason} Call submit_orders again "
             "with a corrected, fully legal retreat order for every dislodged unit you control."
         )
-    return f"{notice}\n\nCurrent authoritative game state:\n" + json.dumps(
+    outcomes = _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
+    return f"{notice}{outcomes}\n\nCurrent authoritative game state:\n" + json.dumps(
         event["gameState"], sort_keys=True
+    )
+
+
+def _describe_order_outcomes(order_outcomes: Iterable[Mapping[str, Any]] | None) -> str:
+    """Render the previous phase's per-order results as compact, authoritative text.
+
+    pydip resolves every order simultaneously; a unit that didn't move often bounced against
+    another unit (including one of the same power's own) rather than failing due to a reporting
+    error, so spell that out explicitly instead of leaving models to infer it from a state diff.
+    """
+    if not order_outcomes:
+        return ""
+    lines = []
+    for outcome in order_outcomes:
+        location = outcome.get("location")
+        destination = outcome.get("destination")
+        order_type = outcome.get("type")
+        result = outcome.get("result")
+        target = f"{location} -> {destination}" if destination else location
+        lines.append(f"  {outcome.get('power')}: {order_type} {target} ({result})")
+    return (
+        "\n\nResults of the previous phase's orders (authoritative - do not second-guess):\n"
+        + "\n".join(lines)
     )
 
 
@@ -1007,14 +1127,10 @@ def _describe_build_location(location: Mapping[str, Any]) -> str:
         return f"{territory} (ARMY only, location='{territory}')"
     if len(fleet_coasts) == 1:
         return (
-            f"{territory} (ARMY at location='{territory}' or FLEET at "
-            f"location='{fleet_coasts[0]}')"
+            f"{territory} (ARMY at location='{territory}' or FLEET at location='{fleet_coasts[0]}')"
         )
     coasts = ", ".join(f"'{coast}'" for coast in fleet_coasts)
-    return (
-        f"{territory} (ARMY at location='{territory}' or FLEET at one of: "
-        f"{coasts})"
-    )
+    return f"{territory} (ARMY at location='{territory}' or FLEET at one of: {coasts})"
 
 
 def _render_builds_context(event: Mapping[str, Any]) -> str:
@@ -1058,16 +1174,18 @@ def _render_builds_context(event: Mapping[str, Any]) -> str:
             f"Your previous submission was rejected: {retry_reason} Call submit_orders again "
             "with a corrected, fully legal set of build/disband orders."
         )
-    return f"{notice}\n\nCurrent authoritative game state:\n" + json.dumps(
+    outcomes = _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
+    return f"{notice}{outcomes}\n\nCurrent authoritative game state:\n" + json.dumps(
         event["gameState"], sort_keys=True
     )
 
 
 def _render_diary_context(event: Mapping[str, Any]) -> str:
+    outcomes = _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
     return (
         "The movement phase has resolved. Before the next round of negotiation begins, call "
         "diary_entry to privately record what happened and your plan for next steps. This is "
-        "never seen by other powers.\n\n"
+        f"never seen by other powers.{outcomes}\n\n"
         "Resolved game state:\n" + json.dumps(event["gameState"], sort_keys=True)
     )
 

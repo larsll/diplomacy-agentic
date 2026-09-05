@@ -376,7 +376,7 @@ export class AgentStack extends StageStack {
       // additionalParams/apiFormat fields (used to enable model thinking); pin a layer with a
       // known-good version instead of relying on the runtime default.
       layers: [
-        props.bundlePythonDependencies ?? true
+        (props.bundlePythonDependencies ?? true)
           ? new PythonLayerVersion(this, "HarnessBridgeDependencies", {
               entry: join(__dirname, "../../agents/layer"),
               compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],

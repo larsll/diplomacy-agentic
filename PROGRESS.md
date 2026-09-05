@@ -30,6 +30,39 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 
 ## Recent sessions (full detail)
 
+### 2026-09-05 — Investigated ENGLAND's Spring 1901 "state mismatch" confusion (game
+`78d75d21-9c68-4d4e-8600-3a1a4c9b6c3b`); added engine-computed per-order results
+
+- Root-caused via `python -m scripts.report_game --stage dev --game-id 78d75d21-...`: England
+  ordered both fleets (`Edinburgh Coast`, `London Coast`) to `North Sea` with no support
+  differential, so `pydip` correctly bounced both (self-bounce) — the resolved game state the
+  model saw was accurate; the model just didn't recognize a self-inflicted two-unit bounce and
+  wrote a confused diary entry second-guessing the engine. Not a code bug.
+- Added a short clarification to `agents/prompts/rules_layer.md` explaining that an un-moved unit
+  in the resolved state means a bounce (often self-inflicted), not an engine error.
+- Since the model had no explicit signal beyond raw unit positions, added real per-order
+  adjudication results end-to-end: `engine/adjudicator.py`'s `adjudicate_movement`/
+  `adjudicate_retreats`/`adjudicate_adjustments` now each return an `orderOutcomes` list (one
+  entry per submitted order, with a `result` string: `succeeded`/`bounced, holds at <X>`/
+  `dislodged (retreat to: ...)`/`held`/`disbanded`/`failed, no unit built`), derived the same way
+  `scripts/report_game.py`'s pre-existing `_order_outcome` CLI helper already did (compare
+  pre/post unit sets + dislodged list) — pydip itself has no public per-order result API, only an
+  internal resolution map. `orderOutcomes` persists as part of serialized game state (same
+  pattern as `dislodged`) so it's safe for `_reconstruct_position` (ignores unknown keys) and
+  naturally flows into every subsequent context dump without new Step Functions wiring.
+  `agents/harness_bridge.py` renders it as an explicit "Results of the previous phase's orders
+  (authoritative - do not second-guess)" text block in the orders/retreats/builds/diary/round-1
+  negotiation contexts. `cdk/lib/orchestration-stack.ts`'s three `RESOLUTION` frames and the
+  narrator's `resolution` input now source from `$.gameState.orderOutcomes` (the real adjudicated
+  outcome) instead of `$.orderResults`/`$.retreatResults`/`$.buildResults` (the raw submitted
+  orders, which is all those frames carried before). `web/src/pages/Replay.tsx`'s `RESOLUTION`
+  case (previously `return null`, i.e. never rendered) now lists each order's outcome in the
+  Adjudication tab. Validation: `pytest engine/ agents/ orchestration/ scripts/ -q` (315 passed,
+  added targeted `orderOutcomes` assertions to `engine/tests/test_adjudicator.py`); `npx jest`
+  in `cdk/` (16 passed, updated two ASL-fragment regexes in `application-stage.test.ts` for the
+  new `gameState.orderOutcomes` payload path); `npx tsc --noEmit` in `web/` clean. Not yet
+  deployed/live-tested.
+
 ### 2026-09-04 — Fixed three live build-phase bugs: missing CDK payload wiring, missing success toolResult, stale supply-center ownership timing
 
 - **Bug 1 (missed builds, multiple powers):** `cdk/lib/orchestration-stack.ts`'s `BuildTurns` Map

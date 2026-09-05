@@ -15,8 +15,9 @@ _MODEL_CATALOG_PATH = Path(__file__).parent.parent / "config" / "model-catalog.j
 def lambda_handler(_event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Return the SSM-resolved default config plus the static model catalog."""
     default_config = json.loads(
-        boto3.client("ssm")
-        .get_parameter(Name=os.environ["DEFAULT_GAME_CONFIG_PARAMETER_NAME"])["Parameter"]["Value"]
+        boto3.client("ssm").get_parameter(Name=os.environ["DEFAULT_GAME_CONFIG_PARAMETER_NAME"])[
+            "Parameter"
+        ]["Value"]
     )
     with _MODEL_CATALOG_PATH.open(encoding="utf-8") as catalog_file:
         model_catalog = json.load(catalog_file)

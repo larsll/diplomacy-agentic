@@ -1,13 +1,41 @@
 {
   "map": "standard",
   "powers": {
-    "AUSTRIA": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
-    "ENGLAND": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
-    "FRANCE": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
-    "GERMANY": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
-    "ITALY": {"provider": "bedrock", "modelId": "nvidia.nemotron-super-3-120b", "promptOverride": null},
-    "RUSSIA": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
-    "TURKEY": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null}
+    "AUSTRIA": {
+      "provider": "bedrock",
+      "modelId": "eu.anthropic.claude-sonnet-5",
+      "promptOverride": null
+    },
+    "ENGLAND": {
+      "provider": "bedrock",
+      "modelId": "eu.anthropic.claude-sonnet-5",
+      "promptOverride": null
+    },
+    "FRANCE": {
+      "provider": "bedrock",
+      "modelId": "eu.anthropic.claude-sonnet-5",
+      "promptOverride": null
+    },
+    "GERMANY": {
+      "provider": "bedrock",
+      "modelId": "eu.anthropic.claude-sonnet-5",
+      "promptOverride": null
+    },
+    "ITALY": {
+      "provider": "bedrock",
+      "modelId": "nvidia.nemotron-super-3-120b",
+      "promptOverride": null
+    },
+    "RUSSIA": {
+      "provider": "bedrock",
+      "modelId": "eu.anthropic.claude-sonnet-5",
+      "promptOverride": null
+    },
+    "TURKEY": {
+      "provider": "bedrock",
+      "modelId": "eu.anthropic.claude-sonnet-5",
+      "promptOverride": null
+    }
   },
   "timing": {
     "maxNegotiationRounds": 4,
@@ -17,6 +45,6 @@
     "negotiateOnRetreatsAndBuilds": false,
     "maxGameTurns": 6
   },
-  "budget": {"maxSpendUsd": 5.0},
+  "budget": { "maxSpendUsd": 5.0 },
   "promptVersion": "v1"
 }

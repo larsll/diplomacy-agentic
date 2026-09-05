@@ -71,7 +71,10 @@ def test_create_game_persists_resolved_config_then_starts_execution(monkeypatch:
     assert response_body["costEstimateUsd"]["maximum"] > response_body["costEstimateUsd"]["minimum"]
     # Default deployment models are cheap enough that the default $5 budget is expected
     # to trigger the "budget much higher than estimate" warning; that's not a bug.
-    assert response_body.get("warning") in (None, "The configured budget is much higher than the estimated game cost.")
+    assert response_body.get("warning") in (
+        None,
+        "The configured budget is much higher than the estimated game cost.",
+    )
 
 
 def test_create_game_rejects_invalid_config_without_starting_execution(monkeypatch: Any) -> None:

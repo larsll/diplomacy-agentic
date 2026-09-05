@@ -249,7 +249,8 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
           Name: "send_messages",
           Config: {
             InlineFunction: Match.objectLike({
-              Description: "Send one or more private or public negotiation messages in a single call. The 'messages' array must contain at least one message.",
+              Description:
+                "Send one or more private or public negotiation messages in a single call. The 'messages' array must contain at least one message.",
             }),
           },
         },
@@ -450,7 +451,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
               ".*adjudicate_movement.*orderResults.*WriteResolutionFrames.*InvokeNarratorHarness.*",
             ),
             Match.stringLikeRegexp(
-              ".*RESOLUTION.*orderResults.*BOARD_STATE.*InvokeNarratorHarness.*CheckNarrateCall.*" +
+              ".*RESOLUTION.*gameState\\.orderOutcomes.*BOARD_STATE.*InvokeNarratorHarness.*CheckNarrateCall.*" +
                 "WriteNarratorTimeout.*WriteNarratorMalformed.*",
             ),
             Match.stringLikeRegexp(
@@ -481,7 +482,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
               ".*DIARY_ENTRY.*diaryEntryNormalized\\.merged\\.summary.*diaryEntryNormalized\\.merged\\.plan.*WriteDiaryTimeout.*",
             ),
             Match.stringLikeRegexp(
-              ".*RESOLUTION.*buildResults.*BOARD_STATE.*AdjudicateAdjustments.*WriteAdjustmentsResolutionFrames.*",
+              ".*RESOLUTION.*gameState\\.orderOutcomes.*BOARD_STATE.*AdjudicateAdjustments.*WriteAdjustmentsResolutionFrames.*",
             ),
             Match.stringLikeRegexp(
               ".*adjudicate_adjustments.*buildResults.*BuildTurns.*adjustmentSelection\\.items.*InvokeBuildTurn.*WriteBuildsInfraFailure.*",

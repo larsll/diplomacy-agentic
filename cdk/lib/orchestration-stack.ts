@@ -46,7 +46,9 @@ export class OrchestrationStack extends StageStack {
       },
       // Explicit LogGroup (not the Lambda service's implicit one) so it inherits the stack's
       // "Application" tag and the developer IAM policy's tag-conditioned logs:* grant applies.
-      logGroup: new logs.LogGroup(this, "FrameWriterLogs", { retention: logs.RetentionDays.ONE_WEEK }),
+      logGroup: new logs.LogGroup(this, "FrameWriterLogs", {
+        retention: logs.RetentionDays.ONE_WEEK,
+      }),
     });
     props.framesTable.grant(frameWriter, "dynamodb:BatchWriteItem");
     props.gamesTable.grant(frameWriter, "dynamodb:UpdateItem");
@@ -59,7 +61,7 @@ export class OrchestrationStack extends StageStack {
       // Same pinned-boto3 layer as HarnessBridge (agent-stack.ts) - the preinstalled runtime
       // boto3/botocore predates InvokeHarness's additionalParams/apiFormat fields.
       layers: [
-        props.bundlePythonDependencies ?? true
+        (props.bundlePythonDependencies ?? true)
           ? new PythonLayerVersion(this, "NegotiationTurnDependencies", {
               entry: join(__dirname, "../../agents/layer"),
               compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
@@ -95,7 +97,7 @@ export class OrchestrationStack extends StageStack {
       // Same pinned-boto3 layer as HarnessBridge/NegotiationTurn - the preinstalled runtime
       // boto3/botocore predates InvokeHarness's additionalParams/apiFormat fields.
       layers: [
-        props.bundlePythonDependencies ?? true
+        (props.bundlePythonDependencies ?? true)
           ? new PythonLayerVersion(this, "OrdersTurnDependencies", {
               entry: join(__dirname, "../../agents/layer"),
               compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
@@ -131,7 +133,7 @@ export class OrchestrationStack extends StageStack {
         exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
       }),
       layers: [
-        props.bundlePythonDependencies ?? true
+        (props.bundlePythonDependencies ?? true)
           ? new PythonLayerVersion(this, "RetreatsTurnDependencies", {
               entry: join(__dirname, "../../agents/layer"),
               compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
@@ -167,7 +169,7 @@ export class OrchestrationStack extends StageStack {
         exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
       }),
       layers: [
-        props.bundlePythonDependencies ?? true
+        (props.bundlePythonDependencies ?? true)
           ? new PythonLayerVersion(this, "BuildsTurnDependencies", {
               entry: join(__dirname, "../../agents/layer"),
               compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
@@ -415,7 +417,8 @@ export class OrchestrationStack extends StageStack {
       resultPath: "$.error",
     });
     ordersPhase.itemProcessor(invokeOrdersTurn);
-    const adjudicateOrders = new sfnTasks.LambdaInvoke(this, "AdjudicateOrders", {  lambdaFunction: props.engineFunction,
+    const adjudicateOrders = new sfnTasks.LambdaInvoke(this, "AdjudicateOrders", {
+      lambdaFunction: props.engineFunction,
       payload: sfn.TaskInput.fromObject({
         action: "adjudicate_movement",
         "state.$": "$.gameState",
@@ -433,7 +436,7 @@ export class OrchestrationStack extends StageStack {
             type: "RESOLUTION",
             "phase.$": "$.gameState.phase",
             "timestamp.$": "$$.State.EnteredTime",
-            "payload.$": "$.orderResults",
+            "payload.$": "$.gameState.orderOutcomes",
           },
           {
             type: "BOARD_STATE",
@@ -453,7 +456,7 @@ export class OrchestrationStack extends StageStack {
         power: "NARRATOR",
         "gameId.$": "$.gameId",
         "gameState.$": "$.gameState",
-        "resolution.$": "$.orderResults",
+        "resolution.$": "$.gameState.orderOutcomes",
         "previousSummary.$": "$.narrativeSummary",
         phase: "narrate",
       }),
@@ -679,9 +682,13 @@ export class OrchestrationStack extends StageStack {
       payloadResponseOnly: true,
       resultPath: sfn.JsonPath.DISCARD,
     });
-    const markRetreatsInfraFailureFallback = new sfn.Pass(this, "MarkRetreatsInfraFailureFallback", {
-      parameters: { "power.$": "$.power", orders: [] },
-    });
+    const markRetreatsInfraFailureFallback = new sfn.Pass(
+      this,
+      "MarkRetreatsInfraFailureFallback",
+      {
+        parameters: { "power.$": "$.power", orders: [] },
+      },
+    );
     writeRetreatsInfraFailure.next(markRetreatsInfraFailureFallback);
     invokeRetreatTurn.addCatch(writeRetreatsInfraFailure, {
       errors: ["States.ALL"],
@@ -710,7 +717,7 @@ export class OrchestrationStack extends StageStack {
               type: "RESOLUTION",
               "phase.$": "$.gameState.phase",
               "timestamp.$": "$$.State.EnteredTime",
-              "payload.$": "$.retreatResults",
+              "payload.$": "$.gameState.orderOutcomes",
             },
             {
               type: "BOARD_STATE",
@@ -830,7 +837,7 @@ export class OrchestrationStack extends StageStack {
               type: "RESOLUTION",
               "phase.$": "$.gameState.phase",
               "timestamp.$": "$$.State.EnteredTime",
-              "payload.$": "$.buildResults",
+              "payload.$": "$.gameState.orderOutcomes",
             },
             {
               type: "BOARD_STATE",

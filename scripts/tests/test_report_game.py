@@ -221,9 +221,7 @@ def test_build_report_matches_single_coast_fleet_destination_suffix() -> None:
             "type": "ORDER_SUBMITTED",
             "payload": {
                 "power": "AUSTRIA",
-                "orders": [
-                    {"type": "MOVE", "location": "Trieste Coast", "destination": "Albania"}
-                ],
+                "orders": [{"type": "MOVE", "location": "Trieste Coast", "destination": "Albania"}],
             },
         },
         resolved_board,

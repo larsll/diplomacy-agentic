@@ -467,8 +467,27 @@ function FrameLine({ frame }: { frame: Frame }) {
           <b>Phase: {str(payload, "phase")}</b>
         </Box>
       );
-    case "RESOLUTION":
-      return null;
+    case "RESOLUTION": {
+      const outcomes =
+        (frame.payload as unknown as {
+          type: string;
+          location: string;
+          destination?: string;
+          unitType?: string;
+          power: string;
+          result: string;
+        }[]) ?? [];
+      if (outcomes.length === 0) return null;
+      return (
+        <SpaceBetween size="xxs">
+          {outcomes.map((outcome, index) => (
+            <Box key={index} color="text-body-secondary">
+              <PowerBadge power={outcome.power} /> {formatOrder(outcome)} — {outcome.result}
+            </Box>
+          ))}
+        </SpaceBetween>
+      );
+    }
     default:
       return (
         <Box>

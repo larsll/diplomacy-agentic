@@ -1,6 +1,6 @@
 """JSON-facing wrapper around the vendored pydip adjudication engine."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from pydip.map.map import OwnershipMap
@@ -183,16 +183,10 @@ def compute_standings(state: Mapping[str, Any]) -> dict[str, Any]:
     """Rank every standard power by supply-center count, for a game-end report."""
     supply_centers = state.get("supplyCenters", {})
     ranking = sorted(
-        (
-            (power, len(supply_centers.get(power, [])))
-            for power in STANDARD_POWERS
-        ),
+        ((power, len(supply_centers.get(power, []))) for power in STANDARD_POWERS),
         key=lambda item: (-item[1], item[0]),
     )
-    standings = [
-        {"power": power, "supplyCenters": count}
-        for power, count in ranking
-    ]
+    standings = [{"power": power, "supplyCenters": count} for power, count in ranking]
     top_count = standings[0]["supplyCenters"]
     winners = [entry["power"] for entry in standings if entry["supplyCenters"] == top_count]
     return {"standings": standings, "winners": winners}
@@ -243,9 +237,10 @@ def available_build_locations(state: Mapping[str, Any], power: str) -> list[dict
         for player in players.values()
         for unit in player.units
     }
-    eligible = ownership_map.home_territories[player_name] & ownership_map.owned_territories[
-        player_name
-    ] - occupied
+    eligible = (
+        ownership_map.home_territories[player_name]
+        & ownership_map.owned_territories[player_name] - occupied
+    )
     locations: list[dict[str, Any]] = []
     for territory_name in sorted(eligible):
         territory = game_map.name_map[territory_name]
@@ -254,7 +249,6 @@ def available_build_locations(state: Mapping[str, Any], power: str) -> list[dict
             entry["fleet"] = [coast.name for coast in territory.coasts]
         locations.append(entry)
     return locations
-
 
 
 def validate_retreat_orders(
@@ -419,15 +413,79 @@ def adjudicate_movement(
                 )
 
     new_phase = _phase_after_movement(state["phase"], bool(dislodged))
+    serialized_units = _serialize_units(active_units)
+    sorted_dislodged = sorted(dislodged, key=lambda item: (item["power"], item["location"]))
     result = {
         **dict(state),
         "phase": new_phase,
-        "units": _serialize_units(active_units),
-        "dislodged": sorted(dislodged, key=lambda item: (item["power"], item["location"])),
+        "units": serialized_units,
+        "dislodged": sorted_dislodged,
+        "orderOutcomes": _movement_order_outcomes(
+            state, orders_by_power, serialized_units, sorted_dislodged
+        ),
     }
     if new_phase.endswith("WINTER-ADJUSTMENT"):
         result["supplyCenters"] = _recompute_supply_centers(state, active_units)
     return result
+
+
+def _order_outcome_text(
+    power: str,
+    order: Mapping[str, Any],
+    prev_units: set[tuple[str, str, str]],
+    new_units: set[tuple[str, str, str]],
+    dislodged: Mapping[tuple[str, str], Mapping[str, Any]],
+) -> str:
+    """Describe whether one submitted movement-phase order succeeded, bounced, or was dislodged."""
+    location = order["location"]
+    unit_type = next((t for (p, t, loc) in prev_units if p == power and loc == location), None)
+    if unit_type is None:
+        return f"no unit found at '{location}'; order skipped"
+
+    detail = dislodged.get((power, location))
+    if order["type"] in ("MOVE", "CONVOY_MOVE"):
+        destination = order["destination"]
+        # Single-coast fleet destinations are serialized back as "<Territory> Coast".
+        if (power, unit_type, destination) in new_units or (
+            power,
+            unit_type,
+            f"{destination} Coast",
+        ) in new_units:
+            return "succeeded"
+        if detail is not None:
+            options = detail["retreatOptions"]
+            retreat_text = ", ".join(options) if options else "none - must disband"
+            return f"dislodged (retreat to: {retreat_text})"
+        return f"bounced, holds at {location}"
+
+    if detail is not None:
+        options = detail["retreatOptions"]
+        retreat_text = ", ".join(options) if options else "none - must disband"
+        return f"dislodged (retreat to: {retreat_text})"
+    return "held"
+
+
+def _movement_order_outcomes(
+    state: Mapping[str, Any],
+    orders_by_power: Mapping[str, Iterable[Mapping[str, Any]]],
+    new_units: Sequence[Mapping[str, Any]],
+    dislodged: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Summarize every submitted movement-phase order's outcome, for models and the replay UI."""
+    prev_units = {(u["power"], u["type"], u["location"]) for u in state["units"]}
+    new_unit_keys = {(u["power"], u["type"], u["location"]) for u in new_units}
+    dislodged_by_key = {(d["power"], d["location"]): d for d in dislodged}
+    return [
+        {
+            **order,
+            "power": power,
+            "result": _order_outcome_text(
+                power, order, prev_units, new_unit_keys, dislodged_by_key
+            ),
+        }
+        for power, orders in orders_by_power.items()
+        for order in orders
+    ]
 
 
 def adjudicate_retreats(
@@ -470,15 +528,41 @@ def adjudicate_retreats(
 
     resolved_units = resolve_retreats(retreat_map, list(commands_by_unit.values()))
     new_phase = _phase_after_retreats(state["phase"])
+    serialized_units = _serialize_units(resolved_units)
     result = {
         **dict(state),
         "phase": new_phase,
-        "units": _serialize_units(resolved_units),
+        "units": serialized_units,
         "dislodged": [],
+        "orderOutcomes": _retreat_order_outcomes(orders_by_power, serialized_units),
     }
     if new_phase.endswith("WINTER-ADJUSTMENT"):
         result["supplyCenters"] = _recompute_supply_centers(state, resolved_units)
     return result
+
+
+def _retreat_order_outcomes(
+    orders_by_power: Mapping[str, Iterable[Mapping[str, Any]]],
+    new_units: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Summarize every submitted retreat-phase order's outcome, for models and the replay UI."""
+    new_unit_keys = {(u["power"], u["location"]) for u in new_units}
+    outcomes: list[dict[str, Any]] = []
+    for power, orders in orders_by_power.items():
+        for order in orders:
+            if order["type"] == "DISBAND":
+                result = "disbanded"
+            else:
+                destination = order["destination"]
+                # Single-coast fleet destinations are serialized back as "<Territory> Coast".
+                result = (
+                    "succeeded"
+                    if (power, destination) in new_unit_keys
+                    or (power, f"{destination} Coast") in new_unit_keys
+                    else "failed"
+                )
+            outcomes.append({**order, "power": power, "result": result})
+    return outcomes
 
 
 def adjudicate_adjustments(
@@ -524,10 +608,11 @@ def adjudicate_adjustments(
     resolved_units = resolve_adjustment(
         updated_ownership, adjustment_counts, units_by_player, commands
     )
+    serialized_units = _serialize_units(resolved_units)
     return {
         **dict(state),
         "phase": _phase_after_adjustments(state["phase"]),
-        "units": _serialize_units(resolved_units),
+        "units": serialized_units,
         "supplyCenters": {
             _POWER_FROM_PYDIP[player_name]: sorted(territories)
             for player_name, territories in updated_ownership.owned_territories.items()
@@ -537,7 +622,33 @@ def adjudicate_adjustments(
             _POWER_FROM_PYDIP[player_name]: count
             for player_name, count in adjustment_counts.items()
         },
+        "orderOutcomes": _adjustment_order_outcomes(orders_by_power, serialized_units),
     }
+
+
+def _adjustment_order_outcomes(
+    orders_by_power: Mapping[str, Iterable[Mapping[str, Any]]],
+    new_units: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Summarize every submitted build/disband order's outcome, for models and the replay UI."""
+    new_unit_keys = {(u["power"], u["type"], u["location"]) for u in new_units}
+    outcomes: list[dict[str, Any]] = []
+    for power, orders in orders_by_power.items():
+        for order in orders:
+            if order["type"] == "BUILD":
+                location = order["location"]
+                unit_type = order["unitType"]
+                # Single-coast fleet build locations are serialized back as "<Territory> Coast".
+                result = (
+                    "succeeded"
+                    if (power, unit_type, location) in new_unit_keys
+                    or (power, unit_type, f"{location} Coast") in new_unit_keys
+                    else "failed, no unit built"
+                )
+            else:
+                result = "disbanded"
+            outcomes.append({**order, "power": power, "result": result})
+    return outcomes
 
 
 def _recompute_supply_centers(
@@ -735,9 +846,7 @@ def _find_unit(players: Mapping[str, Player], location: str) -> Unit:
             if unit.position == location
         )
     except StopIteration:
-        raise IllegalOrderError(
-            f"No unit found at '{location}' to support or convoy."
-        ) from None
+        raise IllegalOrderError(f"No unit found at '{location}' to support or convoy.") from None
 
 
 def _resolve_fleet_destination(game_map: Any, destination: str) -> str:

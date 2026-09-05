@@ -23,7 +23,9 @@ def _format_order(order: dict[str, Any]) -> str:
     location = order["location"]
     if order_type == "BUILD":
         unit_value = order.get("unitType")
-        unit_type = _UNIT_LABEL.get(str(unit_value), "UNIT") if isinstance(unit_value, str) else "UNIT"
+        unit_type = (
+            _UNIT_LABEL.get(str(unit_value), "UNIT") if isinstance(unit_value, str) else "UNIT"
+        )
         return f"BUILD {unit_type} {location}"
     if order_type == "DISBAND":
         return f"DISBAND {location}"

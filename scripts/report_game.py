@@ -151,9 +151,7 @@ def build_report(frames: Sequence[Mapping[str, Any]]) -> str:
             }
             lines.append(
                 "Supply centers: "
-                + ", ".join(
-                    f"{power}={count}" for power, count in sorted(centers.items())
-                )
+                + ", ".join(f"{power}={count}" for power, count in sorted(centers.items()))
             )
             lines.append("")
             prev_board = payload

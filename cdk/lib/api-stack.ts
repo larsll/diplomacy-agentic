@@ -52,7 +52,9 @@ export class ApiStack extends StageStack {
         timeout: Duration.seconds(30),
         // Explicit LogGroup (not the Lambda service's implicit one) so it inherits the stack's
         // "Application" tag and the developer IAM policy's tag-conditioned logs:* grant applies.
-        logGroup: new logs.LogGroup(this, `${name}Logs`, { retention: logs.RetentionDays.ONE_WEEK }),
+        logGroup: new logs.LogGroup(this, `${name}Logs`, {
+          retention: logs.RetentionDays.ONE_WEEK,
+        }),
       });
 
     const createGame = pythonFunction("CreateGame", "api.create_game.lambda_handler");
