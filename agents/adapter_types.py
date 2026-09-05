@@ -1,7 +1,4 @@
-"""Shared response and error types for model adapters."""
-
-from dataclasses import dataclass
-from typing import Any
+"""Shared error types for model adapters."""
 
 
 class AgentMalformedOutputError(ValueError):
@@ -14,12 +11,3 @@ class AgentTimeoutError(TimeoutError):
 
 class BedrockThrottlingError(RuntimeError):
     """Raised when Bedrock throttles an AgentCore Harness invocation."""
-
-
-@dataclass(frozen=True)
-class AgentResponse:
-    """Normalized structured result from a model invocation."""
-
-    tool_calls: list[dict[str, Any]]
-    raw_usage: dict[str, int]
-    latency_ms: int

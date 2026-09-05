@@ -70,7 +70,6 @@ ai-diplomacy/
 │       ├── test_datc_cases.py     # Level 0 — includes the fork's own inherited DATC suite, run first
 │       └── test_map_render.py     # Level 0, snapshot tests
 ├── agents/                        # Harness prompts, tool contracts, and test helpers
-│   ├── adapter_bedrock_runtime.py # retained as a local/reference adapter, not MVP execution
 │   ├── prompts/
 │   │   ├── rules_layer.md         # shared, static
 │   │   └── persona_template.md    # neutral, per-power fill-in

@@ -4,9 +4,7 @@ from unittest.mock import Mock
 import pytest
 from botocore.exceptions import ClientError
 
-from agents.adapter_bedrock_runtime import invoke_agent as invoke_runtime_agent
-from agents.adapter_types import AgentMalformedOutputError, AgentResponse, BedrockThrottlingError
-from agents.handler import lambda_handler
+from agents.adapter_types import AgentMalformedOutputError, BedrockThrottlingError
 from agents.harness_bridge import (
     _render_turn_context,
     builds_turn_handler,
@@ -24,105 +22,6 @@ def _clear_agentcore_client_cache() -> None:
     from agents.harness_bridge import _agentcore_client
 
     _agentcore_client.cache_clear()
-
-
-def test_adapter_forces_tool_use_and_returns_only_tool_calls() -> None:
-    client = Mock()
-    client.converse.return_value = {
-        "output": {
-            "message": {
-                "content": [{"toolUse": {"name": "submit_orders", "input": {"orders": []}}}]
-            }
-        },
-        "usage": {"inputTokens": 12, "outputTokens": 4},
-        "metrics": {"latencyMs": 35},
-    }
-
-    response = invoke_runtime_agent(
-        power="FRANCE",
-        model_id="example-model",
-        provider="bedrock",
-        system_prompt="system",
-        user_content="user",
-        tool_schema={
-            "name": "submit_orders",
-            "description": "Submit Diplomacy orders.",
-            "inputSchema": {"type": "object"},
-        },
-        timeout_s=30,
-        client=client,
-    )
-
-    assert response.tool_calls == [{"name": "submit_orders", "input": {"orders": []}}]
-    assert response.raw_usage == {"input_tokens": 12, "output_tokens": 4}
-    assert response.latency_ms == 35
-    client.converse.assert_called_once()
-    assert client.converse.call_args.kwargs["toolConfig"]["toolChoice"] == {
-        "tool": {"name": "submit_orders"}
-    }
-
-
-def test_adapter_rejects_prose_without_a_forced_tool_call() -> None:
-    client = Mock()
-    client.converse.return_value = {
-        "output": {"message": {"content": [{"text": "I will hold."}]}},
-        "usage": {"inputTokens": 12, "outputTokens": 4},
-        "metrics": {"latencyMs": 35},
-    }
-
-    with pytest.raises(AgentMalformedOutputError):
-        invoke_runtime_agent(
-            power="FRANCE",
-            model_id="example-model",
-            provider="bedrock",
-            system_prompt="system",
-            user_content="user",
-            tool_schema={
-                "name": "submit_orders",
-                "description": "Submit Diplomacy orders.",
-                "inputSchema": {"type": "object"},
-            },
-            timeout_s=30,
-            client=client,
-        )
-
-
-def test_handler_assembles_negotiation_prompt_and_selects_message_schema(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    invoke_agent = Mock(
-        return_value=AgentResponse(
-            tool_calls=[{"name": "send_messages", "input": {"messages": [{"to": "ENGLAND"}]}}],
-            raw_usage={"input_tokens": 12, "output_tokens": 4},
-            latency_ms=35,
-        )
-    )
-    monkeypatch.setattr("agents.handler.invoke_runtime_agent", invoke_agent)
-
-    response = lambda_handler(
-        {
-            "action": "send_messages",
-            "power": "FRANCE",
-            "provider": "bedrock",
-            "modelId": "anthropic.claude-sonnet-5",
-            "gameState": {
-                "map": "standard",
-                "phase": "1901-SPRING-MOVEMENT",
-                "units": [],
-                "supplyCenters": {},
-            },
-            "inbox": [{"from": "ENGLAND", "to": "FRANCE", "body": "Shall we ally?"}],
-            "publicPress": [],
-            "promptOverride": "Prefer concise messages.",
-            "timeoutSeconds": 30,
-        },
-        None,
-    )
-
-    assert response["tool_calls"][0]["name"] == "send_messages"
-    assert invoke_agent.call_args.kwargs["tool_schema"]["name"] == "send_messages"
-    assert "You are FRANCE." in invoke_agent.call_args.kwargs["system_prompt"]
-    assert "ENGLAND -> FRANCE: Shall we ally?" in invoke_agent.call_args.kwargs["user_content"]
 
 
 def test_harness_bridge_uses_private_actor_and_session_identity(

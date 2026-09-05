@@ -214,7 +214,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
         Strategy: "summarization",
         Config: {
           Summarization: {
-            PreserveRecentMessages: 5,
+            PreserveRecentMessages: 10,
           },
         },
       },

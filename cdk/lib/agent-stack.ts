@@ -172,7 +172,7 @@ export class AgentStack extends StageStack {
           },
           SystemPrompt: [
             {
-              Text: `${rulesLayer}\n\nMap adjacency:\n${mapAdjacency}\n\n${personaTemplate.replace("{power}", power)}`,
+              Text: `${rulesLayer}\n\n${personaTemplate.replace("{power}", power)}\n\nMap adjacency:\n${mapAdjacency}`,
             },
           ],
           Memory: {
@@ -185,7 +185,7 @@ export class AgentStack extends StageStack {
             Strategy: "summarization",
             Config: {
               Summarization: {
-                PreserveRecentMessages: 5,
+                PreserveRecentMessages: 10,
               },
             },
           },
