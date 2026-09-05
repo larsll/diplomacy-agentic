@@ -63,6 +63,7 @@ def test_negotiation_writer_persists_ordered_message_frames(monkeypatch: Any) ->
         "from": "FRANCE",
         "to": "ENGLAND",
         "body": "Let us cooperate.",
+        "round": 1,
     }
     assert items[2]["type"] == "NEGOTIATION_READY"
     assert items[2]["payload"] == {"power": "FRANCE", "via": "submit_orders"}
@@ -98,7 +99,12 @@ def test_negotiation_writer_normalizes_all_recipient_to_public(monkeypatch: Any)
         KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("GAME#game-123")
     )["Items"]
     assert result == {"written": 1, "ready": False}
-    assert items[0]["payload"] == {"from": "FRANCE", "to": "PUBLIC", "body": "Peace for all."}
+    assert items[0]["payload"] == {
+        "from": "FRANCE",
+        "to": "PUBLIC",
+        "body": "Peace for all.",
+        "round": 1,
+    }
 
 
 @mock_aws

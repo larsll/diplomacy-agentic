@@ -36,11 +36,15 @@ def test_context_returns_only_private_inbox_and_public_press(monkeypatch: Any) -
                 "PK": "GAME#game-123",
                 "SK": f"FRAME#{sequence:05d}",
                 "type": "MESSAGE",
-                "payload": {"from": sender, "to": recipient, "body": body},
+                "phase": "1901-SPRING-MOVEMENT",
+                "payload": {"from": sender, "to": recipient, "body": body, "round": 1},
             }
         )
 
-    result = lambda_handler({"gameId": "game-123", "power": "FRANCE"}, None)
+    result = lambda_handler(
+        {"gameId": "game-123", "power": "FRANCE", "phase": "1901-SPRING-MOVEMENT", "round": 2},
+        None,
+    )
 
     assert result == {
         "messages": [
@@ -50,6 +54,69 @@ def test_context_returns_only_private_inbox_and_public_press(monkeypatch: Any) -
     }
 
 
+@mock_aws
+def test_context_excludes_messages_from_other_phases(monkeypatch: Any) -> None:
+    table = _create_frames_table(boto3.resource("dynamodb", region_name="eu-central-1"))
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    table.put_item(
+        Item={
+            "PK": "GAME#game-123",
+            "SK": "FRAME#00001",
+            "type": "MESSAGE",
+            "phase": "1901-SPRING-MOVEMENT",
+            "payload": {
+                "from": "ENGLAND",
+                "to": "FRANCE",
+                "body": "Old turn's message.",
+                "round": 1,
+            },
+        }
+    )
+
+    result = lambda_handler(
+        {"gameId": "game-123", "power": "FRANCE", "phase": "1901-FALL-MOVEMENT", "round": 2},
+        None,
+    )
+
+    assert result == {"messages": []}
+
+
+@mock_aws
+def test_context_excludes_messages_from_earlier_rounds(monkeypatch: Any) -> None:
+    table = _create_frames_table(boto3.resource("dynamodb", region_name="eu-central-1"))
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    table.put_item(
+        Item={
+            "PK": "GAME#game-123",
+            "SK": "FRAME#00001",
+            "type": "MESSAGE",
+            "phase": "1901-SPRING-MOVEMENT",
+            "payload": {"from": "ENGLAND", "to": "FRANCE", "body": "Round 1 message.", "round": 1},
+        }
+    )
+
+    # Round 3's inbox is round 2's messages only - round 1's message was already shown to
+    # FRANCE as part of round 2's inbox and must not resurface as "new" again.
+    result = lambda_handler(
+        {"gameId": "game-123", "power": "FRANCE", "phase": "1901-SPRING-MOVEMENT", "round": 3},
+        None,
+    )
+
+    assert result == {"messages": []}
+
+
+def test_context_round_one_returns_no_messages() -> None:
+    result = lambda_handler(
+        {"gameId": "game-123", "power": "FRANCE", "phase": "1901-SPRING-MOVEMENT", "round": 1},
+        None,
+    )
+
+    assert result == {"messages": []}
+
+
 def test_context_rejects_unknown_power() -> None:
     with pytest.raises(ValueError, match="Unknown receiving power"):
-        lambda_handler({"gameId": "game-123", "power": "SPAIN"}, None)
+        lambda_handler(
+            {"gameId": "game-123", "power": "SPAIN", "phase": "1901-SPRING-MOVEMENT", "round": 2},
+            None,
+        )

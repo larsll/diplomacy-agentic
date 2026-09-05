@@ -329,7 +329,13 @@ def validate_adjustment_orders(
                         f"Your build order for {power} is missing a valid 'location'."
                     )
                 _check_build_location(updated_ownership, player, power, location)
-                unit = Unit(_UNIT_TO_PYDIP[order["unitType"]], location)
+                unit_type = order.get("unitType")
+                if unit_type not in _UNIT_TO_PYDIP:
+                    raise IllegalOrderError(
+                        f"Your BUILD order for {power} at '{location}' has an invalid "
+                        f"'unitType' ({unit_type!r}); it must be exactly 'ARMY' or 'FLEET'."
+                    )
+                unit = Unit(_UNIT_TO_PYDIP[unit_type], location)
                 AdjustmentCreateCommand(updated_ownership, player, unit)
             elif order["type"] == "DISBAND":
                 if required_count >= 0:

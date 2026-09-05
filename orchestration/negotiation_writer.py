@@ -21,6 +21,10 @@ class ToolResult:
     tool_use_id: str
     status: str  # "success" | "error"
     text: str
+    # False for a tolerated misuse (e.g. submit_orders during negotiation) that still counts
+    # as valid for this turn - only a genuinely blocking error should discard the turn's
+    # frames/readiness and trigger an in-session correction retry.
+    blocking: bool = True
 
 
 @dataclass
@@ -34,6 +38,7 @@ class NegotiationTurnResult:
 def evaluate_negotiation_turn(
     power: str,
     phase: str,
+    round_number: int,
     timestamp: str,
     tool_calls: Sequence[Mapping[str, Any]],
     max_messages: int,
@@ -56,10 +61,8 @@ def evaluate_negotiation_turn(
     for tool_call in tool_calls:
         tool_use_id = tool_call["id"]
         tool_name = tool_call.get("name")
-        # end_negotiation is the intended readiness signal; submit_orders is still accepted
-        # here (models sometimes call it out of habit) but during negotiation it never
-        # submits real orders, so treat it the same as end_negotiation.
-        if tool_name in ("end_negotiation", "submit_orders"):
+        # The intended readiness signal; a no-op otherwise.
+        if tool_name == "end_negotiation":
             ready = True
             frames.append(
                 {
@@ -71,6 +74,30 @@ def evaluate_negotiation_turn(
             )
             tool_results.append(
                 ToolResult(tool_use_id, "success", "Readiness noted for this round.")
+            )
+            continue
+        if tool_name == "submit_orders":
+            # Models sometimes call this out of habit during negotiation; it never submits
+            # real orders here, so still treat it as a readiness signal - but flag the
+            # misuse back to the model as an error (non-blocking: it doesn't discard the
+            # turn or trigger a correction retry) so it learns to call end_negotiation.
+            ready = True
+            frames.append(
+                {
+                    "type": "NEGOTIATION_READY",
+                    "phase": phase,
+                    "timestamp": timestamp,
+                    "payload": {"power": power, "via": tool_name},
+                }
+            )
+            tool_results.append(
+                ToolResult(
+                    tool_use_id,
+                    "error",
+                    "submit_orders is invalid during negotiation. Readiness has been noted "
+                    "for this round regardless; call end_negotiation instead next time.",
+                    blocking=False,
+                )
             )
             continue
         if tool_name == "diary_entry":
@@ -101,14 +128,19 @@ def evaluate_negotiation_turn(
                     "type": "MESSAGE",
                     "phase": phase,
                     "timestamp": timestamp,
-                    "payload": {"from": power, "to": message["to"], "body": message["body"]},
+                    "payload": {
+                        "from": power,
+                        "to": message["to"],
+                        "body": message["body"],
+                        "round": round_number,
+                    },
                 }
             )
         tool_results.append(
             ToolResult(tool_use_id, "success", f"{len(messages)} message(s) delivered.")
         )
 
-    all_valid = all(result.status == "success" for result in tool_results)
+    all_valid = all(result.status == "success" or not result.blocking for result in tool_results)
     return NegotiationTurnResult(
         frames=frames if all_valid else [],
         ready=ready if all_valid else False,
@@ -153,6 +185,7 @@ def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, int | b
     result = evaluate_negotiation_turn(
         power=event["power"],
         phase=event["phase"],
+        round_number=event.get("round", 1),
         timestamp=event["timestamp"],
         tool_calls=event["toolCalls"],
         max_messages=event["maxMessages"],

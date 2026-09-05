@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from functools import cache, lru_cache
 from pathlib import Path
@@ -23,6 +24,16 @@ from agents.adapter_types import (
 from orchestration.frame_writer import write_frames
 from orchestration.negotiation_context import load_inbox
 from orchestration.negotiation_writer import evaluate_negotiation_turn
+
+logger = logging.getLogger(__name__)
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
+
+
+def _log_event(level: int, message: str, **fields: Any) -> None:
+    # Lambda's default text formatter only renders attributes referenced in its format string, so
+    # logger.info(msg, extra={...}) silently drops the extra dict in CloudWatch - inline the
+    # fields into the message text itself so they always show up.
+    logger.log(level, "%s %s", message, json.dumps(fields, default=str))
 
 _MODEL_CATALOG_PATH = Path(__file__).parent.parent / "config" / "model-catalog.json"
 # Bounds how many in-session corrections a negotiation turn gets before falling back to SKIP -
@@ -85,9 +96,10 @@ def negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, 
     game_id = event["gameId"]
     power = event["power"]
     phase = event["gameState"]["phase"]
+    round_number = event.get("round", 1)
     max_messages = event["config"]["timing"]["maxMessagesPerAgentPerRound"]
     timeout_s = event["config"]["timing"]["modelCallTimeoutSeconds"]
-    inbox = load_inbox(game_id, power)
+    inbox = load_inbox(game_id, power, phase, round_number)
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": [{"text": _render_turn_context({**event, "inbox": inbox})}]}
     ]
@@ -114,7 +126,9 @@ def negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, 
             )
 
         timestamp = datetime.now(UTC).isoformat()
-        result = evaluate_negotiation_turn(power, phase, timestamp, tool_calls, max_messages)
+        result = evaluate_negotiation_turn(
+            power, phase, round_number, timestamp, tool_calls, max_messages
+        )
         if result.all_valid:
             write_frames(game_id, result.frames)
             written = sum(1 for frame in result.frames if frame["type"] == "MESSAGE")
@@ -205,8 +219,35 @@ def orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             continue
 
         orders = submit_orders_call["input"]["orders"]
+        orders, order_warnings = _recover_move_destination(power, orders)
         error_detail = _validate_orders(game_state, power, orders)
+        if error_detail is not None:
+            orders, error_detail = _recover_orders_fixed(
+                submit_orders_call,
+                orders,
+                error_detail,
+                lambda candidate: _validate_orders(game_state, power, candidate),
+            )
+            if error_detail is None:
+                _log_event(
+                    logging.INFO,
+                    "Recovered orders from orders_fixed",
+                    gameId=game_id,
+                    power=power,
+                    orders=orders,
+                )
         if error_detail is None:
+            payload: dict[str, Any] = {"power": power, "orders": orders}
+            if order_warnings:
+                payload["warnings"] = order_warnings
+            _log_event(
+                logging.INFO,
+                "Orders accepted",
+                gameId=game_id,
+                power=power,
+                orders=orders,
+                warnings=order_warnings,
+            )
             write_frames(
                 game_id,
                 [
@@ -214,10 +255,13 @@ def orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
                         "type": "ORDER_SUBMITTED",
                         "phase": phase,
                         "timestamp": datetime.now(UTC).isoformat(),
-                        "payload": {"power": power, "orders": orders},
+                        "payload": payload,
                     }
                 ],
             )
+            confirmation_text = "Orders accepted and applied."
+            if order_warnings:
+                confirmation_text += " " + " ".join(order_warnings)
             _send_confirmation(
                 harness_arn=event["harnessArn"],
                 game_id=game_id,
@@ -226,7 +270,7 @@ def orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
                 timeout_s=timeout_s,
                 tool_calls=tool_calls,
                 tool_results=_uniform_success_results(
-                    tool_calls, submit_orders_call["id"], "Orders accepted and applied."
+                    tool_calls, submit_orders_call["id"], confirmation_text
                 ),
             )
             return {"power": power, "orders": orders}
@@ -304,6 +348,21 @@ def retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any
 
         orders = submit_orders_call["input"]["orders"]
         error_detail = _validate_retreat_orders(game_state, power, orders)
+        if error_detail is not None:
+            orders, error_detail = _recover_orders_fixed(
+                submit_orders_call,
+                orders,
+                error_detail,
+                lambda candidate: _validate_retreat_orders(game_state, power, candidate),
+            )
+            if error_detail is None:
+                _log_event(
+                    logging.INFO,
+                    "Recovered retreat orders from orders_fixed",
+                    gameId=game_id,
+                    power=power,
+                    orders=orders,
+                )
         if error_detail is None:
             write_frames(
                 game_id,
@@ -392,6 +451,21 @@ def builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
 
         orders = submit_orders_call["input"]["orders"]
         error_detail = _validate_builds_orders(game_state, power, orders)
+        if error_detail is not None:
+            orders, error_detail = _recover_orders_fixed(
+                submit_orders_call,
+                orders,
+                error_detail,
+                lambda candidate: _validate_builds_orders(game_state, power, candidate),
+            )
+            if error_detail is None:
+                _log_event(
+                    logging.INFO,
+                    "Recovered build orders from orders_fixed",
+                    gameId=game_id,
+                    power=power,
+                    orders=orders,
+                )
         if error_detail is None:
             write_frames(
                 game_id,
@@ -513,6 +587,59 @@ def _tool_result_message(
     ]
 
 
+def _recover_move_destination(power: str, orders: Any) -> tuple[list[Any], list[str]]:
+    """Recover a MOVE order's destination from a common model mistake.
+
+    Some models (observed: Gemma) confuse `submit_orders`'s `destination` field with
+    `send_messages`'s `to` field and put the real destination there instead - recover it rather
+    than discarding an otherwise well-formed move. Anything still missing a destination is left
+    as-is here; `_validate_orders` will reject it and the normal illegal-order retry loop asks
+    the model to resubmit, rather than this function silently guessing HOLD.
+    """
+    normalized: list[Any] = []
+    warnings: list[str] = []
+    for order in orders:
+        if (
+            isinstance(order, Mapping)
+            and order.get("type") == "MOVE"
+            and order.get("destination") in (None, "None")
+        ):
+            recovered = order.get("to")
+            if recovered not in (None, "None"):
+                warnings.append(
+                    f"{power}'s MOVE order for the unit at '{order.get('location')}' used "
+                    f"'to' instead of 'destination'; treated as MOVE to '{recovered}'."
+                )
+                order = {
+                    "location": order.get("location"),
+                    "type": "MOVE",
+                    "destination": recovered,
+                }
+        normalized.append(order)
+    return normalized, warnings
+
+
+def _recover_orders_fixed(
+    submit_orders_call: Mapping[str, Any],
+    orders: Any,
+    error_detail: str,
+    validate: Callable[[Any], str | None],
+) -> tuple[Any, str | None]:
+    """If validation failed but the model also supplied an 'orders_fixed' sibling key, try it.
+
+    Some cheap models (observed: Gemma) corrupt the 'orders' array's JSON mid-generation but
+    self-correct into a separate 'orders_fixed' key instead of fixing 'orders' in place - give
+    that a chance before spending a retry attempt on it.
+    """
+    orders_fixed = submit_orders_call["input"].get("orders_fixed")
+    if orders_fixed is None:
+        return orders, error_detail
+    fixed_error = validate(orders_fixed)
+    if fixed_error is not None:
+        return orders, error_detail
+    return orders_fixed, None
+
+
 def _validate_orders(game_state: Mapping[str, Any], power: str, orders: Any) -> str | None:
     """Validate submitted orders via the engine Lambda; return an error detail, or None if legal."""
     response = boto3.client("lambda").invoke(
@@ -572,6 +699,15 @@ def _validate_builds_orders(
 def _write_orders_degraded(
     game_id: str, power: str, phase: str, reason: str, detail: str = ""
 ) -> dict[str, Any]:
+    _log_event(
+        logging.WARNING,
+        "Degrading orders turn to HOLD",
+        gameId=game_id,
+        power=power,
+        phase=phase,
+        reason=reason,
+        detail=detail,
+    )
     write_frames(
         game_id,
         [
@@ -595,6 +731,15 @@ def _write_orders_degraded(
 def _write_negotiation_degraded(
     game_id: str, power: str, phase: str, reason: str, detail: str = ""
 ) -> dict[str, Any]:
+    _log_event(
+        logging.WARNING,
+        "Degrading negotiation turn to SKIP",
+        gameId=game_id,
+        power=power,
+        phase=phase,
+        reason=reason,
+        detail=detail,
+    )
     write_frames(
         game_id,
         [
@@ -618,6 +763,15 @@ def _write_negotiation_degraded(
 def _write_retreats_degraded(
     game_id: str, power: str, phase: str, reason: str, detail: str = ""
 ) -> dict[str, Any]:
+    _log_event(
+        logging.WARNING,
+        "Degrading retreats turn to DISBAND",
+        gameId=game_id,
+        power=power,
+        phase=phase,
+        reason=reason,
+        detail=detail,
+    )
     write_frames(
         game_id,
         [
@@ -641,6 +795,15 @@ def _write_retreats_degraded(
 def _write_builds_degraded(
     game_id: str, power: str, phase: str, reason: str, detail: str = ""
 ) -> dict[str, Any]:
+    _log_event(
+        logging.WARNING,
+        "Degrading builds turn to DISBAND",
+        gameId=game_id,
+        power=power,
+        phase=phase,
+        reason=reason,
+        detail=detail,
+    )
     write_frames(
         game_id,
         [
@@ -673,10 +836,20 @@ def _invoke_once(
     """Call invoke_harness once and return its tool calls, raising on infra/protocol failures."""
     invoke_kwargs: dict[str, Any] = {
         "harnessArn": harness_arn,
-        "runtimeSessionId": _agentcore_session_id(game_id),
+        "runtimeSessionId": _agentcore_session_id(game_id, power),
         "actorId": _agentcore_actor_id(game_id, power),
         "messages": messages,
     }
+    _log_event(
+        logging.INFO,
+        "Invoking harness",
+        gameId=game_id,
+        power=power,
+        modelId=model_id,
+        actorId=invoke_kwargs["actorId"],
+        runtimeSessionId=invoke_kwargs["runtimeSessionId"],
+        requestMessages=messages,
+    )
     if model_id:
         bedrock_model_config: dict[str, Any] = {"modelId": model_id}
         # Additional inference fields (e.g. Claude's "thinking") vary per model family; look them
@@ -706,19 +879,30 @@ def _invoke_once(
         raise
 
     try:
-        tool_calls = _collect_tool_calls(response["stream"])
+        tool_calls, text_output = _collect_tool_calls(response["stream"])
     except (KeyError, TypeError, ValueError) as error:
         raise AgentMalformedOutputError(
             f"Harness returned malformed tool use: {error!r}"
         ) from error
     if not tool_calls:
-        raise AgentMalformedOutputError("Harness returned no tool use")
+        raise AgentMalformedOutputError(
+            f"Harness returned no tool use. Output was: {text_output or '(empty)'!r}"
+        )
+    _log_event(
+        logging.INFO,
+        "Harness returned tool calls",
+        gameId=game_id,
+        power=power,
+        toolCalls=tool_calls,
+        textOutput=text_output,
+    )
     return tool_calls
 
 
-def _agentcore_session_id(game_id: str) -> str:
-    base = _sanitize_agentcore_id(game_id)
-    value = f"GAME-{base}-SESSION"
+def _agentcore_session_id(game_id: str, power: str) -> str:
+    # Per-power (not shared per-game) so a single power's harness calls can be filtered/traced
+    # independently - update scripts/inspect_agentcore_memory.py's _session_id in lockstep.
+    value = f"GAME-{_sanitize_agentcore_id(game_id)}-{_sanitize_agentcore_id(power)}"
     return _ensure_min_length(value)
 
 
@@ -751,6 +935,7 @@ def _render_turn_context(event: Mapping[str, Any]) -> str:
     if event.get("phase") == "narrate":
         return _render_narrate_context(event)
     round_number = int(event.get("round", 1))
+    game_phase = event["gameState"]["phase"]
     inbox = event.get("inbox", [])
     notice = "Negotiation is open; no orders have been executed."
     if round_number > 1:
@@ -772,7 +957,7 @@ def _render_turn_context(event: Mapping[str, Any]) -> str:
         else ""
     )
     return (
-        f"Negotiation round {round_number}. {notice}\n"
+        f"{game_phase} Negotiation round {round_number}. {notice}\n"
         "Use send_messages for private or public press - you may include multiple messages in "
         "a single call. Call end_negotiation once you have nothing more to say this round - it "
         "only signals readiness and does not submit any orders. submit_orders is for the "
@@ -900,8 +1085,11 @@ def _render_narrate_context(event: Mapping[str, Any]) -> str:
     )
 
 
-def _collect_tool_calls(stream: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def _collect_tool_calls(
+    stream: Iterable[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], str]:
     tool_calls: dict[int, dict[str, str]] = {}
+    text_output = ""
     for event in stream:
         if "contentBlockStart" in event:
             block = event["contentBlockStart"]
@@ -914,9 +1102,13 @@ def _collect_tool_calls(stream: Iterable[Mapping[str, Any]]) -> list[dict[str, A
                 }
         if "contentBlockDelta" in event:
             block = event["contentBlockDelta"]
-            tool_use = block["delta"].get("toolUse")
+            delta = block["delta"]
+            tool_use = delta.get("toolUse")
             if tool_use and block["contentBlockIndex"] in tool_calls:
                 tool_calls[block["contentBlockIndex"]]["input"] += tool_use.get("input", "")
+            text = delta.get("text")
+            if text:
+                text_output += text
     return [
         {
             "id": tool_call["id"],
@@ -926,4 +1118,4 @@ def _collect_tool_calls(stream: Iterable[Mapping[str, Any]]) -> list[dict[str, A
             "input": json.loads(tool_call["input"] or "{}"),
         }
         for _, tool_call in sorted(tool_calls.items())
-    ]
+    ], text_output

@@ -24,8 +24,8 @@ def _ensure_min_length(value: str, minimum_length: int = 33) -> str:
     return f"{value}-{('X' * (minimum_length - len(value)))}"
 
 
-def _session_id(game_id: str) -> str:
-    return _ensure_min_length(f"GAME-{_agentcore_id(game_id)}-SESSION")
+def _session_id(game_id: str, power: str) -> str:
+    return _ensure_min_length(f"GAME-{_agentcore_id(game_id)}-{_agentcore_id(power)}")
 
 
 def _actor_id(game_id: str, power: str) -> str:
@@ -128,7 +128,7 @@ def _events_for_power(
 ) -> list[dict[str, Any]]:
     identifiers = {
         "memoryId": memory_id,
-        "sessionId": _session_id(game_id),
+        "sessionId": _session_id(game_id, power),
         "actorId": _actor_id(game_id, power),
     }
     listed: list[dict[str, Any]] = []
@@ -174,9 +174,12 @@ def main() -> None:
     output = {
         "gameId": args.game_id,
         "memoryId": memory_id,
-        "sessionId": _session_id(args.game_id),
         "powers": {
-            power: _events_for_power(client, memory_id, args.game_id, power) for power in POWERS
+            power: {
+                "sessionId": _session_id(args.game_id, power),
+                "events": _events_for_power(client, memory_id, args.game_id, power),
+            }
+            for power in POWERS
         },
     }
     print(json.dumps(output, indent=2, sort_keys=True))

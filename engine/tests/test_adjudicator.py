@@ -691,6 +691,16 @@ def test_validate_adjustment_orders_reports_an_occupied_build_location() -> None
         )
 
 
+def test_validate_adjustment_orders_reports_a_missing_or_invalid_unit_type() -> None:
+    """A malformed/missing 'unitType' should say so, not fall through to the generic message."""
+    state = _state_requiring_one_german_build()
+
+    with pytest.raises(IllegalOrderError, match="invalid 'unitType'"):
+        validate_adjustment_orders(
+            state, "GERMANY", [{"type": "BUILD", "location": "Berlin"}]
+        )
+
+
 def test_validate_adjustment_orders_rejects_a_build_when_none_are_permitted() -> None:
     state = _state_requiring_one_german_build()
 

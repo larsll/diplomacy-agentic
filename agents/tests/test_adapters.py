@@ -71,7 +71,7 @@ def test_harness_bridge_uses_private_actor_and_session_identity(
     )
     assert (
         harness_client.invoke_harness.call_args.kwargs["runtimeSessionId"]
-        == "GAME-game-123-SESSION-XXXXXXXXXXXX"
+        == "GAME-game-123-FRANCE-XXXXXXXXXXXXX"
     )
     prompt = harness_client.invoke_harness.call_args.kwargs["messages"][0]["content"][0]["text"]
     assert "Any orders submitted earlier have not been executed" in prompt
@@ -624,6 +624,46 @@ def test_negotiation_turn_handler_replays_last_toolUse_turn_on_correction_retry(
     assert tool_result["status"] == "error"
 
 
+def test_negotiation_turn_handler_treats_submit_orders_as_readiness_with_error_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {"stream": _tool_use_stream("tool-1", "submit_orders", '{"orders":[]}')},
+        {"stream": _tool_use_stream("tool-2", "end_negotiation", "{}")},
+    ]
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    monkeypatch.setattr("agents.harness_bridge.load_inbox", Mock(return_value=[]))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = negotiation_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/germany",
+            "gameId": "game-123",
+            "power": "GERMANY",
+            "round": 1,
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {
+                "timing": {"maxMessagesPerAgentPerRound": 3, "modelCallTimeoutSeconds": 90}
+            },
+        },
+        None,
+    )
+
+    # submit_orders during negotiation still counts as readiness (not discarded/retried)...
+    assert result == {"written": 0, "ready": True}
+    frames = write_frames_mock.call_args.args[1]
+    assert frames[0]["type"] == "NEGOTIATION_READY"
+    assert frames[0]["payload"] == {"power": "GERMANY", "via": "submit_orders"}
+    # ...but the model is told this specific call was invalid, via the confirmation toolResult.
+    confirmation_messages = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
+    tool_result = confirmation_messages[1]["content"][0]["toolResult"]
+    assert tool_result["toolUseId"] == "tool-1"
+    assert tool_result["status"] == "error"
+    assert "submit_orders is invalid during negotiation" in tool_result["content"][0]["text"]
+
+
 def test_orders_turn_handler_writes_order_submitted_frame_on_success(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -652,6 +692,136 @@ def test_orders_turn_handler_writes_order_submitted_frame_on_success(
     assert result == {"power": "FRANCE", "orders": [{"type": "HOLD", "location": "PAR"}]}
     frames = write_frames_mock.call_args.args[1]
     assert frames[0]["type"] == "ORDER_SUBMITTED"
+
+
+def test_orders_turn_handler_recovers_move_destination_from_to_field(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": _tool_use_stream(
+            "tool-1",
+            "submit_orders",
+            '{"orders":[{"type":"MOVE","location":"PAR","to":"BUR"}]}',
+        )
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    monkeypatch.setattr("agents.harness_bridge._validate_orders", Mock(return_value=None))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = orders_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"orderRetryLimit": 2, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {
+        "power": "FRANCE",
+        "orders": [{"location": "PAR", "type": "MOVE", "destination": "BUR"}],
+    }
+    frames = write_frames_mock.call_args.args[1]
+    assert frames[0]["payload"]["orders"] == [
+        {"location": "PAR", "type": "MOVE", "destination": "BUR"}
+    ]
+    assert "used 'to' instead of 'destination'" in frames[0]["payload"]["warnings"][0]
+
+
+def test_orders_turn_handler_retries_move_with_no_recoverable_destination(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A MOVE with no destination and no 'to' fallback is left alone and rejected by
+    `_validate_orders` like any other illegal order - it goes through the standard
+    error-toolResult retry loop rather than being silently downgraded to HOLD."""
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {
+            "stream": _tool_use_stream(
+                "tool-1", "submit_orders", '{"orders":[{"type":"MOVE","location":"PAR"}]}'
+            )
+        },
+        {
+            "stream": _tool_use_stream(
+                "tool-2",
+                "submit_orders",
+                '{"orders":[{"type":"MOVE","location":"PAR","destination":"BUR"}]}',
+            )
+        },
+        {
+            "stream": _tool_use_stream(
+                "tool-2",
+                "submit_orders",
+                '{"orders":[{"type":"MOVE","location":"PAR","destination":"BUR"}]}',
+            )
+        },
+    ]
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    monkeypatch.setattr(
+        "agents.harness_bridge._validate_orders",
+        Mock(side_effect=["PAR's MOVE order has no destination.", None]),
+    )
+    monkeypatch.setattr("agents.harness_bridge.write_frames", Mock())
+
+    result = orders_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"orderRetryLimit": 2, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {
+        "power": "FRANCE",
+        "orders": [{"type": "MOVE", "location": "PAR", "destination": "BUR"}],
+    }
+    assert harness_client.invoke_harness.call_count == 3
+    retry_messages = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
+    tool_result = retry_messages[1]["content"][0]["toolResult"]
+    assert tool_result["status"] == "error"
+    assert tool_result["content"][0]["text"] == "PAR's MOVE order has no destination."
+
+
+def test_orders_turn_handler_degrades_with_model_text_when_no_tool_use(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": [
+            {
+                "contentBlockDelta": {
+                    "contentBlockIndex": 0,
+                    "delta": {"text": "I pass this turn."},
+                }
+            },
+        ]
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = orders_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"orderRetryLimit": 0, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"power": "FRANCE", "orders": []}
+    frame = write_frames_mock.call_args.args[1][0]
+    assert frame["type"] == "DEGRADED_EVENT"
+    assert "I pass this turn." in frame["payload"]["detail"]
 
 
 def test_orders_turn_handler_sends_success_toolresult_confirmation(
@@ -776,7 +946,9 @@ def test_orders_turn_handler_replays_last_toolUse_turn_on_illegal_order_retry(
     harness_client.invoke_harness.side_effect = [
         {
             "stream": _tool_use_stream(
-                "tool-1", "submit_orders", '{"orders":[{"type":"MOVE","location":"PAR"}]}'
+                "tool-1",
+                "submit_orders",
+                '{"orders":[{"type":"MOVE","location":"PAR","destination":"MAR"}]}',
             )
         },
         {
@@ -793,7 +965,7 @@ def test_orders_turn_handler_replays_last_toolUse_turn_on_illegal_order_retry(
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     monkeypatch.setattr(
         "agents.harness_bridge._validate_orders",
-        Mock(side_effect=["PAR cannot move without a destination.", None]),
+        Mock(side_effect=["PAR cannot move to MAR: not adjacent.", None]),
     )
     monkeypatch.setattr("agents.harness_bridge.write_frames", Mock())
 
@@ -821,7 +993,9 @@ def test_orders_turn_handler_replays_last_toolUse_turn_on_illegal_order_retry(
                 "toolUse": {
                     "toolUseId": "tool-1",
                     "name": "submit_orders",
-                    "input": {"orders": [{"type": "MOVE", "location": "PAR"}]},
+                    "input": {
+                        "orders": [{"type": "MOVE", "location": "PAR", "destination": "MAR"}]
+                    },
                 }
             }
         ],
@@ -830,7 +1004,7 @@ def test_orders_turn_handler_replays_last_toolUse_turn_on_illegal_order_retry(
     tool_result = retry_messages[1]["content"][0]["toolResult"]
     assert tool_result["toolUseId"] == "tool-1"
     assert tool_result["status"] == "error"
-    assert tool_result["content"][0]["text"] == "PAR cannot move without a destination."
+    assert tool_result["content"][0]["text"] == "PAR cannot move to MAR: not adjacent."
 
 
 def test_orders_turn_handler_degrades_to_hold_after_missing_submit_orders(

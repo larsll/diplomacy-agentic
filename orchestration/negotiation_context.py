@@ -14,18 +14,33 @@ from orchestration.negotiation_writer import POWERS
 
 def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, Any]:
     """Return replay-ordered messages visible to the requested power."""
-    return {"messages": load_inbox(event["gameId"], event["power"])}
+    return {
+        "messages": load_inbox(
+            event["gameId"], event["power"], event["phase"], event.get("round", 1)
+        )
+    }
 
 
-def load_inbox(game_id: str, power: str) -> list[dict[str, str]]:
-    """Return replay-ordered messages visible to the requested power."""
+def load_inbox(game_id: str, power: str, phase: str, round_number: int) -> list[dict[str, str]]:
+    """Return the previous round's messages visible to the requested power.
+
+    Scoped to the immediately preceding negotiation round of the current phase - the
+    Harness session already has every earlier round's messages from when they were first
+    shown, so re-sending the whole phase's history every round would just duplicate it.
+    Round 1 has no preceding round, so it always returns no messages.
+    """
     if power not in POWERS:
         raise ValueError(f"Unknown receiving power: {power}")
+    previous_round = round_number - 1
+    if previous_round < 1:
+        return []
 
     table = boto3.resource("dynamodb").Table(os.environ["FRAMES_TABLE_NAME"])
     query: dict[str, Any] = {
         "KeyConditionExpression": Key("PK").eq(f"GAME#{game_id}"),
         "FilterExpression": Attr("type").eq("MESSAGE")
+        & Attr("phase").eq(phase)
+        & Attr("payload.round").eq(previous_round)
         & Attr("payload.to").is_in([power, "PUBLIC"]),
     }
     messages: list[dict[str, str]] = []

@@ -91,6 +91,15 @@
       "Resource": "*"
     },
     {
+      "Sid": "LogsReadOnOurAgentCoreRuntimeLogGroups",
+      "Effect": "Allow",
+      "Action": ["logs:GetLogEvents", "logs:FilterLogEvents", "logs:GetLogRecord", "logs:GetQueryResults", "logs:StartQuery", "logs:StopQuery"],
+      "Resource": [
+        "arn:aws:logs:eu-central-1:ACCOUNT_ID:log-group:/aws/bedrock-agentcore/runtimes/harness_Diplomacy*",
+        "arn:aws:logs:eu-central-1:ACCOUNT_ID:log-group:/aws/lambda/AiDiplomacy-*"
+      ]
+    },
+    {
       "Sid": "LogsReadOnOurLogGroups",
       "Effect": "Allow",
       "Action": ["logs:GetLogEvents", "logs:FilterLogEvents", "logs:GetLogRecord", "logs:GetQueryResults", "logs:StartQuery", "logs:StopQuery"],

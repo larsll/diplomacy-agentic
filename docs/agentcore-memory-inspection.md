@@ -10,7 +10,7 @@ Activate `.venv` once in the persistent terminal, then run:
 python scripts/inspect_agentcore_memory.py <game-id> > /tmp/agentcore-memory.json
 ```
 
-The script resolves the shared Memory physical ID from the `AiDiplomacy-Agent-dev` CloudFormation stack and reads all seven per-power actor namespaces with `ListEvents` and `GetEvent`. It is read-only and uses the same actor/session ID normalization as the Harness bridge.
+The script resolves the shared Memory physical ID from the `AiDiplomacy-Agent-dev` CloudFormation stack and reads all seven per-power actor namespaces with `ListEvents` and `GetEvent`. It is read-only and uses the same actor/session ID normalization as the Harness bridge (`GAME-{gameId}-{POWER}` per-power session, `GAME-{gameId}-POWER-{POWER}` actor).
 
 Reasoning records are included as `assistantReasoning` entries with event IDs, timestamps, block counts, text lengths, and opaque-signature lengths and SHA-256 digests. The inspector does not print private reasoning text or the replay-only signature itself. `textOmitted` distinguishes redaction from absence: `false` with `textCharacterCount: 0` means AgentCore stored no readable reasoning text. Explicit tool-use and tool-result blocks are retained when present.
 

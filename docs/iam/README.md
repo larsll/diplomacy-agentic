@@ -40,7 +40,11 @@ One known gap, called out inline in the policy:
 - **Bedrock AgentCore** `Harness`/`Memory` resources are named `Diplomacy<Stage><Power>` in
   [agent-stack.ts](../../cdk/lib/agent-stack.ts), not `AiDiplomacy-*`, and it's unverified whether
   this (newer) resource type supports tag-based IAM conditions at all. The policy matches on that
-  name pattern instead.
+  name pattern instead. The same applies to the CloudWatch log groups AgentCore auto-creates for
+  each Harness runtime (`/aws/bedrock-agentcore/runtimes/harness_Diplomacy*`) — they aren't
+  created through our CDK stacks, so they never pick up the app-wide `Application` tag; the policy
+  has a separate name-pattern-scoped statement (`LogsReadOnOurAgentCoreRuntimeLogGroups`) for
+  reading them.
 
 Also worth noting: `ecr:GetAuthorizationToken` and `cloudformation:ListStacks` cannot be scoped by
 resource ARN — AWS requires `Resource: "*"` for both. Both are metadata-only (they let you obtain a

@@ -165,6 +165,8 @@ def build_report(frames: Sequence[Mapping[str, Any]]) -> str:
             pending_orders[payload["power"]] = payload["orders"]
             orders_text = "; ".join(_format_order(order) for order in payload["orders"])
             lines.append(f"  {payload['power']} orders: {orders_text}")
+            for warning in payload.get("warnings", []):
+                lines.append(f"  !! {warning}")
         elif frame_type == "DEGRADED_EVENT":
             lines.append(
                 f"  !! {payload['power']} degraded ({payload['reason']}), "

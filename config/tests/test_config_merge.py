@@ -14,7 +14,7 @@ def test_partial_override_is_deeply_merged_with_defaults() -> None:
     assert config["timing"]["maxNegotiationRounds"] == 1
     assert config["timing"]["maxMessagesPerAgentPerRound"] == 8
     assert config["timing"]["orderRetryLimit"] == 2
-    default_model_id = "qwen.qwen3-32b"
+    default_model_id = "google.gemma-4-31b"
     assert config["powers"]["FRANCE"]["modelId"] == default_model_id
     assert config["powers"]["FRANCE"]["promptOverride"] == "Be direct."
 
