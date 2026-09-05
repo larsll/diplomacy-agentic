@@ -1,9 +1,14 @@
+import { join } from "node:path";
+
 import { App } from "aws-cdk-lib";
 import { Match, Template } from "aws-cdk-lib/assertions";
 
 import { AiDiplomacyStage } from "../lib/application-stage";
 
 const STACK_NAMES = ["Data", "Engine", "Agent", "Orchestration", "Api", "Web"];
+// Keeps these tests independent of config/default-game-config.json, which is deployment data,
+// not test fixture data, and changes independently of what these tests need to assert.
+const TEST_GAME_CONFIG_PATH = join(__dirname, "fixtures/test-game-config.json");
 
 describe.each(["dev", "demo"] as const)("%s application stage", (stageName) => {
   test("contains all six stage-aware stacks", () => {
@@ -12,6 +17,7 @@ describe.each(["dev", "demo"] as const)("%s application stage", (stageName) => {
       env: { account: "111111111111", region: "eu-central-1" },
       stageName,
       bundlePythonDependencies: false,
+      gameConfigPath: TEST_GAME_CONFIG_PATH,
     });
 
     expect(stage.applicationStacks).toHaveLength(6);
@@ -31,6 +37,7 @@ describe.each(["dev", "demo"] as const)("%s data stack", (stageName) => {
       env: { account: "111111111111", region: "eu-central-1" },
       stageName,
       bundlePythonDependencies: false,
+      gameConfigPath: TEST_GAME_CONFIG_PATH,
     });
     const template = Template.fromStack(stage.applicationStacks[0]);
 
@@ -57,6 +64,7 @@ describe.each(["dev", "demo"] as const)("%s game creation infrastructure", (stag
       env: { account: "111111111111", region: "eu-central-1" },
       stageName,
       bundlePythonDependencies: false,
+      gameConfigPath: TEST_GAME_CONFIG_PATH,
     });
 
     const orchestrationTemplate = Template.fromStack(stage.applicationStacks[3]);
@@ -80,6 +88,7 @@ describe.each(["dev", "demo"] as const)("%s web hosting infrastructure", (stageN
       env: { account: "111111111111", region: "eu-central-1" },
       stageName,
       bundlePythonDependencies: false,
+      gameConfigPath: TEST_GAME_CONFIG_PATH,
     });
     const template = Template.fromStack(stage.applicationStacks[5]);
 
@@ -95,6 +104,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
       env: { account: "111111111111", region: "eu-central-1" },
       stageName,
       bundlePythonDependencies: false,
+      gameConfigPath: TEST_GAME_CONFIG_PATH,
     });
     const template = Template.fromStack(stage.applicationStacks[2]);
 
@@ -115,7 +125,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
               Match.objectLike({
                 "Fn::Join": [
                   "",
-                  Match.arrayWith([Match.stringLikeRegexp("inference-profile/global\\..*")]),
+                  Match.arrayWith([Match.stringLikeRegexp("inference-profile/eu\\..*")]),
                 ],
               }),
               Match.objectLike({
@@ -196,6 +206,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
       env: { account: "111111111111", region: "eu-central-1" },
       stageName,
       bundlePythonDependencies: false,
+      gameConfigPath: TEST_GAME_CONFIG_PATH,
     });
     const template = Template.fromStack(stage.applicationStacks[2]);
 
@@ -258,8 +269,17 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
           },
         },
       },
-      7,
+      6,
     );
+    template.hasResourceProperties("AWS::BedrockAgentCore::Harness", {
+      HarnessName: Match.stringLikeRegexp("ITALY$"),
+      Model: {
+        BedrockModelConfig: {
+          ModelId: "nvidia.nemotron-super-3-120b",
+          ApiFormat: "chat_completions",
+        },
+      },
+    });
   });
 
   test("provisions a single fixed-model narrator Harness distinct from the power Harnesses", () => {
@@ -268,6 +288,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
       env: { account: "111111111111", region: "eu-central-1" },
       stageName,
       bundlePythonDependencies: false,
+      gameConfigPath: TEST_GAME_CONFIG_PATH,
     });
     const template = Template.fromStack(stage.applicationStacks[2]);
 
@@ -275,7 +296,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
       HarnessName: Match.stringLikeRegexp("NARRATOR$"),
       Model: {
         BedrockModelConfig: {
-          ModelId: "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+          ModelId: "eu.amazon.nova-pro-v1:0",
         },
       },
       Tools: [
@@ -300,6 +321,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
       env: { account: "111111111111", region: "eu-central-1" },
       stageName,
       bundlePythonDependencies: false,
+      gameConfigPath: TEST_GAME_CONFIG_PATH,
     });
     const engineTemplate = Template.fromStack(stage.applicationStacks[1]);
     const orchestrationTemplate = Template.fromStack(stage.applicationStacks[3]);

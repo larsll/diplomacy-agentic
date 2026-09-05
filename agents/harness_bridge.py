@@ -687,6 +687,11 @@ def _invoke_once(
             bedrock_model_config["additionalParams"] = {
                 "additionalModelRequestFields": additional_model_request_fields,
             }
+        # Non-Anthropic models (e.g. NVIDIA Nemotron) aren't served over the Converse API and
+        # need the catalog to say so explicitly; omit the field to keep the harness's default.
+        api_format = catalog_entry.get("apiFormat")
+        if api_format:
+            bedrock_model_config["apiFormat"] = api_format
         invoke_kwargs["model"] = {"bedrockModelConfig": bedrock_model_config}
     try:
         response = _agentcore_client(timeout_s).invoke_harness(**invoke_kwargs)

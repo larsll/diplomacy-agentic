@@ -13,6 +13,8 @@ export interface AiDiplomacyStageProps extends StageProps {
   readonly bundlePythonDependencies?: boolean;
   readonly env?: Environment;
   readonly stageName: DeploymentStageName;
+  // Overridable so CDK tests can point at a fixture instead of the real deployment config.
+  readonly gameConfigPath?: string;
 }
 
 export class AiDiplomacyStage extends Stage {
@@ -27,6 +29,7 @@ export class AiDiplomacyStage extends Stage {
       env: props.env,
       stackName: `AiDiplomacy-Data-${props.stageName}`,
       stageName: props.stageName,
+      gameConfigPath: props.gameConfigPath,
     });
     const engineStack = new EngineStack(this, "Engine", {
       env: props.env,
@@ -38,6 +41,7 @@ export class AiDiplomacyStage extends Stage {
       stackName: `AiDiplomacy-Agent-${props.stageName}`,
       stageName: props.stageName,
       bundlePythonDependencies: props.bundlePythonDependencies ?? true,
+      gameConfigPath: props.gameConfigPath,
     });
     const orchestrationStack = new OrchestrationStack(this, "Orchestration", {
       env: props.env,

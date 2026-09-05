@@ -7,19 +7,27 @@ import { join } from "node:path";
 
 import { StageStack, StageStackProps } from "./stage-stack";
 
+export interface DataStackProps extends StageStackProps {
+  // Overridable so CDK tests can point at a fixture instead of the real deployment config.
+  readonly gameConfigPath?: string;
+}
+
 export class DataStack extends StageStack {
   public readonly defaultGameConfigParameter: ssm.StringParameter;
   public readonly gamesTable: Table;
   public readonly framesTable: Table;
 
-  public constructor(scope: Construct, id: string, props: StageStackProps) {
+  public constructor(scope: Construct, id: string, props: DataStackProps) {
     super(scope, id, props);
 
     this.gamesTable = this.createTable("Games");
     this.framesTable = this.createTable("Frames");
     this.defaultGameConfigParameter = new ssm.StringParameter(this, "DefaultGameConfig", {
       parameterName: `/ai-diplomacy/${props.stageName}/default-game-config`,
-      stringValue: readFileSync(join(__dirname, "../../config/default-game-config.json"), "utf8"),
+      stringValue: readFileSync(
+        props.gameConfigPath ?? join(__dirname, "../../config/default-game-config.json"),
+        "utf8",
+      ),
     });
   }
 

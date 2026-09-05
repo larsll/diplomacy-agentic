@@ -15,6 +15,8 @@ const POWERS = ["AUSTRIA", "ENGLAND", "FRANCE", "GERMANY", "ITALY", "RUSSIA", "T
 
 export interface AgentStackProps extends StageStackProps {
   readonly bundlePythonDependencies?: boolean;
+  // Overridable so CDK tests can point at a fixture instead of the real deployment config.
+  readonly gameConfigPath?: string;
 }
 
 interface HarnessAction {
@@ -32,8 +34,14 @@ interface DeploymentGameConfig {
   readonly powers: Record<string, DeploymentPowerConfig>;
 }
 
+interface ModelCatalogEntry {
+  readonly modelId: string;
+  readonly apiFormat?: string;
+  readonly additionalModelRequestFields?: Record<string, unknown>;
+}
+
 // Fixed, cheap model for the narrator role; not part of the per-game model comparison.
-const NARRATOR_MODEL_ID = "global.anthropic.claude-haiku-4-5-20251001-v1:0";
+const NARRATOR_MODEL_ID = "eu.amazon.nova-pro-v1:0";
 
 export class AgentStack extends StageStack {
   public readonly harnessArns: Record<string, string> = {};
@@ -45,8 +53,34 @@ export class AgentStack extends StageStack {
     super(scope, id, props);
 
     const deploymentConfig = JSON.parse(
-      readFileSync(`${__dirname}/../../config/default-game-config.json`, "utf8"),
+      readFileSync(
+        props.gameConfigPath ?? `${__dirname}/../../config/default-game-config.json`,
+        "utf8",
+      ),
     ) as DeploymentGameConfig;
+    const modelCatalog = JSON.parse(
+      readFileSync(`${__dirname}/../../config/model-catalog.json`, "utf8"),
+    ) as ModelCatalogEntry[];
+    const modelCatalogById = new Map(modelCatalog.map((entry) => [entry.modelId, entry]));
+    // Mirrors agents/harness_bridge.py's per-call model override: non-Anthropic models (e.g.
+    // NVIDIA Nemotron) need apiFormat/additionalParams set explicitly, looked up from the same
+    // catalog so the baked-in Harness default doesn't drift from what's used at runtime.
+    const bedrockModelConfig = (modelId: string): Record<string, unknown> => {
+      const catalogEntry = modelCatalogById.get(modelId);
+      const config: Record<string, unknown> = { ModelId: modelId };
+      if (catalogEntry?.apiFormat) {
+        config.ApiFormat = catalogEntry.apiFormat;
+      }
+      if (
+        catalogEntry?.additionalModelRequestFields &&
+        Object.keys(catalogEntry.additionalModelRequestFields).length > 0
+      ) {
+        config.AdditionalParams = {
+          additionalModelRequestFields: catalogEntry.additionalModelRequestFields,
+        };
+      }
+      return config;
+    };
     const rulesLayer = readFileSync(
       `${__dirname}/../../agents/prompts/rules_layer.md`,
       "utf8",
@@ -94,6 +128,29 @@ export class AgentStack extends StageStack {
         foundationModelArn(modelId.slice(prefix.length), "*"),
       ];
     };
+    // Models served over a non-Converse ApiFormat (e.g. NVIDIA Nemotron's chat_completions) are
+    // proxied through Bedrock's "Mantle" backend, which needs its own IAM grants distinct from
+    // bedrock:InvokeModel. CallWithBearerToken is only ever granted on "*" (Mantle rejects a
+    // scoped resource for it).
+    const grantMantleAccessIfNeeded = (role: iam.Role, modelId: string): void => {
+      if (!modelCatalogById.get(modelId)?.apiFormat) {
+        return;
+      }
+      role.addToPolicy(
+        new iam.PolicyStatement({
+          actions: ["bedrock-mantle:CreateInference"],
+          resources: [
+            `arn:${Stack.of(this).partition}:bedrock-mantle:${Stack.of(this).region}:${Stack.of(this).account}:project/default`,
+          ],
+        }),
+      );
+      role.addToPolicy(
+        new iam.PolicyStatement({
+          actions: ["bedrock-mantle:CallWithBearerToken"],
+          resources: ["*"],
+        }),
+      );
+    };
     const memory = new CfnResource(this, "AgentMemory", {
       type: "AWS::BedrockAgentCore::Memory",
       properties: {
@@ -115,6 +172,7 @@ export class AgentStack extends StageStack {
           resources: bedrockModelResources(modelId),
         }),
       );
+      grantMantleAccessIfNeeded(harnessRole, modelId);
       harnessRole.addToPolicy(
         new iam.PolicyStatement({
           actions: [
@@ -166,9 +224,7 @@ export class AgentStack extends StageStack {
           HarnessName: `Diplomacy${stageLabel}${power}`,
           ExecutionRoleArn: harnessRole.roleArn,
           Model: {
-            BedrockModelConfig: {
-              ModelId: modelId,
-            },
+            BedrockModelConfig: bedrockModelConfig(modelId),
           },
           SystemPrompt: [
             {
@@ -199,6 +255,7 @@ export class AgentStack extends StageStack {
               },
             },
           })),
+          AllowedTools: ["*"],
         },
       });
       harness.addResourceDependency(memory);
@@ -223,6 +280,7 @@ export class AgentStack extends StageStack {
         resources: bedrockModelResources(NARRATOR_MODEL_ID),
       }),
     );
+    grantMantleAccessIfNeeded(narratorRole, NARRATOR_MODEL_ID);
     narratorRole.addToPolicy(
       new iam.PolicyStatement({
         actions: [
@@ -274,9 +332,7 @@ export class AgentStack extends StageStack {
         HarnessName: `Diplomacy${stageLabel}NARRATOR`,
         ExecutionRoleArn: narratorRole.roleArn,
         Model: {
-          BedrockModelConfig: {
-            ModelId: NARRATOR_MODEL_ID,
-          },
+          BedrockModelConfig: bedrockModelConfig(NARRATOR_MODEL_ID),
         },
         SystemPrompt: [{ Text: narratorPrompt }],
         Memory: {
@@ -303,6 +359,7 @@ export class AgentStack extends StageStack {
             },
           },
         })),
+        AllowedTools: ["*"],
       },
     });
     narratorHarness.addResourceDependency(memory);

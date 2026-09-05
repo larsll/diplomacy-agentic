@@ -1,13 +1,13 @@
 {
   "map": "standard",
   "powers": {
-    "AUSTRIA": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
-    "ENGLAND": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
-    "FRANCE": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
-    "GERMANY": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
-    "ITALY": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
-    "RUSSIA": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
-    "TURKEY": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null}
+    "AUSTRIA": {"provider": "bedrock", "modelId": "zai.glm-4.7-flash", "promptOverride": null},
+    "ENGLAND": {"provider": "bedrock", "modelId": "google.gemma-4-26b-a4b", "promptOverride": null},
+    "FRANCE": {"provider": "bedrock", "modelId": "qwen.qwen3-32b", "promptOverride": null},
+    "GERMANY": {"provider": "bedrock", "modelId": "eu.amazon.nova-pro-v1:0", "promptOverride": null},
+    "ITALY": {"provider": "bedrock", "modelId": "nvidia.nemotron-super-3-120b", "promptOverride": null},
+    "RUSSIA": {"provider": "bedrock", "modelId": "nvidia.nemotron-super-3-120b", "promptOverride": null},
+    "TURKEY": {"provider": "bedrock", "modelId": "openai.gpt-oss-120b", "promptOverride": null}
   },
   "timing": {
     "maxNegotiationRounds": 4,
