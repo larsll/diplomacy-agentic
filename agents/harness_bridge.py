@@ -7,11 +7,12 @@ import json
 import os
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
-from functools import lru_cache
+from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError, ReadTimeoutError
 
 from agents.adapter_types import (
@@ -27,6 +28,21 @@ _MODEL_CATALOG_PATH = Path(__file__).parent.parent / "config" / "model-catalog.j
 # Bounds how many in-session corrections a negotiation turn gets before falling back to SKIP -
 # keeps a single confused model from looping indefinitely on one power's turn.
 _MAX_TOOL_CORRECTION_ATTEMPTS = 2
+# Falls back to this when a handler has no config.timing.modelCallTimeoutSeconds to thread
+# through (e.g. the legacy narrator/diary lambda_handler path) - matches the config default.
+_DEFAULT_MODEL_CALL_TIMEOUT_SECONDS = 90
+
+
+@cache
+def _agentcore_client(read_timeout_s: int) -> Any:
+    # boto3's default read_timeout (60s) is shorter than a real model call can take (observed
+    # >90s for some models/thinking modes), so the client silently abandons the Harness's
+    # streaming response mid-generation. That abrupt disconnect is what causes the harness-side
+    # "Failed to detach context" OpenTelemetry errors (GeneratorExit thrown into its still-
+    # running event loop) - an explicit read_timeout matching the caller's own budget avoids it.
+    return boto3.client(
+        "bedrock-agentcore", config=Config(read_timeout=read_timeout_s, connect_timeout=10)
+    )
 
 
 @lru_cache(maxsize=1)
@@ -70,6 +86,7 @@ def negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, 
     power = event["power"]
     phase = event["gameState"]["phase"]
     max_messages = event["config"]["timing"]["maxMessagesPerAgentPerRound"]
+    timeout_s = event["config"]["timing"]["modelCallTimeoutSeconds"]
     inbox = load_inbox(game_id, power)
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": [{"text": _render_turn_context({**event, "inbox": inbox})}]}
@@ -83,6 +100,7 @@ def negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, 
                 power=power,
                 model_id=event.get("modelId"),
                 messages=messages,
+                timeout_s=timeout_s,
             )
         except AgentTimeoutError:
             return _write_negotiation_degraded(game_id, power, phase, "TIMEOUT")
@@ -105,7 +123,7 @@ def negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, 
                 game_id=game_id,
                 power=power,
                 model_id=event.get("modelId"),
-                messages=messages,
+                timeout_s=timeout_s,
                 tool_calls=tool_calls,
                 tool_results=[
                     {
@@ -120,12 +138,10 @@ def negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, 
         if attempt == _MAX_TOOL_CORRECTION_ATTEMPTS:
             detail = "; ".join(r.text for r in result.tool_results if r.status == "error")
             return _write_negotiation_degraded(game_id, power, phase, "MALFORMED_OUTPUT", detail)
-        # Converse validates toolResult counts against the toolUse blocks of the immediately
-        # preceding assistant turn *within this same messages list* - it isn't tracked across
-        # separate invoke_harness calls. So the assistant's toolUse turn must be replayed here
-        # alongside the toolResult turn, not sent as a standalone toolResult message.
-        messages = _append_tool_result_turn(
-            messages,
+        # The Harness/strands session doesn't reliably persist the assistant's toolUse turn
+        # before this immediately-following invoke, so it must be replayed alongside the
+        # toolResult - but not the earlier context/history, which the session does retain.
+        messages = _tool_result_message(
             tool_calls,
             [
                 {
@@ -155,6 +171,7 @@ def orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     game_state = event["gameState"]
     phase = game_state["phase"]
     retry_limit = event["config"]["timing"]["orderRetryLimit"]
+    timeout_s = event["config"]["timing"]["modelCallTimeoutSeconds"]
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": [{"text": _render_turn_context({**event, "phase": "orders"})}]}
     ]
@@ -167,6 +184,7 @@ def orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
                 power=power,
                 model_id=event.get("modelId"),
                 messages=messages,
+                timeout_s=timeout_s,
             )
         except AgentTimeoutError:
             return _write_orders_degraded(game_id, power, phase, "TIMEOUT")
@@ -183,9 +201,7 @@ def orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             )
             if attempt == retry_limit:
                 return _write_orders_degraded(game_id, power, phase, "MALFORMED_OUTPUT", detail)
-            messages = _append_tool_result_turn(
-                messages, tool_calls, _uniform_error_results(tool_calls, detail)
-            )
+            messages = _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail))
             continue
 
         orders = submit_orders_call["input"]["orders"]
@@ -207,7 +223,7 @@ def orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
                 game_id=game_id,
                 power=power,
                 model_id=event.get("modelId"),
-                messages=messages,
+                timeout_s=timeout_s,
                 tool_calls=tool_calls,
                 tool_results=_uniform_success_results(
                     tool_calls, submit_orders_call["id"], "Orders accepted and applied."
@@ -216,8 +232,7 @@ def orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             return {"power": power, "orders": orders}
         if attempt == retry_limit:
             return _write_orders_degraded(game_id, power, phase, "ILLEGAL_ORDER", error_detail)
-        messages = _append_tool_result_turn(
-            messages,
+        messages = _tool_result_message(
             tool_calls,
             [
                 {
@@ -250,6 +265,7 @@ def retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any
     game_state = event["gameState"]
     phase = game_state["phase"]
     retry_limit = event["config"]["timing"]["orderRetryLimit"]
+    timeout_s = event["config"]["timing"]["modelCallTimeoutSeconds"]
     messages: list[dict[str, Any]] = [
         {
             "role": "user",
@@ -265,6 +281,7 @@ def retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any
                 power=power,
                 model_id=event.get("modelId"),
                 messages=messages,
+                timeout_s=timeout_s,
             )
         except AgentTimeoutError:
             return _write_retreats_degraded(game_id, power, phase, "TIMEOUT")
@@ -282,9 +299,7 @@ def retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any
             )
             if attempt == retry_limit:
                 return _write_retreats_degraded(game_id, power, phase, "MALFORMED_OUTPUT", detail)
-            messages = _append_tool_result_turn(
-                messages, tool_calls, _uniform_error_results(tool_calls, detail)
-            )
+            messages = _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail))
             continue
 
         orders = submit_orders_call["input"]["orders"]
@@ -306,7 +321,7 @@ def retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any
                 game_id=game_id,
                 power=power,
                 model_id=event.get("modelId"),
-                messages=messages,
+                timeout_s=timeout_s,
                 tool_calls=tool_calls,
                 tool_results=_uniform_success_results(
                     tool_calls, submit_orders_call["id"], "Retreat orders accepted and applied."
@@ -315,8 +330,7 @@ def retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any
             return {"power": power, "orders": orders}
         if attempt == retry_limit:
             return _write_retreats_degraded(game_id, power, phase, "ILLEGAL_ORDER", error_detail)
-        messages = _append_tool_result_turn(
-            messages,
+        messages = _tool_result_message(
             tool_calls,
             [
                 {
@@ -342,6 +356,7 @@ def builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     game_state = event["gameState"]
     phase = game_state["phase"]
     retry_limit = event["config"]["timing"]["orderRetryLimit"]
+    timeout_s = event["config"]["timing"]["modelCallTimeoutSeconds"]
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": [{"text": _render_turn_context({**event, "phase": "builds"})}]}
     ]
@@ -354,6 +369,7 @@ def builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
                 power=power,
                 model_id=event.get("modelId"),
                 messages=messages,
+                timeout_s=timeout_s,
             )
         except AgentTimeoutError:
             return _write_builds_degraded(game_id, power, phase, "TIMEOUT")
@@ -371,9 +387,7 @@ def builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             )
             if attempt == retry_limit:
                 return _write_builds_degraded(game_id, power, phase, "MALFORMED_OUTPUT", detail)
-            messages = _append_tool_result_turn(
-                messages, tool_calls, _uniform_error_results(tool_calls, detail)
-            )
+            messages = _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail))
             continue
 
         orders = submit_orders_call["input"]["orders"]
@@ -395,7 +409,7 @@ def builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
                 game_id=game_id,
                 power=power,
                 model_id=event.get("modelId"),
-                messages=messages,
+                timeout_s=timeout_s,
                 tool_calls=tool_calls,
                 tool_results=_uniform_success_results(
                     tool_calls, submit_orders_call["id"], "Build orders accepted and applied."
@@ -404,8 +418,7 @@ def builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             return {"power": power, "orders": orders}
         if attempt == retry_limit:
             return _write_builds_degraded(game_id, power, phase, "ILLEGAL_ORDER", error_detail)
-        messages = _append_tool_result_turn(
-            messages,
+        messages = _tool_result_message(
             tool_calls,
             [
                 {
@@ -456,39 +469,39 @@ def _send_confirmation(
     game_id: str,
     power: str,
     model_id: str | None,
-    messages: list[dict[str, Any]],
     tool_calls: list[dict[str, Any]],
     tool_results: list[dict[str, Any]],
+    timeout_s: int = _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS,
 ) -> None:
-    """Replay a final toolResult turn so the Harness session records this turn's outcome.
+    """Send a final toolResult turn so the Harness session records this turn's outcome.
 
     Fire-and-forget: the turn's work is already validated and persisted, so a timeout or
     malformed reply here is not fatal to the caller - it would only leave the model's own
     session memory of "did this succeed?" incomplete for its next turn.
     """
-    confirm_messages = _append_tool_result_turn(messages, tool_calls, tool_results)
     with contextlib.suppress(AgentTimeoutError, AgentMalformedOutputError):
         _invoke_once(
             harness_arn=harness_arn,
             game_id=game_id,
             power=power,
             model_id=model_id,
-            messages=confirm_messages,
+            messages=_tool_result_message(tool_calls, tool_results),
+            timeout_s=timeout_s,
         )
 
 
-def _append_tool_result_turn(
-    messages: list[dict[str, Any]],
-    tool_calls: list[dict[str, Any]],
-    tool_results: list[dict[str, Any]],
+def _tool_result_message(
+    tool_calls: list[dict[str, Any]], tool_results: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Replay the assistant's toolUse turn alongside a toolResult reply for every call it made.
+    """Build one toolUse/toolResult turn pair, without replaying any earlier history.
 
-    Converse validates toolResult/toolUse correspondence within one request's messages list, so
-    every toolUse block from a turn needs a matching toolResult, not just the one being corrected.
+    The Harness/strands session doesn't reliably have the assistant's toolUse turn recorded
+    yet by the time this immediately-following invoke starts (observed as a Bedrock
+    ValidationException: "toolResult blocks... exceeds toolUse blocks of previous turn"), so it
+    must be replayed here alongside the toolResult - but the earlier context/history the
+    session does retain must not be resent, or it ends up duplicated.
     """
     return [
-        *messages,
         {
             "role": "assistant",
             "content": [
@@ -655,6 +668,7 @@ def _invoke_once(
     power: str,
     model_id: str | None,
     messages: list[dict[str, Any]],
+    timeout_s: int = _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS,
 ) -> list[dict[str, Any]]:
     """Call invoke_harness once and return its tool calls, raising on infra/protocol failures."""
     invoke_kwargs: dict[str, Any] = {
@@ -675,7 +689,7 @@ def _invoke_once(
             }
         invoke_kwargs["model"] = {"bedrockModelConfig": bedrock_model_config}
     try:
-        response = boto3.client("bedrock-agentcore").invoke_harness(**invoke_kwargs)
+        response = _agentcore_client(timeout_s).invoke_harness(**invoke_kwargs)
     except ReadTimeoutError as error:
         raise AgentTimeoutError("AgentCore Harness invocation timed out") from error
     except ClientError as error:

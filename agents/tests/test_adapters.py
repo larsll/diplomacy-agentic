@@ -1,3 +1,4 @@
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -14,6 +15,15 @@ from agents.harness_bridge import (
     retreats_turn_handler,
 )
 from agents.harness_bridge import lambda_handler as harness_lambda_handler
+
+
+@pytest.fixture(autouse=True)
+def _clear_agentcore_client_cache() -> None:
+    # _agentcore_client is lru_cache'd by timeout_s in production to reuse connections; tests
+    # re-patch boto3.client every run, so a cached client from an earlier test would otherwise leak.
+    from agents.harness_bridge import _agentcore_client
+
+    _agentcore_client.cache_clear()
 
 
 def test_adapter_forces_tool_use_and_returns_only_tool_calls() -> None:
@@ -641,7 +651,7 @@ def test_harness_bridge_rejects_missing_tool_use(monkeypatch: pytest.MonkeyPatch
         )
 
 
-def _tool_use_stream(tool_use_id: str, name: str, input_json: str) -> list[dict]:
+def _tool_use_stream(tool_use_id: str, name: str, input_json: str) -> list[dict[str, Any]]:
     return [
         {
             "contentBlockStart": {
@@ -658,7 +668,7 @@ def _tool_use_stream(tool_use_id: str, name: str, input_json: str) -> list[dict]
     ]
 
 
-def test_negotiation_turn_handler_replays_toolUse_turn_on_correction_retry(
+def test_negotiation_turn_handler_replays_last_toolUse_turn_on_correction_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     harness_client = Mock()
@@ -684,7 +694,9 @@ def test_negotiation_turn_handler_replays_toolUse_turn_on_correction_retry(
             "power": "GERMANY",
             "round": 1,
             "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
-            "config": {"timing": {"maxMessagesPerAgentPerRound": 3}},
+            "config": {
+                "timing": {"maxMessagesPerAgentPerRound": 3, "modelCallTimeoutSeconds": 90}
+            },
         },
         None,
     )
@@ -692,10 +704,10 @@ def test_negotiation_turn_handler_replays_toolUse_turn_on_correction_retry(
     assert result == {"written": 0, "ready": True}
     assert harness_client.invoke_harness.call_count == 3
     retry_messages = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
-    # The retry must replay the assistant's original toolUse turn (invalid recipient FRANCE
-    # sending to itself) alongside the toolResult, or Converse rejects the toolResult as
-    # unmatched ("exceeds the number of toolUse blocks of previous turn").
-    assert retry_messages[-2] == {
+    # The Harness session doesn't reliably have the assistant's toolUse turn recorded yet by
+    # the immediately-following retry, so it must be replayed - but no earlier history/context.
+    assert len(retry_messages) == 2
+    assert retry_messages[0] == {
         "role": "assistant",
         "content": [
             {
@@ -707,9 +719,10 @@ def test_negotiation_turn_handler_replays_toolUse_turn_on_correction_retry(
             }
         ],
     }
-    assert retry_messages[-1]["role"] == "user"
-    assert retry_messages[-1]["content"][0]["toolResult"]["toolUseId"] == "tool-1"
-    assert retry_messages[-1]["content"][0]["toolResult"]["status"] == "error"
+    assert retry_messages[1]["role"] == "user"
+    tool_result = retry_messages[1]["content"][0]["toolResult"]
+    assert tool_result["toolUseId"] == "tool-1"
+    assert tool_result["status"] == "error"
 
 
 def test_orders_turn_handler_writes_order_submitted_frame_on_success(
@@ -732,7 +745,7 @@ def test_orders_turn_handler_writes_order_submitted_frame_on_success(
             "gameId": "game-123",
             "power": "FRANCE",
             "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
-            "config": {"timing": {"orderRetryLimit": 2}},
+            "config": {"timing": {"orderRetryLimit": 2, "modelCallTimeoutSeconds": 90}},
         },
         None,
     )
@@ -764,7 +777,7 @@ def test_orders_turn_handler_sends_success_toolresult_confirmation(
             "gameId": "game-123",
             "power": "FRANCE",
             "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
-            "config": {"timing": {"orderRetryLimit": 2}},
+            "config": {"timing": {"orderRetryLimit": 2, "modelCallTimeoutSeconds": 90}},
         },
         None,
     )
@@ -800,7 +813,7 @@ def test_retreats_turn_handler_sends_success_toolresult_confirmation(
             "gameId": "game-123",
             "power": "FRANCE",
             "gameState": {"map": "standard", "phase": "1901-FALL-RETREAT"},
-            "config": {"timing": {"orderRetryLimit": 2}},
+            "config": {"timing": {"orderRetryLimit": 2, "modelCallTimeoutSeconds": 90}},
         },
         None,
     )
@@ -840,7 +853,7 @@ def test_builds_turn_handler_sends_success_toolresult_confirmation(
             "requiredCount": 1,
             "availableBuildLocations": [{"territory": "PAR", "army": "PAR"}],
             "gameState": {"map": "standard", "phase": "1901-WINTER-ADJUSTMENT"},
-            "config": {"timing": {"orderRetryLimit": 2}},
+            "config": {"timing": {"orderRetryLimit": 2, "modelCallTimeoutSeconds": 90}},
         },
         None,
     )
@@ -857,7 +870,7 @@ def test_builds_turn_handler_sends_success_toolresult_confirmation(
     assert tool_result["content"][0]["text"] == "Build orders accepted and applied."
 
 
-def test_orders_turn_handler_replays_toolUse_turn_on_illegal_order_retry(
+def test_orders_turn_handler_replays_last_toolUse_turn_on_illegal_order_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     harness_client = Mock()
@@ -891,7 +904,7 @@ def test_orders_turn_handler_replays_toolUse_turn_on_illegal_order_retry(
             "gameId": "game-123",
             "power": "FRANCE",
             "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
-            "config": {"timing": {"orderRetryLimit": 2}},
+            "config": {"timing": {"orderRetryLimit": 2, "modelCallTimeoutSeconds": 90}},
         },
         None,
     )
@@ -899,9 +912,10 @@ def test_orders_turn_handler_replays_toolUse_turn_on_illegal_order_retry(
     assert result == {"power": "FRANCE", "orders": [{"type": "HOLD", "location": "PAR"}]}
     assert harness_client.invoke_harness.call_count == 3
     retry_messages = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
-    # The retry must replay the assistant's original toolUse turn alongside the toolResult, or
-    # Converse rejects the toolResult as unmatched to the previous turn's toolUse blocks.
-    assert retry_messages[-2] == {
+    # The Harness session doesn't reliably have the assistant's toolUse turn recorded yet by
+    # the immediately-following retry, so it must be replayed - but no earlier history/context.
+    assert len(retry_messages) == 2
+    assert retry_messages[0] == {
         "role": "assistant",
         "content": [
             {
@@ -913,12 +927,11 @@ def test_orders_turn_handler_replays_toolUse_turn_on_illegal_order_retry(
             }
         ],
     }
-    assert retry_messages[-1]["content"][0]["toolResult"]["toolUseId"] == "tool-1"
-    assert retry_messages[-1]["content"][0]["toolResult"]["status"] == "error"
-    assert (
-        retry_messages[-1]["content"][0]["toolResult"]["content"][0]["text"]
-        == "PAR cannot move without a destination."
-    )
+    assert retry_messages[1]["role"] == "user"
+    tool_result = retry_messages[1]["content"][0]["toolResult"]
+    assert tool_result["toolUseId"] == "tool-1"
+    assert tool_result["status"] == "error"
+    assert tool_result["content"][0]["text"] == "PAR cannot move without a destination."
 
 
 def test_orders_turn_handler_degrades_to_hold_after_missing_submit_orders(
@@ -938,7 +951,7 @@ def test_orders_turn_handler_degrades_to_hold_after_missing_submit_orders(
             "gameId": "game-123",
             "power": "FRANCE",
             "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
-            "config": {"timing": {"orderRetryLimit": 0}},
+            "config": {"timing": {"orderRetryLimit": 0, "modelCallTimeoutSeconds": 90}},
         },
         None,
     )

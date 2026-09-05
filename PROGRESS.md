@@ -4,6 +4,7 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 
 ## Milestone history (compressed)
 
+- **2026-09-05**: Fixed the mypy failure caused by generated CDK `asset.*` files in `cdk/cdk.out/`; excluded that synth output from the Python type scan so `mypy .` checks only source files. Validation: `pytest -q` passes (309 tests); `mypy .` passes after the exclusion.
 - **Milestone 0** (2026-08-26): Agent workflow setup (`AGENTS.md`/`CLAUDE.md`, code-review checklist, `.venv`/Python 3.14 convention).
 - **Milestone 1**: Forked/ported `taparkins/pydip` into `engine/vendor/pydip/` (MIT, 202 inherited tests pass on 3.14); added `engine/adjudicator.py` (JSON-facing wrapper, pydip authoritative) and `engine/map_render.py`; packaged as a container-image Lambda.
 - **Milestone 2**: CDK skeleton — six empty stage-aware stacks (`dev`/`demo`), CDK/Jest/ESLint/Prettier/cdk-nag tooling.

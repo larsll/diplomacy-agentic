@@ -22,7 +22,8 @@ def _format_order(order: dict[str, Any]) -> str:
     order_type = order["type"]
     location = order["location"]
     if order_type == "BUILD":
-        unit_type = _UNIT_LABEL.get(order.get("unitType"), order.get("unitType", "UNIT"))
+        unit_value = order.get("unitType")
+        unit_type = _UNIT_LABEL.get(str(unit_value), "UNIT") if isinstance(unit_value, str) else "UNIT"
         return f"BUILD {unit_type} {location}"
     if order_type == "DISBAND":
         return f"DISBAND {location}"
@@ -37,35 +38,37 @@ def _format_order(order: dict[str, Any]) -> str:
 
 def _describe_line(frame: dict[str, Any]) -> str:
     frame_type = frame["type"]
-    payload = frame["payload"]
+    payload = frame.get("payload") or {}
+    payload_map = payload if isinstance(payload, dict) else {}
     if frame_type == "BOARD_STATE":
-        return f"PHASE: {payload['phase']}"
+        return f"PHASE: {payload_map['phase']}"
     if frame_type == "MESSAGE":
-        return f"  [{payload['from']} -> {payload['to']}] {payload['body']}"
+        return f"  [{payload_map['from']} -> {payload_map['to']}] {payload_map['body']}"
     if frame_type == "ORDER_SUBMITTED":
-        orders = "; ".join(_format_order(order) for order in payload.get("orders", []))
+        orders = "; ".join(_format_order(order) for order in payload_map.get("orders", []))
+        submitted_orders = payload_map.get("orders", [])
         if orders:
-            return f"  {payload['power']} submitted {len(payload['orders'])} order(s): {orders}"
-        return f"  {payload['power']} submitted {len(payload['orders'])} order(s)"
+            return f"  {payload_map['power']} submitted {len(submitted_orders)} order(s): {orders}"
+        return f"  {payload_map['power']} submitted {len(submitted_orders)} order(s)"
     if frame_type == "DEGRADED_EVENT":
         return (
-            f"  !! {payload['power']} degraded ({payload['reason']}), "
-            f"fallback={payload['fallback']}"
+            f"  !! {payload_map['power']} degraded ({payload_map['reason']}), "
+            f"fallback={payload_map['fallback']}"
         )
     if frame_type == "RESOLUTION":
         return "  -- adjudicating --"
     if frame_type == "NARRATION":
-        return f"  [narrator] {payload.get('bulletin', '')}"
+        return f"  [narrator] {payload_map.get('bulletin', '')}"
     if frame_type == "DIARY_ENTRY":
-        return f"  [{payload['power']} diary] {payload.get('summary', '')}"
+        return f"  [{payload_map['power']} diary] {payload_map.get('summary', '')}"
     if frame_type == "ELIMINATION":
-        return f"  !! ELIMINATED: {', '.join(payload.get('powers', []))}"
+        return f"  !! ELIMINATED: {', '.join(payload_map.get('powers', []))}"
     if frame_type == "GAME_END":
         return (
-            f"-- GAME END ({payload.get('reason', '')}): "
-            f"winner(s) {', '.join(payload.get('winners', []))}"
+            f"-- GAME END ({payload_map.get('reason', '')}): "
+            f"winner(s) {', '.join(payload_map.get('winners', []))}"
         )
-    return f"  [{frame_type}] {payload}"
+    return f"  [{frame_type}] {payload_map}"
 
 
 def watch(

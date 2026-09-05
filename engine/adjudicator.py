@@ -154,7 +154,7 @@ def select_retreat_powers(
 ) -> list[dict[str, Any]]:
     """Return the harness entries for powers with at least one dislodged unit."""
     dislodged_powers = {unit["power"] for unit in state.get("dislodged", [])}
-    return [harness for harness in harnesses if harness["power"] in dislodged_powers]
+    return [dict(harness) for harness in harnesses if harness["power"] in dislodged_powers]
 
 
 def select_active_powers(
@@ -172,7 +172,7 @@ def select_active_powers(
     eliminated = [
         harness["power"] for harness in harnesses if not supply_centers.get(harness["power"])
     ]
-    items = [harness for harness in harnesses if harness["power"] not in eliminated]
+    items = [dict(harness) for harness in harnesses if harness["power"] not in eliminated]
     result: dict[str, Any] = {"items": items, "eliminated": eliminated}
     if len(items) == 1:
         result["soloWinner"] = items[0]["power"]
@@ -182,13 +182,17 @@ def select_active_powers(
 def compute_standings(state: Mapping[str, Any]) -> dict[str, Any]:
     """Rank every standard power by supply-center count, for a game-end report."""
     supply_centers = state.get("supplyCenters", {})
-    standings = sorted(
+    ranking = sorted(
         (
-            {"power": power, "supplyCenters": len(supply_centers.get(power, []))}
+            (power, len(supply_centers.get(power, [])))
             for power in STANDARD_POWERS
         ),
-        key=lambda entry: (-entry["supplyCenters"], entry["power"]),
+        key=lambda item: (-item[1], item[0]),
     )
+    standings = [
+        {"power": power, "supplyCenters": count}
+        for power, count in ranking
+    ]
     top_count = standings[0]["supplyCenters"]
     winners = [entry["power"] for entry in standings if entry["supplyCenters"] == top_count]
     return {"standings": standings, "winners": winners}
@@ -212,7 +216,7 @@ def select_adjustment_powers(
     counts = calculate_adjustment_counts(state)
     return [
         {
-            **harness,
+            **dict(harness),
             "requiredCount": count,
             "availableBuildLocations": available_build_locations(state, harness["power"])
             if count > 0
@@ -262,6 +266,10 @@ def validate_retreat_orders(
     seen_units: set[Unit] = set()
     for order in orders:
         location = order.get("location")
+        if not isinstance(location, str):
+            raise IllegalOrderError(
+                f"Your retreat order for {power} is missing a valid 'location'."
+            )
         unit = _find_own_unit(player, power, location)
         retreat_options = retreat_map[player.name].get(unit)
         if retreat_options is None:
@@ -315,7 +323,11 @@ def validate_adjustment_orders(
             if order["type"] == "BUILD":
                 if required_count <= 0:
                     raise IllegalOrderError(f"{power} is not permitted to build this phase.")
-                location = order["location"]
+                location = order.get("location")
+                if not isinstance(location, str):
+                    raise IllegalOrderError(
+                        f"Your build order for {power} is missing a valid 'location'."
+                    )
                 _check_build_location(updated_ownership, player, power, location)
                 unit = Unit(_UNIT_TO_PYDIP[order["unitType"]], location)
                 AdjustmentCreateCommand(updated_ownership, player, unit)
@@ -731,7 +743,9 @@ def _resolve_fleet_destination(game_map: Any, destination: str) -> str:
     """
     territory = game_map.name_map.get(destination)
     if isinstance(territory, LandTerritory) and len(territory.coasts) == 1:
-        return territory.coasts[0].name
+        coast_name = territory.coasts[0].name
+        if isinstance(coast_name, str):
+            return coast_name
     return destination
 
 

@@ -134,14 +134,17 @@ def _validate_send_messages(power: str, message_input: Any, remaining_budget: in
     for index, message in enumerate(messages):
         if not isinstance(message, Mapping):
             return f"messages[{index}] must be an object with 'to' and 'body'."
-        recipient = _RECIPIENT_ALIASES.get(message.get("to"), message.get("to"))
-        body = message.get("body")
+        message_map = dict[str, Any](message)
+        recipient_value = message_map.get("to")
+        recipient = _RECIPIENT_ALIASES.get(str(recipient_value), recipient_value)
+        body = message_map.get("body")
         if recipient not in POWERS | {"PUBLIC"} or recipient == power:
-            return f"messages[{index}] has an invalid recipient: {message.get('to')!r}."
+            return f"messages[{index}] has an invalid recipient: {recipient_value!r}."
         if not isinstance(body, str) or not body.strip():
             return f"messages[{index}] must have a non-empty 'body'."
         # Normalize the alias in place so the caller doesn't need to redo this resolution.
-        message["to"] = recipient
+        message_map["to"] = recipient
+        messages[index] = message_map
     return None
 
 
