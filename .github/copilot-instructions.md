@@ -22,7 +22,8 @@ before making any change. The points below are repeated here because they're eas
   (see `docs/iam/README.md`); without them, everything except live AWS calls (deploys, smoke games)
   still works.
 - The async Copilot coding agent prepares its environment via
-  `.github/workflows/copilot-setup-steps.yml`, using the same optional AWS secrets/variable for
-  read/diagnostic access scoped to the `AiDiplomacy-AgenticDeveloper` role. Never use that access
-  to run `cdk deploy`, `cdk destroy`, or other mutating AWS commands autonomously.
+  `.github/workflows/copilot-setup-steps.yml`, which gets optional read/diagnostic access to the
+  `AiDiplomacy-AgenticDeveloper` role via GitHub's OIDC identity provider (no static keys/secrets
+  involved — just an `AWS_ROLE_ARN` variable; see `docs/iam/README.md`). Never use that access to
+  run `cdk deploy`, `cdk destroy`, or other mutating AWS commands autonomously.
 

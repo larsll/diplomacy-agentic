@@ -79,7 +79,18 @@ Re-running the script is safe: the role/user/policies are updated in place, and 
 key is left alone.
 
 Environment variables to override the defaults: `QUALIFIER`, `REGION`, `ROLE_NAME`, `USER_NAME`,
-`TOOLKIT_STACK_NAME`, `PROFILE_NAME`, `AWS_DIR`.
+`TOOLKIT_STACK_NAME`, `PROFILE_NAME`, `AWS_DIR`, `GITHUB_REPO`, `GITHUB_OWNER_ID`, `GITHUB_REPO_ID`.
+
+`GITHUB_OWNER_ID`/`GITHUB_REPO_ID` matter because GitHub Actions OIDC tokens for repositories
+created (or opted in) after July 15, 2026 use *immutable subject claims* --
+`repo:OWNER@OWNER_ID/REPO@REPO_ID:ref:...` instead of the plain-name format -- and the trust
+policy's `sub` condition must match whichever format this repo's tokens actually use. Confirm by
+decoding a token's own claims (never print the raw token itself) in a workflow step:
+```bash
+TOKEN=$(curl -sS -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+  "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" | jq -r '.value')
+echo "${TOKEN}" | cut -d. -f2 | base64 -d | jq '{aud, sub, repository_id, repository_owner_id}'
+```
 
 ## Why a dedicated directory, not your real `~/.aws`
 
@@ -107,24 +118,33 @@ alongside `AWS_PROFILE`, since it isn't your host's default `~/.aws`.
 ## Codespaces and the Copilot coding agent
 
 Neither GitHub Codespaces nor the async Copilot coding agent has your `~/.aws-ai-diplomacy`
-directory to bind-mount, so they need the same base-user + assumed-role profile pair delivered a
-different way: as secrets, using the access key created above.
+directory to bind-mount, so each gets scoped AWS access a different way.
+
+**Codespaces** (an interactive human session, not a GitHub Actions job) can't obtain a GitHub OIDC
+token, so it still uses the base-user access key created above, delivered as Codespaces secrets:
 
 1. Read the base-user access key out of the local profile (never re-create a new key just for
    this): `aws configure get aws_access_key_id --profile ai-diplomacy-base` and the matching
    `aws_secret_access_key`.
-2. Configure two **Codespaces secrets** (repo Settings > Secrets and variables > Codespaces) and
-   the equivalent **Actions/Copilot environment secrets** (Settings > Copilot > Coding agent, or
-   Settings > Secrets and variables > Actions) for read/diagnostic access:
-   - `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` — the `AiDiplomacy-AgenticDeveloper` user's key.
-
-   Also configure `AWS_ROLE_ARN` — `arn:aws:iam::<account-id>:role/AiDiplomacy-AgenticDeveloper` —
-   as a **variable**, not a secret, in the same two places (it isn't sensitive, and GitHub Actions
-   only allows the `vars` context, not `secrets`, directly inside `if:` conditions).
+2. Configure two **Codespaces secrets** (repo Settings > Secrets and variables > Codespaces):
+   `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` — the `AiDiplomacy-AgenticDeveloper` user's key.
 3. `.devcontainer/post-create.sh` builds the `ai-diplomacy-base`/`ai-diplomacy` profile pair from
-   those secrets on first Codespace creation; `.github/workflows/copilot-setup-steps.yml` assumes
-   the role directly via `aws-actions/configure-aws-credentials` for the coding agent. Both are
-   no-ops if the secrets aren't configured.
+   those secrets on first Codespace creation. No-op if the secrets aren't configured.
+
+**The Copilot coding agent** runs `copilot-setup-steps.yml` as a normal GitHub Actions job, so it
+uses GitHub's OIDC identity provider instead — no long-lived keys or secrets at all:
+
+1. `docs/iam/setup-agentic-developer.sh` creates the `token.actions.githubusercontent.com` OIDC
+   provider and adds a trust-policy statement letting workflows from this repo (any branch/PR —
+   the coding agent works on ephemeral branches) assume the role via
+   `sts:AssumeRoleWithWebIdentity`.
+2. Configure `AWS_ROLE_ARN` — `arn:aws:iam::<account-id>:role/AiDiplomacy-AgenticDeveloper` — as a
+   **variable** (not a secret; it isn't sensitive) in both repo Settings > Secrets and variables >
+   Actions and Settings > Copilot > Coding agent, so it resolves for the coding agent's real
+   sessions and for our own push/PR validation runs of the workflow file.
+3. `.github/workflows/copilot-setup-steps.yml` requests an OIDC token (`permissions: id-token:
+   write`) and calls `aws-actions/configure-aws-credentials`, which exchanges it for short-lived
+   credentials via `role-to-assume` — no `aws-access-key-id`/`aws-secret-access-key` inputs needed.
 4. The coding agent's own AWS CLI calls (run via its Bash tool during a session, as opposed to
    `copilot-setup-steps.yml`, which runs as a separate Actions job the firewall doesn't cover)
    are still blocked by Copilot's integrated network firewall unless the AWS endpoints are
@@ -138,4 +158,5 @@ different way: as secrets, using the access key created above.
 This grants the same scoped role as local development — never wider. Regardless of scope, the
 coding agent must never use this access to run `cdk deploy`, `cdk destroy`, or other mutating
 commands autonomously (see `AGENTS.md`).
+
 

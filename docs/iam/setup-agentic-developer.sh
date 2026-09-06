@@ -15,6 +15,13 @@ ROLE_NAME="${ROLE_NAME:-AiDiplomacy-AgenticDeveloper}"
 USER_NAME="${USER_NAME:-AiDiplomacy-AgenticDeveloper}"
 TOOLKIT_STACK_NAME="${TOOLKIT_STACK_NAME:-CDKToolkit-AiDiplomacy}"
 PROFILE_NAME="${PROFILE_NAME:-ai-diplomacy}"
+GITHUB_REPO="${GITHUB_REPO:-larsll/diplomacy-agentic}"
+# This repo's OIDC tokens use GitHub's immutable subject-claim format (repo:OWNER@OWNER_ID/
+# REPO@REPO_ID:...), not the plain-name format -- confirmed via a temporary token-decoding
+# step in copilot-setup-steps.yml. Override if the repo is ever renamed/transferred.
+GITHUB_OWNER_ID="${GITHUB_OWNER_ID:-59617571}"
+GITHUB_REPO_ID="${GITHUB_REPO_ID:-1347645897}"
+GITHUB_OIDC_URL="token.actions.githubusercontent.com"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -34,6 +41,17 @@ echo "Account: ${ACCOUNT_ID}  Region: ${REGION}  Qualifier: ${QUALIFIER}"
 
 ROLE_ARN="arn:aws:iam::${ACCOUNT_ID}:role/${ROLE_NAME}"
 USER_ARN="arn:aws:iam::${ACCOUNT_ID}:user/${USER_NAME}"
+OIDC_PROVIDER_ARN="arn:aws:iam::${ACCOUNT_ID}:oidc-provider/${GITHUB_OIDC_URL}"
+
+echo "==> Creating/updating GitHub Actions OIDC identity provider"
+if ! aws iam get-open-id-connect-provider --open-id-connect-provider-arn "${OIDC_PROVIDER_ARN}" --no-cli-pager >/dev/null 2>&1; then
+  # Thumbprint is no longer validated by AWS for this well-known provider, but the API still
+  # requires a value; GitHub's own docs use this one.
+  aws iam create-open-id-connect-provider \
+    --url "https://${GITHUB_OIDC_URL}" \
+    --client-id-list "sts.amazonaws.com" \
+    --thumbprint-list "6938fd4d98bab03faadb97b34396831e3780aea1" --no-cli-pager
+fi
 
 echo "==> Rendering permissions policy"
 PERMISSIONS_POLICY="${WORK_DIR}/agentic-developer-policy.json"
@@ -51,7 +69,16 @@ cat >"${TRUST_POLICY}" <<EOF
     {
       "Effect": "Allow",
       "Principal": { "AWS": "${USER_ARN}" },
-      "Action": "sts:AssumeRole"
+      "Action": ["sts:AssumeRole", "sts:TagSession"]
+    },
+    {
+      "Effect": "Allow",
+      "Principal": { "Federated": "${OIDC_PROVIDER_ARN}" },
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": { "${GITHUB_OIDC_URL}:aud": "sts.amazonaws.com" },
+        "StringLike": { "${GITHUB_OIDC_URL}:sub": "repo:${GITHUB_REPO%%/*}@${GITHUB_OWNER_ID}/${GITHUB_REPO#*/}@${GITHUB_REPO_ID}:*" }
+      }
     }
   ]
 }
