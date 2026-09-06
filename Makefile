@@ -122,7 +122,8 @@ diff:							## Diff the CDK app against the deployed `namespace`
 deploy: deploy.cdk deploy.web				## Deploy all stacks, then build+upload the web SPA, for `namespace` (default: dev)
 
 deploy.cdk:						## Deploy all stacks for `namespace` (default: dev)
-	cd cdk && npx cdk deploy --all $(CDK_CONTEXT)
+	# --all is broken for this CDK CLI version (nested-Stage stacks aren't matched); use a glob instead.
+	cd cdk && npx cdk deploy '$(namespace)/*' $(CDK_CONTEXT)
 
 deploy.web: build.web					## Build and upload the web SPA to the `AiDiplomacy-Web-<namespace>` stack's bucket/distribution
 	@bucket=$$(aws cloudformation describe-stacks --stack-name AiDiplomacy-Web-$(namespace) \
@@ -133,7 +134,7 @@ deploy.web: build.web					## Build and upload the web SPA to the `AiDiplomacy-We
 	aws cloudfront create-invalidation --distribution-id $$distribution_id --paths '/*' --no-cli-pager
 
 destroy:						## Destroy all stacks for `namespace` (default: dev)
-	cd cdk && npx cdk destroy --all $(CDK_CONTEXT)
+	cd cdk && npx cdk destroy '$(namespace)/*' $(CDK_CONTEXT)
 
 ##@ Local development
 

@@ -5,6 +5,17 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 ## Milestone history (compressed)
 
 - **2026-09-05**: Fixed the mypy failure caused by generated CDK `asset.*` files in `cdk/cdk.out/`; excluded that synth output from the Python type scan so `mypy .` checks only source files. Validation: `pytest -q` passes (309 tests); `mypy .` passes after the exclusion.
+- **2026-09-06**: `make deploy`/`make destroy` (`cdk deploy --all`/`cdk destroy --all`) failed with
+  `"No stack found in the main cloud assembly."` because this app's stacks are nested inside a
+  `Stage` (`AiDiplomacyStage`), not directly under the `App`, and `--all` only matches direct-child
+  stacks (confirmed on aws-cdk 2.1139.0). `cdk synth` has no `--all` flag at all — it always
+  synths every stack by default. Fixed `deploy.cdk`/`destroy` in the Makefile to pass the quoted
+  glob `'$(namespace)/*'` as the stack selector instead of `--all`; verified via `make -n
+  deploy.cdk namespace=dev` → `cdk deploy 'dev/*' -c namespace=dev`, and a real `cdk deploy 'dev/*'
+  --no-execute` run against the `Api` stack produced a changeset with no errors. Note: an earlier
+  `cdk deploy -c namespace=dev --all` attempt during this investigation did create a real (unexecuted,
+  `--no-execute`) CloudFormation changeset on `AiDiplomacy-Api-dev` before the bug was understood —
+  left in place (harmless, never applied) rather than risk further mutating commands.
 - **2026-09-06**: `cdk synth`/`list`/`deploy` were slow; root-caused two stale-cache issues rather
   than a code bug: (1) a bloated local `cdk/cdk.out/` (grown over many manual synths, holding
   every historical asset-staging dir) — `rm -rf cdk/cdk.out` alone made `make synth` fast again;
