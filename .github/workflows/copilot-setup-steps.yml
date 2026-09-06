@@ -39,19 +39,33 @@ jobs:
         working-directory: cdk
         run: npm install
 
-      # Optional: scoped read/diagnostic AWS access (docs/iam/README.md), configured via
-      # repository/Copilot AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY secrets and an AWS_ROLE_ARN
-      # variable (not a secret - it's not sensitive, and vars can be used directly in if:).
-      # Skipped entirely when AWS_ROLE_ARN isn't set. The agent must never use this to run
-      # cdk deploy or other mutating commands.
+      # Optional: scoped read/diagnostic AWS access (docs/iam/README.md). Copilot's Agents
+      # secrets/variables reach the agent as plain process env vars, not via the secrets.*/
+      # vars.* expression context (that only reads the classic Actions store the agent can't
+      # see), so bridge whichever store is populated into $GITHUB_ENV - preferring an already-
+      # ambient value (real agent runs) over the Actions store (our own push/PR validation).
+      - name: Surface optional AWS config as env vars
+        env:
+          ACTIONS_AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+          ACTIONS_AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          ACTIONS_AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          {
+            echo "AWS_ROLE_ARN=${AWS_ROLE_ARN:-$ACTIONS_AWS_ROLE_ARN}"
+            if [ -z "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${ACTIONS_AWS_ACCESS_KEY_ID}" ]; then
+              echo "AWS_ACCESS_KEY_ID=${ACTIONS_AWS_ACCESS_KEY_ID}"
+              echo "AWS_SECRET_ACCESS_KEY=${ACTIONS_AWS_SECRET_ACCESS_KEY}"
+            fi
+          } >>"${GITHUB_ENV}"
+
+      # Skipped entirely when no AWS_ROLE_ARN is available. The agent must never use this to
+      # run cdk deploy or other mutating commands. No aws-access-key-id/aws-secret-access-key
+      # inputs here - letting the action fall back to the AWS SDK's ambient env-var credential
+      # resolution (AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY from the step above) works
+      # regardless of which secrets store they came from.
       - name: Configure scoped AWS credentials (optional)
-        if: ${{ vars.AWS_ROLE_ARN != '' }}
+        if: ${{ env.AWS_ROLE_ARN != '' }}
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
           aws-region: eu-central-1
-          # The AiDiplomacy-AgenticDeveloper user's assume-role policy only grants sts:AssumeRole,
-          # not sts:TagSession, so session tagging (this action's default) must be disabled.
-          role-skip-session-tagging: true

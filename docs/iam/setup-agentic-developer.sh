@@ -69,7 +69,7 @@ cat >"${ASSUME_ROLE_POLICY}" <<EOF
 {
   "Version": "2012-10-17",
   "Statement": [
-    { "Effect": "Allow", "Action": "sts:AssumeRole", "Resource": "${ROLE_ARN}" }
+    { "Effect": "Allow", "Action": ["sts:AssumeRole", "sts:TagSession"], "Resource": "${ROLE_ARN}" }
   ]
 }
 EOF
