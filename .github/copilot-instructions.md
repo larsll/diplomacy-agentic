@@ -17,10 +17,12 @@ before making any change. The points below are repeated here because they're eas
 ## Codespaces and the coding agent environment
 
 - `.devcontainer/` works in GitHub Codespaces. Real AWS access is optional: configure
-  `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_ROLE_ARN` as Codespaces secrets to get a
-  working `AWS_PROFILE=ai-diplomacy` (see `docs/iam/README.md`); without them, everything except
-  live AWS calls (deploys, smoke games) still works.
+  `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` as Codespaces secrets and `AWS_ROLE_ARN` as a
+  Codespaces variable (not a secret; it isn't sensitive) to get a working `AWS_PROFILE=ai-diplomacy`
+  (see `docs/iam/README.md`); without them, everything except live AWS calls (deploys, smoke games)
+  still works.
 - The async Copilot coding agent prepares its environment via
-  `.github/workflows/copilot-setup-steps.yml`, using the same optional AWS secrets for
+  `.github/workflows/copilot-setup-steps.yml`, using the same optional AWS secrets/variable for
   read/diagnostic access scoped to the `AiDiplomacy-AgenticDeveloper` role. Never use that access
   to run `cdk deploy`, `cdk destroy`, or other mutating AWS commands autonomously.
+
