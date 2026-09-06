@@ -40,6 +40,14 @@ jobs:
         working-directory: cdk
         run: npm install
 
+      # TEMPORARY: decode the OIDC token's own claims (not the raw token) to confirm the actual
+      # sub/aud format this repo's tokens use before finalizing the trust-policy condition.
+      - name: Debug OIDC token claims
+        run: |
+          TOKEN=$(curl -sS -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" | jq -r '.value')
+          echo "${TOKEN}" | cut -d. -f2 | base64 -d 2>/dev/null | jq '{aud, sub, repository, repository_id, repository_owner_id}'
+
       # Optional: scoped read/diagnostic AWS access (docs/iam/README.md), via GitHub's OIDC
       # identity provider (no long-lived AWS keys or secrets involved). Skipped entirely when
       # AWS_ROLE_ARN isn't set. The agent must never use this to run cdk deploy or other
