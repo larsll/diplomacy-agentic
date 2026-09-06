@@ -79,7 +79,18 @@ Re-running the script is safe: the role/user/policies are updated in place, and 
 key is left alone.
 
 Environment variables to override the defaults: `QUALIFIER`, `REGION`, `ROLE_NAME`, `USER_NAME`,
-`TOOLKIT_STACK_NAME`, `PROFILE_NAME`, `AWS_DIR`.
+`TOOLKIT_STACK_NAME`, `PROFILE_NAME`, `AWS_DIR`, `GITHUB_REPO`, `GITHUB_OWNER_ID`, `GITHUB_REPO_ID`.
+
+`GITHUB_OWNER_ID`/`GITHUB_REPO_ID` matter because GitHub Actions OIDC tokens for repositories
+created (or opted in) after July 15, 2026 use *immutable subject claims* --
+`repo:OWNER@OWNER_ID/REPO@REPO_ID:ref:...` instead of the plain-name format -- and the trust
+policy's `sub` condition must match whichever format this repo's tokens actually use. Confirm by
+decoding a token's own claims (never print the raw token itself) in a workflow step:
+```bash
+TOKEN=$(curl -sS -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+  "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" | jq -r '.value')
+echo "${TOKEN}" | cut -d. -f2 | base64 -d | jq '{aud, sub, repository_id, repository_owner_id}'
+```
 
 ## Why a dedicated directory, not your real `~/.aws`
 

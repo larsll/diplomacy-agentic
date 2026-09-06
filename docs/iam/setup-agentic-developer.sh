@@ -16,6 +16,11 @@ USER_NAME="${USER_NAME:-AiDiplomacy-AgenticDeveloper}"
 TOOLKIT_STACK_NAME="${TOOLKIT_STACK_NAME:-CDKToolkit-AiDiplomacy}"
 PROFILE_NAME="${PROFILE_NAME:-ai-diplomacy}"
 GITHUB_REPO="${GITHUB_REPO:-larsll/diplomacy-agentic}"
+# This repo's OIDC tokens use GitHub's immutable subject-claim format (repo:OWNER@OWNER_ID/
+# REPO@REPO_ID:...), not the plain-name format -- confirmed via a temporary token-decoding
+# step in copilot-setup-steps.yml. Override if the repo is ever renamed/transferred.
+GITHUB_OWNER_ID="${GITHUB_OWNER_ID:-59617571}"
+GITHUB_REPO_ID="${GITHUB_REPO_ID:-1347645897}"
 GITHUB_OIDC_URL="token.actions.githubusercontent.com"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -72,7 +77,7 @@ cat >"${TRUST_POLICY}" <<EOF
       "Action": "sts:AssumeRoleWithWebIdentity",
       "Condition": {
         "StringEquals": { "${GITHUB_OIDC_URL}:aud": "sts.amazonaws.com" },
-        "StringLike": { "${GITHUB_OIDC_URL}:sub": "repo:${GITHUB_REPO}:*" }
+        "StringLike": { "${GITHUB_OIDC_URL}:sub": "repo:${GITHUB_REPO%%/*}@${GITHUB_OWNER_ID}/${GITHUB_REPO#*/}@${GITHUB_REPO_ID}:*" }
       }
     }
   ]
