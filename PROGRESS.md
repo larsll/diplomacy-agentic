@@ -307,3 +307,18 @@ Append concise session notes here. Record decisions, validation evidence, blocke
   — out of scope for this change. `npx cdk synth --quiet dev/Orchestration` succeeds.
 
 
+
+### 2026-09-06 — Fixed `VITE_API_BASE_URL must be configured` on the deployed dev site
+
+- Root cause: `make deploy.web`/`build.web` ran `npm run build` without ever injecting
+  `VITE_API_BASE_URL`/`VITE_COGNITO_DOMAIN`/`VITE_COGNITO_CLIENT_ID`; Vite bakes `VITE_*` vars into
+  the bundle at build time, and no `web/.env*` file existed in the workspace (only
+  `web/.env.example`), so the deployed CloudFront site had none of them set.
+- Fix: added a `web.env` Makefile target that reads the `AiDiplomacy-Api-<namespace>` stack's
+  `ApiUrl`/`UserPoolClientId`/`UserPoolDomainUrl` `CfnOutput`s via `aws cloudformation
+  describe-stacks` and writes `web/.env.production.local` (already covered by the
+  `web/.env.*.local` gitignore pattern); `build.web` now depends on it so both `make build.web` and
+  `make deploy.web` regenerate it automatically before `npm run build`. Documented in
+  `web/README.md`.
+- Validation: `make web.env namespace=dev` + `make deploy.web namespace=dev` — built, synced to
+  `aidiplomacy-web-dev-sitebucket*`, and invalidated the CloudFront distribution successfully.

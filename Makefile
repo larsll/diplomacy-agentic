@@ -55,14 +55,25 @@ install.web:						## Install web SPA (npm) dependencies
 
 ##@ Build
 
-.PHONY: build build.cdk build.web
+.PHONY: build build.cdk build.web web.env
 build: build.cdk build.web				## Type-check the CDK app and build the web SPA
 
 build.cdk:						## Type-check the CDK app (tsc --noEmit)
 	cd cdk && npm run build
 
-build.web:						## Build the web SPA for production
+build.web: web.env					## Build the web SPA for production
 	cd web && npm run build
+
+web.env:						## (internal) regenerate web/.env.production.local from the deployed Api stack's outputs
+	@outputs=$$(aws cloudformation describe-stacks --stack-name AiDiplomacy-Api-$(namespace) \
+	    --query "Stacks[0].Outputs" --output json --no-cli-pager) || \
+	    { echo "error: could not read AiDiplomacy-Api-$(namespace) outputs — is dev/Api deployed?" >&2; exit 1; }; \
+	api_url=$$(echo "$$outputs" | python3 -c "import json,sys; o={x['OutputKey']:x['OutputValue'] for x in json.load(sys.stdin)}; print(o['ApiUrl'])"); \
+	client_id=$$(echo "$$outputs" | python3 -c "import json,sys; o={x['OutputKey']:x['OutputValue'] for x in json.load(sys.stdin)}; print(o['UserPoolClientId'])"); \
+	domain=$$(echo "$$outputs" | python3 -c "import json,sys; o={x['OutputKey']:x['OutputValue'] for x in json.load(sys.stdin)}; print(o['UserPoolDomainUrl'].removeprefix('https://'))"); \
+	printf 'VITE_API_BASE_URL=%s\nVITE_COGNITO_DOMAIN=%s\nVITE_COGNITO_CLIENT_ID=%s\n' "$$api_url" "$$domain" "$$client_id" \
+	    > web/.env.production.local; \
+	echo "wrote web/.env.production.local from AiDiplomacy-Api-$(namespace) outputs"
 
 ##@ Test
 

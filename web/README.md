@@ -35,10 +35,10 @@ of the Cognito authorizer. Pass `--stage demo` to `dev:local-api` via
 
 ## Deploying the built SPA
 
-`npm run build` outputs `dist/`; sync it to the `AiDiplomacy-Web-<stage>` stack's S3 bucket
-(`SiteBucketName` output) and invalidate the CloudFront distribution, e.g.:
+`make deploy.web namespace=<stage>` (from the repo root) regenerates `web/.env.production.local`
+from the deployed `AiDiplomacy-Api-<stage>` stack's `ApiUrl`/`UserPoolClientId`/`UserPoolDomainUrl`
+outputs, runs `npm run build`, syncs `dist/` to the `AiDiplomacy-Web-<stage>` stack's S3 bucket, and
+invalidates the CloudFront distribution. Vite bakes `VITE_*` values into the build at build time,
+not runtime, so this env file must exist *before* `npm run build` runs — `make build.web`/
+`deploy.web` handle that automatically; a manual `npm run build` in `web/` will not.
 
-```sh
-aws s3 sync dist/ s3://<SiteBucketName> --delete
-aws cloudfront create-invalidation --distribution-id <DistributionId> --paths '/*'
-```
