@@ -46,14 +46,14 @@ jobs:
         run: npm install
 
       - name: Configure scoped AWS credentials
-        if: ${{ env.AWS_ROLE_ARN != '' }}
+        if: ${{ vars.AWS_ROLE_ARN != '' }}
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           role-session-name: github-copilot-agent
           aws-region: eu-central-1
 
       - name: Verify scoped AWS identity
-        if: ${{ env.AWS_ROLE_ARN != '' }}
+        if: ${{ vars.AWS_ROLE_ARN != '' }}
         run: |
           aws sts get-caller-identity
