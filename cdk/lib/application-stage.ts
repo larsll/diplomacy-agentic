@@ -52,7 +52,6 @@ export class AiDiplomacyStage extends Stage {
       framesTable: dataStack.framesTable,
       gamesTable: dataStack.gamesTable,
       harnessArns: agentStack.harnessArns,
-      harnessBridge: agentStack.harnessBridge,
       narratorHarnessArn: agentStack.narratorHarnessArn,
     });
     const webStack = new WebStack(this, "Web", {

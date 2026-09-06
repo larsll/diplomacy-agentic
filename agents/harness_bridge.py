@@ -41,7 +41,8 @@ _MODEL_CATALOG_PATH = Path(__file__).parent.parent / "config" / "model-catalog.j
 # keeps a single confused model from looping indefinitely on one power's turn.
 _MAX_TOOL_CORRECTION_ATTEMPTS = 2
 # Falls back to this when a handler has no config.timing.modelCallTimeoutSeconds to thread
-# through (e.g. the legacy narrator/diary lambda_handler path) - matches the config default.
+# through (e.g. the generic lambda_handler path, only exercised directly by tests today) -
+# matches the config default.
 _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS = 90
 
 
@@ -532,6 +533,103 @@ def builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     raise AssertionError("builds_turn_handler loop exited without returning")
 
 
+def narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+    """Run the narrator's turn end-to-end: invoke, write a NARRATION frame, persist.
+
+    Mirrors the other *_turn_handlers: a timeout or malformed reply is resolved here into a
+    DEGRADED_EVENT frame instead of propagating to Step Functions, and the game's running
+    narrative summary carries forward unchanged on any failure or missing narrate call.
+    """
+    game_id = event["gameId"]
+    phase = event["gameState"]["phase"]
+    timeout_s = event["config"]["timing"]["modelCallTimeoutSeconds"]
+    previous_summary = event.get("previousSummary") or ""
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": [{"text": _render_turn_context({**event, "phase": "narrate"})}]}
+    ]
+
+    try:
+        tool_calls = _invoke_once(
+            harness_arn=event["harnessArn"],
+            game_id=game_id,
+            power="NARRATOR",
+            model_id=event.get("modelId"),
+            messages=messages,
+            timeout_s=timeout_s,
+        )
+    except AgentTimeoutError:
+        return _write_narrator_degraded(game_id, phase, "TIMEOUT", previous_summary)
+    except AgentMalformedOutputError as error:
+        return _write_narrator_degraded(
+            game_id, phase, "MALFORMED_OUTPUT", previous_summary, str(error)
+        )
+
+    narrate_call = next((call for call in tool_calls if call["name"] == "narrate"), None)
+    if narrate_call is None:
+        return {"narrativeSummary": previous_summary}
+    write_frames(
+        game_id,
+        [
+            {
+                "type": "NARRATION",
+                "phase": phase,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "payload": {"bulletin": narrate_call["input"]["bulletin"]},
+            }
+        ],
+    )
+    return {"narrativeSummary": narrate_call["input"]["summary"]}
+
+
+def diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+    """Run one power's diary turn end-to-end: invoke, write a DIARY_ENTRY frame, persist.
+
+    Best-effort like narrator_turn_handler: a missing diary_entry call, timeout, or malformed
+    reply is never fatal - a missed diary entry never blocks the game.
+    """
+    game_id = event["gameId"]
+    power = event["power"]
+    phase = event["gameState"]["phase"]
+    timeout_s = event["config"]["timing"]["modelCallTimeoutSeconds"]
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": [{"text": _render_turn_context({**event, "phase": "diary"})}]}
+    ]
+
+    try:
+        tool_calls = _invoke_once(
+            harness_arn=event["harnessArn"],
+            game_id=game_id,
+            power=power,
+            model_id=event.get("modelId"),
+            messages=messages,
+            timeout_s=timeout_s,
+        )
+    except AgentTimeoutError:
+        return _write_diary_degraded(game_id, power, phase, "TIMEOUT")
+    except AgentMalformedOutputError as error:
+        return _write_diary_degraded(game_id, power, phase, "MALFORMED_OUTPUT", str(error))
+
+    diary_call = next((call for call in tool_calls if call["name"] == "diary_entry"), None)
+    if diary_call is None:
+        return {"written": False}
+    write_frames(
+        game_id,
+        [
+            {
+                "type": "DIARY_ENTRY",
+                "phase": phase,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "payload": {
+                    "power": power,
+                    "summary": diary_call["input"].get("summary", ""),
+                    "plan": diary_call["input"].get("plan", ""),
+                },
+            }
+        ],
+    )
+    return {"written": True}
+
+
 def _uniform_error_results(tool_calls: list[dict[str, Any]], detail: str) -> list[dict[str, Any]]:
     """Build an "error" toolResult for every call in a turn, e.g. when none was submit_orders."""
     return [
@@ -942,6 +1040,69 @@ def _write_builds_degraded(
         ],
     )
     return {"power": power, "orders": []}
+
+
+def _write_narrator_degraded(
+    game_id: str, phase: str, reason: str, previous_summary: str, detail: str = ""
+) -> dict[str, Any]:
+    _log_event(
+        logging.WARNING,
+        "Degrading narrator turn to SKIP",
+        gameId=game_id,
+        phase=phase,
+        reason=reason,
+        detail=detail,
+    )
+    write_frames(
+        game_id,
+        [
+            {
+                "type": "DEGRADED_EVENT",
+                "phase": phase,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "payload": {
+                    "power": "NARRATOR",
+                    "reason": reason,
+                    "fallback": "SKIP",
+                    "stage": "NARRATION",
+                    "detail": detail,
+                },
+            }
+        ],
+    )
+    return {"narrativeSummary": previous_summary}
+
+
+def _write_diary_degraded(
+    game_id: str, power: str, phase: str, reason: str, detail: str = ""
+) -> dict[str, Any]:
+    _log_event(
+        logging.WARNING,
+        "Degrading diary turn to SKIP",
+        gameId=game_id,
+        power=power,
+        phase=phase,
+        reason=reason,
+        detail=detail,
+    )
+    write_frames(
+        game_id,
+        [
+            {
+                "type": "DEGRADED_EVENT",
+                "phase": phase,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "payload": {
+                    "power": power,
+                    "reason": reason,
+                    "fallback": "SKIP",
+                    "stage": "DIARY",
+                    "detail": detail,
+                },
+            }
+        ],
+    )
+    return {"written": False}
 
 
 def _invoke_once(

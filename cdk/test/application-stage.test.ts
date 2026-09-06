@@ -108,13 +108,8 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
     });
     const template = Template.fromStack(stage.applicationStacks[2]);
 
-    template.resourceCountIs("AWS::IAM::Policy", 9);
-    template.resourceCountIs("AWS::Lambda::Function", 1);
-    template.hasResourceProperties("AWS::Lambda::Function", {
-      Handler: "agents.harness_bridge.lambda_handler",
-      Runtime: "python3.14",
-      Timeout: 240,
-    });
+    template.resourceCountIs("AWS::IAM::Policy", 8);
+    template.resourceCountIs("AWS::Lambda::Function", 0);
     template.hasResourceProperties("AWS::IAM::Policy", {
       PolicyDocument: {
         Statement: Match.arrayWith([
@@ -186,16 +181,6 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
             Resource: "*",
           },
         ]),
-      },
-    });
-    template.hasResourceProperties("AWS::IAM::Policy", {
-      PolicyDocument: {
-        Statement: [
-          {
-            Action: ["bedrock-agentcore:InvokeHarness", "bedrock-agentcore:InvokeAgentRuntime"],
-            Effect: "Allow",
-          },
-        ],
       },
     });
   });
@@ -371,6 +356,16 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
         }),
       },
     });
+    orchestrationTemplate.hasResourceProperties("AWS::Lambda::Function", {
+      Handler: "agents.harness_bridge.narrator_turn_handler",
+      Runtime: "python3.14",
+      Timeout: 240,
+    });
+    orchestrationTemplate.hasResourceProperties("AWS::Lambda::Function", {
+      Handler: "agents.harness_bridge.diary_turn_handler",
+      Runtime: "python3.14",
+      Timeout: 240,
+    });
     orchestrationTemplate.hasResourceProperties("AWS::IAM::Policy", {
       PolicyDocument: {
         Statement: Match.arrayWith([
@@ -448,38 +443,40 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
               ".*TIMEOUT.*HOLD.*ORDERS.*MarkOrdersInfraFailureFallback.*MaxConcurrency.*AdjudicateOrders.*",
             ),
             Match.stringLikeRegexp(
-              ".*adjudicate_movement.*orderResults.*WriteResolutionFrames.*InvokeNarratorHarness.*",
+              ".*adjudicate_movement.*orderResults.*WriteResolutionFrames.*InvokeNarratorTurn.*",
             ),
             Match.stringLikeRegexp(
-              ".*RESOLUTION.*gameState\\.orderOutcomes.*BOARD_STATE.*InvokeNarratorHarness.*CheckNarrateCall.*" +
-                "WriteNarratorTimeout.*WriteNarratorMalformed.*",
+              ".*RESOLUTION.*gameState\\.orderOutcomes.*BOARD_STATE.*InvokeNarratorTurn.*UpdateNarrativeSummary.*" +
+                "BedrockThrottlingError.*States.ALL.*WriteNarratorInfraFailure.*",
             ),
             Match.stringLikeRegexp(
-              ".*CheckNarrateCall.*narratorTurn\\.narration.*WriteNarrationFrame.*SkipNarration.*" +
-                "CheckNeedsRetreats.*RETREAT.*SelectRetreatHarnesses.*CheckNeedsAdjustments.*" +
-                "UpdateNarrativeSummary.*narratorTurn\\.narration\\.input\\.summary.*WriteNarrationFrame.*",
+              ".*harnessArn.*",
             ),
             Match.stringLikeRegexp(
-              ".*NARRATION.*narratorTurn\\.narration\\.input\\.bulletin.*WriteNarratorTimeout.*CheckNeedsRetreats.*",
+              ".*gameId.*gameState.*resolution.*previousSummary.*config.*UpdateNarrativeSummary.*" +
+                "narratorTurn\\.narrativeSummary.*CheckNeedsRetreats.*" +
+                "RETREAT.*SelectRetreatHarnesses.*CheckNeedsAdjustments.*WriteNarratorInfraFailure.*",
             ),
             Match.stringLikeRegexp(
-              ".*NARRATOR.*TIMEOUT.*SKIP.*WriteNarratorMalformed.*CheckNeedsRetreats.*",
-            ),
-            Match.stringLikeRegexp(
-              ".*NARRATOR.*MALFORMED_OUTPUT.*SKIP.*CheckNeedsAdjustments.*WINTER-ADJUSTMENT.*" +
+              ".*NARRATOR.*TIMEOUT.*SKIP.*NARRATION.*" +
+                "CheckNeedsAdjustments.*WINTER-ADJUSTMENT.*" +
                 "SelectAdjustmentHarnesses.*MarkMidYear.*WriteRetreatsResolutionFrames.*CheckNeedsAdjustments.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*RESOLUTION.*gameState\\.orderOutcomes.*BOARD_STATE.*AdjudicateRetreats.*",
             ),
             Match.stringLikeRegexp(
               ".*adjudicate_retreats.*retreatResults.*RetreatTurns.*retreatSelection\\.items.*InvokeRetreatTurn.*WriteRetreatsInfraFailure.*",
             ),
             Match.stringLikeRegexp(
-              ".*select_retreat_powers.*DiaryPhase.*AfterDiaryPhase.*harnesses.*InvokeDiaryHarness.*CheckDiaryEntryCall.*",
+              ".*select_retreat_powers.*DiaryPhase.*AfterDiaryPhase.*harnesses.*InvokeDiaryTurn.*" +
+                "BedrockThrottlingError.*States.ALL.*WriteDiaryInfraFailure.*",
             ),
             Match.stringLikeRegexp(
-              ".*CheckDiaryEntryCall.*turn\\.diaryEntry.*SeedDiaryDefaults.*SkipDiaryEntry.*SeedDiaryDefaults.*MergeDiaryEntryInput.*States\\.JsonMerge\\(\\$\\.diaryDefaults, \\$\\.turn\\.diaryEntry\\.input, false\\).*WriteDiaryEntry.*",
+              ".*harnessArn.*gameId.*power.*modelId.*gameState.*config.*WriteDiaryInfraFailure.*",
             ),
             Match.stringLikeRegexp(
-              ".*DIARY_ENTRY.*diaryEntryNormalized\\.merged\\.summary.*diaryEntryNormalized\\.merged\\.plan.*WriteDiaryTimeout.*",
+              ".*TIMEOUT.*SKIP.*DIARY.*",
             ),
             Match.stringLikeRegexp(
               ".*RESOLUTION.*gameState\\.orderOutcomes.*BOARD_STATE.*AdjudicateAdjustments.*WriteAdjustmentsResolutionFrames.*",

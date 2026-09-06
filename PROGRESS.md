@@ -202,3 +202,48 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 - Validation: 312 Python tests, CDK tsc/eslint/prettier/jest all clean. Verified live: created a real
   minimal-config game via the local API server, confirmed status flipped `RUNNING` → `COMPLETED`.
 
+### 2026-09-05 — Consolidated Narrator and Diary into dedicated per-phase Lambdas (matching Negotiation/Orders/Retreats/Builds)
+
+- Narrator and Diary previously never got the "consolidate into one Lambda that invokes the
+  Harness and writes its own frames" treatment applied earlier to Negotiation/Orders/Retreats/
+  Builds — they still ran through the generic `agents.harness_bridge.lambda_handler` Lambda
+  defined in `agent-stack.ts` plus a separate `FrameWriter` Step Functions task, an inconsistency
+  with no remaining functional reason. Added `narrator_turn_handler`/`diary_turn_handler` (+
+  `_write_narrator_degraded`/`_write_diary_degraded`) to `agents/harness_bridge.py` following the
+  existing `*_turn_handler` pattern: invoke once, write the `NARRATION`/`DIARY_ENTRY` frame
+  directly via `write_frames`, and resolve `AgentTimeoutError`/`AgentMalformedOutputError` into a
+  `DEGRADED_EVENT` frame internally (`fallback: "SKIP"`) rather than surfacing them to Step
+  Functions — a missed narration/diary entry never blocks the game. Removed the now-fully-unused
+  `HarnessBridge` Lambda (+ layer, log group, IAM policy) from `cdk/lib/agent-stack.ts`; added
+  `NarratorTurn`/`DiaryTurn` Lambda definitions to `cdk/lib/orchestration-stack.ts` (narrator
+  scoped to `narratorHarnessArn` only, diary scoped to all seven national harness ARNs) and
+  replaced the old multi-state Narrator/Diary state-machine sections (`InvokeNarratorHarness` →
+  `CheckNarrateCall` → `WriteNarrationFrame`/`SkipNarration` etc.) with single `LambdaInvoke` tasks
+  plus a generic `States.ALL` catch, matching the other four phases. The old generic
+  `lambda_handler` function itself was intentionally left unchanged/still exported — it remains
+  exercised by pre-existing generic-dispatch tests in `agents/tests/test_adapters.py` and is no
+  longer wired to any deployed Lambda.
+- Updated `cdk/test/application-stage.test.ts`: removed assertions for the deleted `HarnessBridge`
+  Lambda/IAM policy (IAM::Policy count 9→8, Lambda::Function count 1→0 for the Agent stack), added
+  assertions for the new `NarratorTurn`/`DiaryTurn` Lambdas, and rewrote the `DefinitionString`
+  `Match.arrayWith` regex sequence for the new state names/shapes — the trickiest part was that
+  `Match.stringLikeRegexp` only matches within a single `Fn::Join` string *chunk* (split wherever
+  a CFN intrinsic like `Fn::ImportValue`/`Fn::GetAtt` is interpolated), so a literal ARN reference
+  (`harnessArn: props.narratorHarnessArn`, used only by Narrator) splits the JSON differently than
+  a `"harnessArn.$": "$.harnessArn"` JSONPath reference (used by Diary and everything else) — a
+  regex spanning text that's actually on both sides of an interpolated value silently fails to
+  match with a "closest match" diff that looks identical. Added 10 new pytest tests (success,
+  no-tool-call, TIMEOUT, MALFORMED_OUTPUT paths for both handlers) to `agents/tests/test_adapters.py`.
+- Also discovered and cleaned up an unrelated environment issue: `/tmp` (a separate 16G tmpfs) was
+  completely full of ~150 leftover `cdk.out*` asset-staging directories from prior `cdk synth`/test
+  runs, causing `ENOSPC` failures during `npm test`'s Docker image asset staging for the Engine
+  Lambda; `rm -rf /tmp/cdk.out*` resolved it (safe/reversible, not a code fix).
+- Validation: `pytest agents/tests/test_adapters.py -q` (44 passed) and
+  `pytest engine/ agents/ api/ config/ orchestration/ -q` (325 passed); `ruff check`/`mypy` clean on
+  touched Python files; `npx tsc --noEmit`/`npm run lint` clean in `cdk/`; full `npm test` in
+  `cdk/` — 14/16 passed, the only 2 failures (`provisions managed Harness execution with private
+  AgentCore Memory`, dev+demo) are a pre-existing, unrelated `ApiFormat` catalog/fixture drift for
+  `nvidia.nemotron-super-3-120b` confirmed via `git stash` to fail identically on unmodified `main`
+  — out of scope for this change. `npx cdk synth --quiet dev/Orchestration` succeeds.
+
+

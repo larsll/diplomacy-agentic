@@ -17,7 +17,6 @@ export interface OrchestrationStackProps extends StageStackProps {
   readonly framesTable: dynamodb.ITable;
   readonly gamesTable: dynamodb.ITable;
   readonly harnessArns: Readonly<Record<string, string>>;
-  readonly harnessBridge: lambda.IFunction;
   readonly narratorHarnessArn: string;
 }
 
@@ -198,6 +197,76 @@ export class OrchestrationStack extends StageStack {
       }),
     );
     props.engineFunction.grantInvoke(buildsTurn);
+    const narratorTurn = new lambda.Function(this, "NarratorTurn", {
+      runtime: lambda.Runtime.PYTHON_3_14,
+      handler: "agents.harness_bridge.narrator_turn_handler",
+      code: lambda.Code.fromAsset(`${__dirname}/../..`, {
+        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
+      }),
+      // Same pinned-boto3 layer as HarnessBridge/NegotiationTurn - the preinstalled runtime
+      // boto3/botocore predates InvokeHarness's additionalParams/apiFormat fields.
+      layers: [
+        (props.bundlePythonDependencies ?? true)
+          ? new PythonLayerVersion(this, "NarratorTurnDependencies", {
+              entry: join(__dirname, "../../agents/layer"),
+              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
+            })
+          : new lambda.LayerVersion(this, "NarratorTurnDependencies", {
+              code: lambda.Code.fromAsset(join(__dirname, "../../agents/layer")),
+              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
+            }),
+      ],
+      timeout: Duration.seconds(240),
+      environment: {
+        FRAMES_TABLE_NAME: props.framesTable.tableName,
+        GAMES_TABLE_NAME: props.gamesTable.tableName,
+      },
+      logGroup: new logs.LogGroup(this, "NarratorTurnLogs", {
+        retention: logs.RetentionDays.ONE_WEEK,
+      }),
+    });
+    props.framesTable.grant(narratorTurn, "dynamodb:BatchWriteItem");
+    props.gamesTable.grant(narratorTurn, "dynamodb:UpdateItem");
+    narratorTurn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["bedrock-agentcore:InvokeHarness", "bedrock-agentcore:InvokeAgentRuntime"],
+        resources: [props.narratorHarnessArn],
+      }),
+    );
+    const diaryTurn = new lambda.Function(this, "DiaryTurn", {
+      runtime: lambda.Runtime.PYTHON_3_14,
+      handler: "agents.harness_bridge.diary_turn_handler",
+      code: lambda.Code.fromAsset(`${__dirname}/../..`, {
+        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
+      }),
+      layers: [
+        (props.bundlePythonDependencies ?? true)
+          ? new PythonLayerVersion(this, "DiaryTurnDependencies", {
+              entry: join(__dirname, "../../agents/layer"),
+              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
+            })
+          : new lambda.LayerVersion(this, "DiaryTurnDependencies", {
+              code: lambda.Code.fromAsset(join(__dirname, "../../agents/layer")),
+              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
+            }),
+      ],
+      timeout: Duration.seconds(240),
+      environment: {
+        FRAMES_TABLE_NAME: props.framesTable.tableName,
+        GAMES_TABLE_NAME: props.gamesTable.tableName,
+      },
+      logGroup: new logs.LogGroup(this, "DiaryTurnLogs", {
+        retention: logs.RetentionDays.ONE_WEEK,
+      }),
+    });
+    props.framesTable.grant(diaryTurn, "dynamodb:BatchWriteItem");
+    props.gamesTable.grant(diaryTurn, "dynamodb:UpdateItem");
+    diaryTurn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["bedrock-agentcore:InvokeHarness", "bedrock-agentcore:InvokeAgentRuntime"],
+        resources: [...Object.values(props.harnessArns)],
+      }),
+    );
     const writeInitialBoardState = new sfnTasks.LambdaInvoke(this, "WriteInitialBoardState", {
       lambdaFunction: frameWriter,
       payload: sfn.TaskInput.fromObject({
@@ -449,80 +518,55 @@ export class OrchestrationStack extends StageStack {
       payloadResponseOnly: true,
       resultPath: sfn.JsonPath.DISCARD,
     });
-    const invokeNarratorHarness = new sfnTasks.LambdaInvoke(this, "InvokeNarratorHarness", {
-      lambdaFunction: props.harnessBridge,
+    const invokeNarratorTurn = new sfnTasks.LambdaInvoke(this, "InvokeNarratorTurn", {
+      lambdaFunction: narratorTurn,
       payload: sfn.TaskInput.fromObject({
         harnessArn: props.narratorHarnessArn,
-        power: "NARRATOR",
         "gameId.$": "$.gameId",
         "gameState.$": "$.gameState",
         "resolution.$": "$.gameState.orderOutcomes",
         "previousSummary.$": "$.narrativeSummary",
-        phase: "narrate",
+        "config.$": "$.config",
       }),
       payloadResponseOnly: true,
       resultPath: "$.narratorTurn",
-      taskTimeout: sfn.Timeout.at("$.config.timing.modelCallTimeoutSeconds"),
+      taskTimeout: sfn.Timeout.duration(Duration.seconds(260)),
     });
-    const hasNarrateCall = sfn.Condition.isPresent("$.narratorTurn.narration");
-    const writeNarrationFrame = new sfnTasks.LambdaInvoke(this, "WriteNarrationFrame", {
+    invokeNarratorTurn.addRetry({
+      errors: ["BedrockThrottlingError"],
+      interval: Duration.seconds(2),
+      backoffRate: 2,
+      maxAttempts: 4,
+    });
+    const writeNarratorInfraFailure = new sfnTasks.LambdaInvoke(this, "WriteNarratorInfraFailure", {
       lambdaFunction: frameWriter,
       payload: sfn.TaskInput.fromObject({
         "gameId.$": "$.gameId",
         frame: {
-          type: "NARRATION",
+          type: "DEGRADED_EVENT",
           "phase.$": "$.gameState.phase",
           "timestamp.$": "$$.State.EnteredTime",
-          payload: { "bulletin.$": "$.narratorTurn.narration.input.bulletin" },
+          payload: {
+            power: "NARRATOR",
+            reason: "TIMEOUT",
+            fallback: "SKIP",
+            stage: "NARRATION",
+            "detail.$": "$.error.Cause",
+          },
         },
       }),
       payloadResponseOnly: true,
       resultPath: sfn.JsonPath.DISCARD,
     });
+    invokeNarratorTurn.addCatch(writeNarratorInfraFailure, {
+      errors: ["States.ALL"],
+      resultPath: "$.error",
+    });
     const updateNarrativeSummary = new sfn.Pass(this, "UpdateNarrativeSummary", {
-      inputPath: "$.narratorTurn.narration.input.summary",
+      inputPath: "$.narratorTurn.narrativeSummary",
       resultPath: "$.narrativeSummary",
     });
-    const skipNarration = new sfn.Pass(this, "SkipNarration");
-    const checkNarrateCall = new sfn.Choice(this, "CheckNarrateCall")
-      .when(hasNarrateCall, writeNarrationFrame)
-      .otherwise(skipNarration);
-    writeNarrationFrame.next(updateNarrativeSummary);
-    const degradedNarratorFrameWriter = (id: string, reason: string): sfnTasks.LambdaInvoke =>
-      new sfnTasks.LambdaInvoke(this, id, {
-        lambdaFunction: frameWriter,
-        payload: sfn.TaskInput.fromObject({
-          "gameId.$": "$.gameId",
-          frame: {
-            type: "DEGRADED_EVENT",
-            "phase.$": "$.gameState.phase",
-            "timestamp.$": "$$.State.EnteredTime",
-            payload: {
-              power: "NARRATOR",
-              reason,
-              fallback: "SKIP",
-              stage: "NARRATION",
-              "detail.$": "$.error.Cause",
-            },
-          },
-        }),
-        payloadResponseOnly: true,
-        resultPath: sfn.JsonPath.DISCARD,
-      });
-    const writeNarratorTimeout = degradedNarratorFrameWriter("WriteNarratorTimeout", "TIMEOUT");
-    const writeNarratorMalformed = degradedNarratorFrameWriter(
-      "WriteNarratorMalformed",
-      "MALFORMED_OUTPUT",
-    );
-    invokeNarratorHarness.addCatch(writeNarratorTimeout, {
-      errors: ["States.Timeout", "Sandbox.Timedout", "AgentTimeoutError"],
-      resultPath: "$.error",
-    });
-    invokeNarratorHarness.addCatch(writeNarratorMalformed, {
-      errors: ["AgentMalformedOutputError"],
-      resultPath: "$.error",
-    });
-    invokeNarratorHarness.next(checkNarrateCall);
+    invokeNarratorTurn.next(updateNarrativeSummary);
     const diaryPhase = new sfn.Map(this, "DiaryPhase", {
       itemsPath: "$.harnesses",
       itemSelector: {
@@ -536,86 +580,50 @@ export class OrchestrationStack extends StageStack {
       maxConcurrency: 7,
       resultPath: "$.diaryResults",
     });
-    const invokeDiaryHarness = new sfnTasks.LambdaInvoke(this, "InvokeDiaryHarness", {
-      lambdaFunction: props.harnessBridge,
+    const invokeDiaryTurn = new sfnTasks.LambdaInvoke(this, "InvokeDiaryTurn", {
+      lambdaFunction: diaryTurn,
       payload: sfn.TaskInput.fromObject({
         "harnessArn.$": "$.harnessArn",
         "gameId.$": "$.gameId",
         "power.$": "$.power",
         "modelId.$": "$.modelId",
         "gameState.$": "$.gameState",
-        phase: "diary",
+        "config.$": "$.config",
       }),
       payloadResponseOnly: true,
-      resultPath: "$.turn",
-      taskTimeout: sfn.Timeout.at("$.config.timing.modelCallTimeoutSeconds"),
+      taskTimeout: sfn.Timeout.duration(Duration.seconds(260)),
     });
-    const hasDiaryEntryCall = sfn.Condition.isPresent("$.turn.diaryEntry");
-    const seedDiaryDefaults = new sfn.Pass(this, "SeedDiaryDefaults", {
-      result: sfn.Result.fromObject({ summary: "", plan: "" }),
-      resultPath: "$.diaryDefaults",
+    invokeDiaryTurn.addRetry({
+      errors: ["BedrockThrottlingError"],
+      interval: Duration.seconds(2),
+      backoffRate: 2,
+      maxAttempts: 4,
     });
-    const mergeDiaryEntryInput = new sfn.Pass(this, "MergeDiaryEntryInput", {
-      parameters: {
-        "merged.$": "States.JsonMerge($.diaryDefaults, $.turn.diaryEntry.input, false)",
-      },
-      resultPath: "$.diaryEntryNormalized",
-    });
-    const writeDiaryEntry = new sfnTasks.LambdaInvoke(this, "WriteDiaryEntry", {
+    const writeDiaryInfraFailure = new sfnTasks.LambdaInvoke(this, "WriteDiaryInfraFailure", {
       lambdaFunction: frameWriter,
       payload: sfn.TaskInput.fromObject({
         "gameId.$": "$.gameId",
         frame: {
-          type: "DIARY_ENTRY",
+          type: "DEGRADED_EVENT",
           "phase.$": "$.gameState.phase",
           "timestamp.$": "$$.State.EnteredTime",
           payload: {
             "power.$": "$.power",
-            "summary.$": "$.diaryEntryNormalized.merged.summary",
-            "plan.$": "$.diaryEntryNormalized.merged.plan",
+            reason: "TIMEOUT",
+            fallback: "SKIP",
+            stage: "DIARY",
+            "detail.$": "$.error.Cause",
           },
         },
       }),
       payloadResponseOnly: true,
       resultPath: sfn.JsonPath.DISCARD,
     });
-    const degradedDiaryFrameWriter = (id: string, reason: string): sfnTasks.LambdaInvoke =>
-      new sfnTasks.LambdaInvoke(this, id, {
-        lambdaFunction: frameWriter,
-        payload: sfn.TaskInput.fromObject({
-          "gameId.$": "$.gameId",
-          frame: {
-            type: "DEGRADED_EVENT",
-            "phase.$": "$.gameState.phase",
-            "timestamp.$": "$$.State.EnteredTime",
-            payload: {
-              "power.$": "$.power",
-              reason,
-              fallback: "SKIP",
-              stage: "DIARY",
-              "detail.$": "$.error.Cause",
-            },
-          },
-        }),
-        payloadResponseOnly: true,
-        resultPath: sfn.JsonPath.DISCARD,
-      });
-    const writeDiaryTimeout = degradedDiaryFrameWriter("WriteDiaryTimeout", "TIMEOUT");
-    const writeDiaryMalformed = degradedDiaryFrameWriter("WriteDiaryMalformed", "MALFORMED_OUTPUT");
-    invokeDiaryHarness.addCatch(writeDiaryTimeout, {
-      errors: ["States.Timeout", "Sandbox.Timedout", "AgentTimeoutError"],
+    invokeDiaryTurn.addCatch(writeDiaryInfraFailure, {
+      errors: ["States.ALL"],
       resultPath: "$.error",
     });
-    invokeDiaryHarness.addCatch(writeDiaryMalformed, {
-      errors: ["AgentMalformedOutputError"],
-      resultPath: "$.error",
-    });
-    const skipDiaryEntry = new sfn.Pass(this, "SkipDiaryEntry");
-    const checkDiaryEntryCall = new sfn.Choice(this, "CheckDiaryEntryCall")
-      .when(hasDiaryEntryCall, seedDiaryDefaults)
-      .otherwise(skipDiaryEntry);
-    seedDiaryDefaults.next(mergeDiaryEntryInput).next(writeDiaryEntry);
-    diaryPhase.itemProcessor(invokeDiaryHarness.next(checkDiaryEntryCall));
+    diaryPhase.itemProcessor(invokeDiaryTurn);
 
     // --- Season loop: retreats, then winter builds, then diary + win-condition check ---
     const checkNeedsAdjustments = new sfn.Choice(this, "CheckNeedsAdjustments");
@@ -976,15 +984,13 @@ export class OrchestrationStack extends StageStack {
     diaryPhase.next(afterDiaryPhase);
 
     updateNarrativeSummary.next(checkNeedsRetreats);
-    skipNarration.next(checkNeedsRetreats);
-    writeNarratorTimeout.next(checkNeedsRetreats);
-    writeNarratorMalformed.next(checkNeedsRetreats);
+    writeNarratorInfraFailure.next(checkNeedsRetreats);
 
     finishNegotiation
       .next(ordersPhase)
       .next(adjudicateOrders)
       .next(writeResolutionFrames)
-      .next(invokeNarratorHarness);
+      .next(invokeNarratorTurn);
 
     const executionLogGroup = new logs.LogGroup(this, "GameStateMachineLogs", {
       // Explicit, name-pattern-matching name so the developer IAM policy can scope

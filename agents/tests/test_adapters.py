@@ -2,12 +2,14 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ReadTimeoutError
 
 from agents.adapter_types import AgentMalformedOutputError, BedrockThrottlingError
 from agents.harness_bridge import (
     _render_turn_context,
     builds_turn_handler,
+    diary_turn_handler,
+    narrator_turn_handler,
     negotiation_turn_handler,
     orders_turn_handler,
     retreats_turn_handler,
@@ -1164,6 +1166,246 @@ def test_builds_turn_handler_retries_when_model_writes_tool_call_as_text(
     ]
     frames = write_frames_mock.call_args.args[1]
     assert frames[0]["type"] == "ORDER_SUBMITTED"
+
+
+def test_narrator_turn_handler_writes_narration_frame_on_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": _tool_use_stream(
+            "tool-1", "narrate", '{"bulletin":"Fleets clash in the Channel.","summary":"Turmoil."}'
+        )
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = narrator_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/narrator",
+            "gameId": "game-123",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "resolution": {},
+            "previousSummary": "Peace reigned.",
+            "config": {"timing": {"modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"narrativeSummary": "Turmoil."}
+    frame = write_frames_mock.call_args.args[1][0]
+    assert frame["type"] == "NARRATION"
+    assert frame["payload"]["bulletin"] == "Fleets clash in the Channel."
+
+
+def test_narrator_turn_handler_keeps_previous_summary_when_no_narrate_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": _tool_use_stream("tool-1", "diary_entry", "{}")
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = narrator_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/narrator",
+            "gameId": "game-123",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "resolution": {},
+            "previousSummary": "Peace reigned.",
+            "config": {"timing": {"modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"narrativeSummary": "Peace reigned."}
+    write_frames_mock.assert_not_called()
+
+
+def test_narrator_turn_handler_degrades_on_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = ReadTimeoutError(
+        endpoint_url="https://example.test"
+    )
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = narrator_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/narrator",
+            "gameId": "game-123",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "resolution": {},
+            "previousSummary": "Peace reigned.",
+            "config": {"timing": {"modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"narrativeSummary": "Peace reigned."}
+    frame = write_frames_mock.call_args.args[1][0]
+    assert frame["type"] == "DEGRADED_EVENT"
+    assert frame["payload"]["power"] == "NARRATOR"
+    assert frame["payload"]["reason"] == "TIMEOUT"
+    assert frame["payload"]["fallback"] == "SKIP"
+    assert frame["payload"]["stage"] == "NARRATION"
+
+
+def test_narrator_turn_handler_degrades_on_malformed_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": [
+            {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "no tool call"}}}
+        ]
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = narrator_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/narrator",
+            "gameId": "game-123",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "resolution": {},
+            "previousSummary": "Peace reigned.",
+            "config": {"timing": {"modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"narrativeSummary": "Peace reigned."}
+    frame = write_frames_mock.call_args.args[1][0]
+    assert frame["type"] == "DEGRADED_EVENT"
+    assert frame["payload"]["reason"] == "MALFORMED_OUTPUT"
+    assert "no tool call" in frame["payload"]["detail"]
+
+
+def test_diary_turn_handler_writes_diary_entry_frame_on_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": _tool_use_stream(
+            "tool-1", "diary_entry", '{"summary":"Held the line.","plan":"Push east next."}'
+        )
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = diary_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"written": True}
+    frame = write_frames_mock.call_args.args[1][0]
+    assert frame["type"] == "DIARY_ENTRY"
+    assert frame["payload"] == {
+        "power": "FRANCE",
+        "summary": "Held the line.",
+        "plan": "Push east next.",
+    }
+
+
+def test_diary_turn_handler_returns_unwritten_when_no_diary_entry_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": _tool_use_stream("tool-1", "narrate", "{}")
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = diary_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"written": False}
+    write_frames_mock.assert_not_called()
+
+
+def test_diary_turn_handler_degrades_on_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = ReadTimeoutError(
+        endpoint_url="https://example.test"
+    )
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = diary_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"written": False}
+    frame = write_frames_mock.call_args.args[1][0]
+    assert frame["type"] == "DEGRADED_EVENT"
+    assert frame["payload"]["power"] == "FRANCE"
+    assert frame["payload"]["reason"] == "TIMEOUT"
+    assert frame["payload"]["fallback"] == "SKIP"
+    assert frame["payload"]["stage"] == "DIARY"
+
+
+def test_diary_turn_handler_degrades_on_malformed_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": [
+            {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "no tool call"}}}
+        ]
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = diary_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"written": False}
+    frame = write_frames_mock.call_args.args[1][0]
+    assert frame["type"] == "DEGRADED_EVENT"
+    assert frame["payload"]["reason"] == "MALFORMED_OUTPUT"
+    assert "no tool call" in frame["payload"]["detail"]
 
 
 def test_orders_turn_handler_replays_last_toolUse_turn_on_illegal_order_retry(

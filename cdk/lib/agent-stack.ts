@@ -1,12 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 
-import { CfnResource, Duration, Stack } from "aws-cdk-lib";
+import { CfnResource, Stack } from "aws-cdk-lib";
 import * as iam from "aws-cdk-lib/aws-iam";
-import * as lambda from "aws-cdk-lib/aws-lambda";
-import * as logs from "aws-cdk-lib/aws-logs";
-import { PythonLayerVersion } from "@aws-cdk/aws-lambda-python-alpha";
 import { Construct } from "constructs";
 
 import { StageStack, StageStackProps } from "./stage-stack";
@@ -46,7 +42,6 @@ const NARRATOR_MODEL_ID = "eu.amazon.nova-pro-v1:0";
 export class AgentStack extends StageStack {
   public readonly harnessArns: Record<string, string> = {};
   public readonly harnessModelIds: Record<string, string> = {};
-  public readonly harnessBridge: lambda.Function;
   public readonly narratorHarnessArn: string;
 
   public constructor(scope: Construct, id: string, props: AgentStackProps) {
@@ -365,45 +360,5 @@ export class AgentStack extends StageStack {
     narratorHarness.addResourceDependency(memory);
     this.narratorHarnessArn = narratorHarness.getAtt("Arn").toString();
     harnessResources.push(narratorHarness);
-
-    this.harnessBridge = new lambda.Function(this, "HarnessBridge", {
-      runtime: lambda.Runtime.PYTHON_3_14,
-      handler: "agents.harness_bridge.lambda_handler",
-      code: lambda.Code.fromAsset(`${__dirname}/../..`, {
-        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
-      }),
-      // The Lambda runtime's preinstalled boto3/botocore predates InvokeHarness's
-      // additionalParams/apiFormat fields (used to enable model thinking); pin a layer with a
-      // known-good version instead of relying on the runtime default.
-      layers: [
-        (props.bundlePythonDependencies ?? true)
-          ? new PythonLayerVersion(this, "HarnessBridgeDependencies", {
-              entry: join(__dirname, "../../agents/layer"),
-              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
-            })
-          : new lambda.LayerVersion(this, "HarnessBridgeDependencies", {
-              code: lambda.Code.fromAsset(join(__dirname, "../../agents/layer")),
-              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
-            }),
-      ],
-      // Matches NegotiationTurn's (orchestration-stack.ts) timeout - must exceed the largest
-      // configurable modelCallTimeoutSeconds, or Lambda kills the invocation before that HTTP
-      // read-timeout ever gets a chance to fire.
-      timeout: Duration.seconds(240),
-      // Explicit LogGroup (not the Lambda service's implicit one) so it inherits the stack's
-      // "Application" tag and the developer IAM policy's tag-conditioned logs:* grant applies.
-      logGroup: new logs.LogGroup(this, "HarnessBridgeLogs", {
-        retention: logs.RetentionDays.ONE_WEEK,
-      }),
-    });
-    this.harnessBridge.addToRolePolicy(
-      new iam.PolicyStatement({
-        actions: ["bedrock-agentcore:InvokeHarness", "bedrock-agentcore:InvokeAgentRuntime"],
-        resources: [...Object.values(this.harnessArns), this.narratorHarnessArn],
-      }),
-    );
-    for (const harness of harnessResources) {
-      this.harnessBridge.node.addDependency(harness);
-    }
   }
 }
