@@ -24,9 +24,9 @@ npm install -g aws-cdk@^2.1139.0
 # Locally, docs/iam/setup-agentic-developer.sh writes the scoped ai-diplomacy profile into
 # ~/.aws-ai-diplomacy, which devcontainer.json bind-mounts to ~/.aws. That host directory
 # doesn't exist in Codespaces, so build the same base-user + assumed-role profile pair from
-# Codespaces secrets instead (repo Settings > Secrets and variables > Codespaces:
-# AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ROLE_ARN). No-op if those secrets aren't
-# configured or the profile already exists (e.g. from the bind mount). See docs/iam/README.md.
+# Codespaces secrets/variables instead (repo Settings > Secrets and variables > Codespaces:
+# AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY secrets, AWS_ROLE_ARN variable). No-op if those
+# aren't configured or the profile already exists (e.g. from the bind mount). See docs/iam/README.md.
 AWS_CREDENTIALS_FILE="${HOME}/.aws/credentials"
 AWS_CONFIG_FILE_PATH="${HOME}/.aws/config"
 if [ -n "${CODESPACES:-}" ] && [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:-}" ] \

@@ -40,13 +40,18 @@ jobs:
         run: npm install
 
       # Optional: scoped read/diagnostic AWS access (docs/iam/README.md), configured via
-      # repository or Copilot environment secrets. Skipped entirely when AWS_ROLE_ARN isn't
-      # set. The agent must never use this to run cdk deploy or other mutating commands.
+      # repository/Copilot AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY secrets and an AWS_ROLE_ARN
+      # variable (not a secret - it's not sensitive, and vars can be used directly in if:).
+      # Skipped entirely when AWS_ROLE_ARN isn't set. The agent must never use this to run
+      # cdk deploy or other mutating commands.
       - name: Configure scoped AWS credentials (optional)
-        if: ${{ secrets.AWS_ROLE_ARN != '' }}
+        if: ${{ vars.AWS_ROLE_ARN != '' }}
         uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: eu-central-1
+          # The AiDiplomacy-AgenticDeveloper user's assume-role policy only grants sts:AssumeRole,
+          # not sts:TagSession, so session tagging (this action's default) must be disabled.
+          role-skip-session-tagging: true
