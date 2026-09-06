@@ -1,52 +1,59 @@
 name: Copilot Setup Steps
 
-# Prepares the environment the async Copilot coding agent runs in. Must stay named
-# copilot-setup-steps.yml with a job id of copilot-setup-steps for the agent to pick it up.
-# workflow_dispatch lets a human run/validate it manually the same way the agent does.
+# This file must remain named:
+# .github/workflows/copilot-setup-steps.yml
+#
+# The job must remain named:
+# copilot-setup-steps
+
 on:
   workflow_dispatch:
   push:
-    paths:
-      - .github/workflows/copilot-setup-steps.yml
-  pull_request:
     paths:
       - .github/workflows/copilot-setup-steps.yml
 
 jobs:
   copilot-setup-steps:
     runs-on: ubuntu-latest
+
     permissions:
       contents: read
       id-token: write
-    steps:
-      - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.14"
 
-      - uses: actions/setup-node@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
         with:
-          node-version: lts/*
+          node-version: "lts/*"
 
       - name: Install Python dependencies
         run: |
           python -m venv .venv
           source .venv/bin/activate
-          pip install --upgrade pip
-          pip install -r requirements-dev.txt
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
 
       - name: Install CDK dependencies
         working-directory: cdk
         run: npm install
 
-      # Optional: scoped read/diagnostic AWS access (docs/iam/README.md), via GitHub's OIDC
-      # identity provider (no long-lived AWS keys or secrets involved). Skipped entirely when
-      # AWS_ROLE_ARN isn't set. The agent must never use this to run cdk deploy or other
-      # mutating commands.
-      - name: Configure scoped AWS credentials (optional)
-        if: ${{ vars.AWS_ROLE_ARN != '' }}
+      - name: Configure scoped AWS credentials
+        if: ${{ env.AWS_ROLE_ARN != '' }}
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          role-session-name: github-copilot-agent
           aws-region: eu-central-1
+
+      - name: Verify scoped AWS identity
+        if: ${{ env.AWS_ROLE_ARN != '' }}
+        run: |
+          aws sts get-caller-identity
