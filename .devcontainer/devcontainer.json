@@ -15,19 +15,14 @@
     },
     "ghcr.io/devcontainers/features/github-cli:1.1.2": {}
   },
-  "postCreateCommand": "bash .devcontainer/post-create.sh",
   "mounts": [
-    // A dedicated host directory, NOT your real ~/.aws: the container should only ever be
-    // able to see the scoped AgenticDeveloper profile (docs/iam/), never personal/admin
-    // credentials or other projects' profiles that live in your global ~/.aws.
-    "source=${localEnv:HOME}/.aws-ai-diplomacy,target=/home/${localEnv:USER:vscode}/.aws,type=bind,consistency=cached",
     // Named volume (not a host bind mount) so bash history survives container rebuilds.
     "source=ai-diplomacy-bashhistory,target=/commandhistory,type=volume"
   ],
   "remoteEnv": {
     "PATH": "${containerWorkspaceFolder}/.venv/bin:${containerEnv:PATH}",
     // Bypasses VS Code's host-forwarded docker credential helper (broken for Windows
-    // hosts using docker-credential-wincred); see post-create.sh for the matching setup.
+    // hosts using docker-credential-wincred); see Dockerfile for the matching setup.
     "DOCKER_CONFIG": "${containerEnv:HOME}/.docker-devcontainer",
     // Makes the scoped AgenticDeveloper profile (docs/iam/) the default for AWS CLI/SDK
     // and the AWS Toolkit, without needing --profile on every command.
@@ -41,7 +36,6 @@
         "dbaeumer.vscode-eslint",
         "esbenp.prettier-vscode",
         "amazonwebservices.aws-toolkit-vscode",
-        "aws-amplify.aws-cdk-snippets",
         "GitHub.vscode-pull-request-github"
       ],
       "settings": {
