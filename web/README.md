@@ -1,6 +1,7 @@
 # AI Diplomacy — Web SPA
 
-Cloudscape SPA over the API Gateway + Cognito backend described in `PLAN.md` §8–10:
+Cloudscape SPA over the API Gateway + Cognito backend described in
+`docs/architecture/api-and-web.md`:
 New Game, Games (list), Replay (frame-by-frame playback + abort), Scoreboard.
 
 ## Local development

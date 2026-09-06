@@ -1,0 +1,112 @@
+# Step Functions State Machine
+
+**Workflow type: Standard**, not Express — chosen for visual execution history and exactly-once
+semantics, which matter more here than Express's lower per-execution cost given games are
+long-running (many phases, many model calls). Billing is per-state-transition.
+
+Execution input is the fully resolved `GameConfig` (post-merge, post-validation — merging and
+validation happen in the API Lambda, never mid-execution; see
+[../adr/0008-config-merge-once-in-api-layer.md](../adr/0008-config-merge-once-in-api-layer.md)).
+
+High-level flow, one iteration per season/phase:
+
+```
+StartGame (init board via pydip, write initial BOARD_STATE frame)
+  → Loop over phases [1901-SPRING, 1901-FALL, 1902-SPRING, ...] until game-end condition:
+        → NegotiationRounds (Map state, up to $.timing.maxNegotiationRounds):
+          → Round N: Map over 7 powers (concurrent) → load scoped inbox/public press →
+            invoke AgentCore Harness → write MESSAGE frames and return round-local readiness
+          → Choice: all powers signaled ready OR round == maxNegotiationRounds → exit loop;
+            otherwise increment the round and deliver newly received messages
+      → OrdersPhase: Map over 7 powers (concurrent):
+          → invoke AgentCore Harness (submit_orders, forced tool-use)
+          → Validate order against the engine
+          → Choice: valid → accept | invalid → retry (up to $.timing.orderRetryLimit) →
+            still invalid → DEGRADED_EVENT + fallback HOLD
+          → Catch: AgentTimeoutError → DEGRADED_EVENT (reason=TIMEOUT) + fallback HOLD
+      → AdjudicateOrders (pydip Lambda) → write RESOLUTION + BOARD_STATE frames
+      → DiaryPhase: Map over 7 powers (concurrent) → invoke AgentCore Harness (`diary_entry`,
+        best-effort) → write DIARY_ENTRY frames. Timeout/malformed → DEGRADED_EVENT, fallback SKIP
+        (a missed diary entry never blocks the game).
+      → NarrateResolution (see "Narrator agent" below) → write NARRATION frame
+      → RetreatsPhase (if any dislodged units): single decision pass per affected power, no
+        multi-round negotiation by default (`$.timing.negotiateOnRetreatsAndBuilds`) — same
+        retry/degraded handling as OrdersPhase. `RETREAT`/`DISBAND` orders wired via
+        `adjudicate_retreats`/`select_retreat_powers`/`validate_retreat_orders`.
+      → BuildsPhase (Winter): same pattern. `BUILD`/`DISBAND` orders wired via
+        `adjudicate_adjustments`/`select_adjustment_powers`/`validate_adjustment_orders`. Each
+        power's prompt is given `availableBuildLocations` (the specific unoccupied home supply
+        centers it may build at) rather than just a count. If a power has builds available but
+        submits none, a one-time `ConfirmBuildForfeiture` re-ask fires before the forfeiture is
+        accepted, reusing the retry-loop infrastructure via a `buildConfirmed` flag rather than
+        counting against `orderRetryLimit`.
+      → CheckSpend: read running totalSpendUsd from Games table → over $.budget.maxSpendUsd? →
+        BUDGET_STOPPED frame + end execution
+      → CheckWinCondition: a power controls 18+ of 34 supply centers (SOLO_VICTORY), OR only one
+        power still holds any supply centers after eliminations (LAST_POWER_STANDING), OR the
+        configurable max-turn cutoff is reached with no outright winner (TURN_LIMIT — power(s)
+        tied for the most supply centers win; ties are a joint/draw result) → GAME_END frame with
+        `reason`, `winners`, and the full final `standings`. After each Winter Adjustments phase
+        (the only point supply-center ownership changes), `SelectActivePowers` drops any power now
+        holding zero supply centers from every later phase this game and writes an ELIMINATION
+        frame; if that leaves exactly one power, the game ends immediately as
+        `LAST_POWER_STANDING`. `ComputeStandings` ranks all seven original powers regardless of
+        which condition ended the game.
+```
+
+## Recorded decision: chained per-phase executions (not yet implemented)
+
+Live `dev` games showed X-Ray traces reaching several thousand spans per execution — unusable for
+debugging a specific phase, since one Step Functions execution accumulates every state transition
+across every negotiation round, every power, every phase, for the entire game.
+
+The proposed fix is to make each **phase** of a turn its own Step Functions execution, chained via
+a `states:startExecution` task at the end of one phase's execution instead of an in-execution
+`.next()` transition, with `gameState`/`harnesses`/`turnState`/`narrativeSummary` read from and
+written back to the `Games` table's `META` item rather than threaded through execution input.
+Per-power Harnesses and AgentCore Memory/IAM scoping are unaffected either way. **This is a
+recorded decision, not an implemented one** — the state machine still runs as a single execution
+per game today. Revisit via the `orchestration-stack.ts` rewrite, phase-by-phase, so each cut is
+independently jest/synth/smoke-tested.
+
+## Throttling vs. degradation — two different failure classes
+
+- **Throttling** (`ThrottlingException`/HTTP 429 from Bedrock) is infrastructure-level and
+  transient — it says nothing about model quality and must never count toward the
+  compliance/degradation metric. Handled with a native Step Functions `Retry` block on every
+  model-invoking Task state, silent, no `DEGRADED_EVENT` frame.
+- **Model-quality failures** (illegal order, malformed tool call, genuine timeout after throttling
+  retries are exhausted) are the business-level `Catch` → retry-with-correction →
+  `DEGRADED_EVENT` + fallback-to-hold path above. These *do* count toward the compliance metric.
+- The `Retry` block sits closer to the Task state (handles the transient condition first); only an
+  error surviving it reaches the `Catch` that drives degraded-event logic. See
+  [../adr/0009-degraded-and-compliance-are-one-signal.md](../adr/0009-degraded-and-compliance-are-one-signal.md).
+
+## Narrator agent
+
+A single, dedicated `NARRATOR` AgentCore Harness (not per-power, always a fixed cheap model — not
+part of the per-game model comparison) is invoked once after `WriteResolutionFrames` with that
+phase's `orderResults` plus a running `$.narrativeSummary` string threaded through Step Functions
+state (seeded empty at game start). Its forced `narrate` tool returns `{bulletin, summary}`;
+`bulletin` is written as the `NARRATION` frame payload and `summary` replaces
+`$.narrativeSummary` for the next call — a rolling recap without relying on AgentCore Memory for
+continuity. Timeout/malformed call → `DEGRADED_EVENT` (fallback SKIP) and `$.narrativeSummary` is
+left unchanged. Implemented for the movement phase only; not yet extended to retreats/builds
+resolution.
+
+## Implementation notes
+
+- **JSONata** expressions against `$states.input`/`$states.result` for all Choice/Map conditions —
+  keeps timing config genuinely data-driven instead of hardcoded into the ASL.
+- Every model-invoking Task state gets both a `Retry` block (throttling) and a `Catch` for
+  `AgentTimeoutError`/`AgentMalformedOutputError` routing to the degraded-event + hold path, plus a
+  `TimeoutSeconds` from `$.timing.modelCallTimeoutSeconds`.
+- Spend tracking: the Harness-invocation accounting handler writes token usage back to
+  `Games.totalSpendUsd` via atomic `UpdateItem` (`ADD totalSpendUsd :cost`) immediately after each
+  agent turn, using the static pricing table.
+- Frame sequence numbers: an atomic counter item (`GAME#<id>` / `SEQ`) in the `Games` table.
+  Single-frame writes increment by one; multi-message turns reserve a contiguous range with one
+  atomic `UpdateItem ADD` and use `BatchWriteItem` for the frames.
+- **Abort control:** `POST /games/{gameId}/abort` calls `StopExecution`, with a corresponding
+  button in the Cloudscape Replay view, so a misbehaving or runaway game can be killed manually. On
+  abort, a final `ABORTED` frame reflects it was a manual stop, not a natural game end.

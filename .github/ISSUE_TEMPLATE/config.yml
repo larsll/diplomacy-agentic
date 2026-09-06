@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Project plan and preserved decisions
-    url: https://github.com/larsll/diplomacy-agentic/blob/main/PLAN.md
-    about: Read PLAN.md and AGENTS.md before filing infrastructure or design questions.
+  - name: Architecture docs and preserved decisions
+    url: https://github.com/larsll/diplomacy-agentic/blob/main/docs/architecture/README.md
+    about: Read docs/architecture/, docs/adr/, and AGENTS.md before filing infrastructure or design questions.
