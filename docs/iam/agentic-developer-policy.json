@@ -52,7 +52,10 @@
       "Resource": [
         "arn:aws:s3:::aidiplomacy-web-*-sitebucket*",
         "arn:aws:s3:::aidiplomacy-web-*-sitebucket*/*"
-      ]
+      ],
+      "Condition": {
+        "StringEquals": { "s3:ResourceAccount": "ACCOUNT_ID" }
+      }
     },
     {
       "Sid": "WebDistributionInvalidation",

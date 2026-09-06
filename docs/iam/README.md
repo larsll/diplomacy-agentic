@@ -24,7 +24,9 @@ default resource naming isn't consistent across services:
 - **Name-based** where CDK reliably includes the stack name (`AiDiplomacy-*`): CloudFormation
   stacks, the CDK bootstrap roles/asset bucket/asset ECR repo for this app's bootstrap qualifier
   (`aidiplo`), and the web SPA's site bucket (`aidiplomacy-web-*-sitebucket*`, for `make
-  deploy.web`'s `aws s3 sync`).
+  deploy.web`'s `aws s3 sync`) — since S3 bucket names are globally unique across *all* AWS
+  accounts (not just this one), that statement also adds a `s3:ResourceAccount` condition so the
+  name pattern can't match a bucket owned by someone else.
 - **Tag-based** (`aws:ResourceTag/Application = ai-diplomacy`) where it doesn't: DynamoDB tables,
   Lambda functions, CloudWatch Log groups, and the web SPA's CloudFront distribution (for `make
   deploy.web`'s cache invalidation). The tag is applied app-wide in
