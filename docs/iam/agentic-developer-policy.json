@@ -46,6 +46,24 @@
       "Resource": "arn:aws:ecr:eu-central-1:ACCOUNT_ID:repository/cdk-QUALIFIER-container-assets-*"
     },
     {
+      "Sid": "WebSiteBucketAccess",
+      "Effect": "Allow",
+      "Action": "s3:*",
+      "Resource": [
+        "arn:aws:s3:::aidiplomacy-web-*-sitebucket*",
+        "arn:aws:s3:::aidiplomacy-web-*-sitebucket*/*"
+      ]
+    },
+    {
+      "Sid": "WebDistributionInvalidation",
+      "Effect": "Allow",
+      "Action": ["cloudfront:CreateInvalidation", "cloudfront:GetInvalidation"],
+      "Resource": "arn:aws:cloudfront::ACCOUNT_ID:distribution/*",
+      "Condition": {
+        "StringEquals": { "aws:ResourceTag/Application": "ai-diplomacy" }
+      }
+    },
+    {
       "Sid": "EcrAuthTokenAccountWideByAwsDesign",
       "Effect": "Allow",
       "Action": "ecr:GetAuthorizationToken",

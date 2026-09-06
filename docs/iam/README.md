@@ -23,9 +23,11 @@ default resource naming isn't consistent across services:
 
 - **Name-based** where CDK reliably includes the stack name (`AiDiplomacy-*`): CloudFormation
   stacks, the CDK bootstrap roles/asset bucket/asset ECR repo for this app's bootstrap qualifier
-  (`aidiplo`).
+  (`aidiplo`), and the web SPA's site bucket (`aidiplomacy-web-*-sitebucket*`, for `make
+  deploy.web`'s `aws s3 sync`).
 - **Tag-based** (`aws:ResourceTag/Application = ai-diplomacy`) where it doesn't: DynamoDB tables,
-  Lambda functions, and CloudWatch Log groups. The tag is applied app-wide in
+  Lambda functions, CloudWatch Log groups, and the web SPA's CloudFront distribution (for `make
+  deploy.web`'s cache invalidation). The tag is applied app-wide in
   [ai-diplomacy.ts](../../cdk/bin/ai-diplomacy.ts) via `Tags.of(app).add(...)`.
 
 The game's Step Functions state machine ([orchestration-stack.ts](../../cdk/lib/orchestration-stack.ts))

@@ -5,6 +5,14 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 ## Milestone history (compressed)
 
 - **2026-09-05**: Fixed the mypy failure caused by generated CDK `asset.*` files in `cdk/cdk.out/`; excluded that synth output from the Python type scan so `mypy .` checks only source files. Validation: `pytest -q` passes (309 tests); `mypy .` passes after the exclusion.
+- **2026-09-06**: `make deploy.web` failed with `AccessDenied` on `s3:ListBucket` (site bucket) and
+  `cloudfront:CreateInvalidation` under the `AiDiplomacy-AgenticDeveloper` sandbox role — expected,
+  since that role was scoped only for `cdk deploy`/diagnostics, not the web SPA's own bucket/
+  distribution. Added `WebSiteBucketAccess` (name-scoped, `aidiplomacy-web-*-sitebucket*`) and
+  `WebDistributionInvalidation` (tag-scoped, `Application=ai-diplomacy`) statements to
+  `docs/iam/agentic-developer-policy.json`; documented in `docs/iam/README.md`. Needs a manual
+  re-run of `docs/iam/setup-agentic-developer.sh` by the user (IAM changes are never applied by
+  the agent itself) before `make deploy.web` will work under that role.
 - **2026-09-06**: `make deploy`/`make destroy` (`cdk deploy --all`/`cdk destroy --all`) failed with
   `"No stack found in the main cloud assembly."` because this app's stacks are nested inside a
   `Stage` (`AiDiplomacyStage`), not directly under the `App`, and `--all` only matches direct-child
