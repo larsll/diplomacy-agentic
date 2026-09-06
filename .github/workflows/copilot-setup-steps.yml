@@ -52,3 +52,6 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: eu-central-1
+          # The AiDiplomacy-AgenticDeveloper user's assume-role policy only grants sts:AssumeRole,
+          # not sts:TagSession, so session tagging (this action's default) must be disabled.
+          role-skip-session-tagging: true
