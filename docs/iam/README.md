@@ -125,7 +125,17 @@ different way: as secrets, using the access key created above.
    those secrets on first Codespace creation; `.github/workflows/copilot-setup-steps.yml` assumes
    the role directly via `aws-actions/configure-aws-credentials` for the coding agent. Both are
    no-ops if the secrets aren't configured.
+4. The coding agent's own AWS CLI calls (run via its Bash tool during a session, as opposed to
+   `copilot-setup-steps.yml`, which runs as a separate Actions job the firewall doesn't cover)
+   are still blocked by Copilot's integrated network firewall unless the AWS endpoints are
+   allowlisted: repo Settings > Copilot > Internet access > Custom allowlist, add the regional
+   service domains actually used (e.g. `cloudformation.eu-central-1.amazonaws.com`,
+   `sts.amazonaws.com`, `logs.eu-central-1.amazonaws.com`, `dynamodb.eu-central-1.amazonaws.com`,
+   `lambda.eu-central-1.amazonaws.com`, `states.eu-central-1.amazonaws.com`,
+   `bedrock-agentcore.eu-central-1.amazonaws.com`) rather than a blanket `amazonaws.com`. See
+   [Customizing or disabling the firewall for GitHub Copilot](https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/customize-the-firewall).
 
 This grants the same scoped role as local development — never wider. Regardless of scope, the
 coding agent must never use this access to run `cdk deploy`, `cdk destroy`, or other mutating
 commands autonomously (see `AGENTS.md`).
+
