@@ -5,6 +5,16 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 ## Milestone history (compressed)
 
 - **2026-09-05**: Fixed the mypy failure caused by generated CDK `asset.*` files in `cdk/cdk.out/`; excluded that synth output from the Python type scan so `mypy .` checks only source files. Validation: `pytest -q` passes (309 tests); `mypy .` passes after the exclusion.
+- **2026-09-06**: `cdk synth`/`list`/`deploy` were slow; root-caused two stale-cache issues rather
+  than a code bug: (1) a bloated local `cdk/cdk.out/` (grown over many manual synths, holding
+  every historical asset-staging dir) — `rm -rf cdk/cdk.out` alone made `make synth` fast again;
+  (2) the CDK CLI's toolkit-lib creates a private synth output per invocation under
+  `/tmp/cdk.out<random>` (`ExecutionEnvironment.create` in `node_modules/aws-cdk/lib/index.js`)
+  whenever no explicit `outdir` is passed, and only deletes it on a *successful* run — interrupted
+  runs (Ctrl-C, killed terminals) orphan it. Found 144 leftover dirs / ~14G in `/tmp`; `rm -rf
+  /tmp/cdk.out*` is safe (same recurring issue as the `/tmp` `ENOSPC` incident logged below on
+  fixing the AgentCore Harness Lambda). No code changes were required for either fix; both are
+  environment cache cleanup, worth repeating if synth/deploy slows down again.
 - **2026-09-06**: Moved `agents/`, `api/`, `config/`, `orchestration/` under a new `lib/` directory
   (`lib/agents/`, etc.); `engine/` and `scripts/` stay at the repo root. Import statements are
   unchanged (`from agents.x import y` still resolves) via `pythonpath = ["lib", "."]`
