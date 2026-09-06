@@ -15,12 +15,7 @@
     },
     "ghcr.io/devcontainers/features/github-cli:1.1.2": {}
   },
-  "postCreateCommand": "bash .devcontainer/post-create.sh",
   "mounts": [
-    // A dedicated host directory, NOT your real ~/.aws: the container should only ever be
-    // able to see the scoped AgenticDeveloper profile (docs/iam/), never personal/admin
-    // credentials or other projects' profiles that live in your global ~/.aws.
-    "source=${localEnv:HOME}/.aws-ai-diplomacy,target=/home/${localEnv:USER:vscode}/.aws,type=bind,consistency=cached",
     // Named volume (not a host bind mount) so bash history survives container rebuilds.
     "source=ai-diplomacy-bashhistory,target=/commandhistory,type=volume"
   ],
@@ -41,7 +36,6 @@
         "dbaeumer.vscode-eslint",
         "esbenp.prettier-vscode",
         "amazonwebservices.aws-toolkit-vscode",
-        "aws-amplify.aws-cdk-snippets",
         "GitHub.vscode-pull-request-github"
       ],
       "settings": {

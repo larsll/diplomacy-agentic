@@ -69,7 +69,7 @@
     {
       "Sid": "EcrAuthTokenAccountWideByAwsDesign",
       "Effect": "Allow",
-      "Action": "ecr:GetAuthorizationToken",
+      "Action": ["ecr:GetAuthorizationToken", "ecr-public:GetAuthorizationToken", "sts:GetServiceBearerToken"],
       "Resource": "*"
     },
     {

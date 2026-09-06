@@ -1,20 +1,20 @@
 # IAM setup: `AiDiplomacy-AgenticDeveloper`
 
-A single IAM role, `AiDiplomacy-AgenticDeveloper`, that can deploy the ai-diplomacy CDK stacks and fully
-manage/debug every resource those stacks create — and nothing outside that scope. An IAM user
-that can only assume that role holds the actual long-lived credentials, so no static access key
-ever carries the full permission set directly.
+An IAM user and an IAM role, both named `AiDiplomacy-AgenticDeveloper`, that can deploy the
+ai-diplomacy CDK stacks and fully manage/debug every resource those stacks create — and nothing
+outside that scope. Both carry the exact same permissions policy; which one you use depends on
+how you're authenticating (see below).
 
-## Why a role + a user, not just a user
+## Why both a user and a role
 
-- The **user** (`AiDiplomacy-AgenticDeveloper`) has exactly one permission: `sts:AssumeRole` on the
-  `AiDiplomacy-AgenticDeveloper` role ARN. Its access key is the only long-lived secret in this setup.
-- The **role** (`AiDiplomacy-AgenticDeveloper`) holds the actual deploy + debug permissions (see
-  [agentic-developer-policy.json](agentic-developer-policy.json)) and is only assumable by that
-  one user. Assuming it produces short-lived STS credentials.
-- If the access key ever leaks, the blast radius is still bounded by the role's policy (nothing
-  outside this app), and the key itself can be rotated (`aws iam create-access-key` /
-  `delete-access-key`) without touching the role.
+- The **user** (`AiDiplomacy-AgenticDeveloper`) holds a long-lived access key with
+  [agentic-developer-policy.json](agentic-developer-policy.json) attached directly. This is what
+  humans (local dev, Codespaces) authenticate as.
+- The **role** (`AiDiplomacy-AgenticDeveloper`) holds the same policy, but is only assumable via
+  GitHub Actions OIDC (`sts:AssumeRoleWithWebIdentity`) — no static credentials at all. This is
+  what the Copilot coding agent's workflow authenticates as (see below).
+- Either way, the blast radius if a credential leaks is bounded by that one shared policy —
+  nothing outside this app's resources.
 
 ## What the permissions actually cover
 
@@ -50,9 +50,11 @@ One known gap, called out inline in the policy:
   has a separate name-pattern-scoped statement (`LogsReadOnOurAgentCoreRuntimeLogGroups`) for
   reading them.
 
-Also worth noting: `ecr:GetAuthorizationToken` and `cloudformation:ListStacks` cannot be scoped by
-resource ARN — AWS requires `Resource: "*"` for both. Both are metadata-only (they let you obtain a
-registry login token / list stack *names*), not access to other accounts' data.
+Also worth noting: `ecr:GetAuthorizationToken`, `ecr-public:GetAuthorizationToken`,
+`sts:GetServiceBearerToken` (used by `.devcontainer/post-create.sh`/`make docker.login` to
+authenticate `docker` to `public.ecr.aws`), and `cloudformation:ListStacks` cannot be scoped by
+resource ARN — AWS requires `Resource: "*"` for all four. All are metadata-only (they let you
+obtain a registry login token / list stack *names*), not access to other accounts' data.
 
 ## One-time setup
 
@@ -68,12 +70,15 @@ This:
 1. Runs `cdk bootstrap` for this app's dedicated qualifier (`aidiplo`, matching
    [cdk.json](../../cdk/cdk.json)'s `@aws-cdk/core:bootstrapQualifier`), so its bootstrap
    roles/asset bucket/asset ECR repo aren't shared with any other CDK app in the account.
-2. Creates (or updates, if already present) the `AiDiplomacy-AgenticDeveloper` role and its permissions
-   policy, and the `AiDiplomacy-AgenticDeveloper` user and its assume-role-only policy.
-3. Creates an access key for the user, **unless** a `[ai-diplomacy-base]` profile already exists
+2. Creates (or updates, if already present) the `AiDiplomacy-AgenticDeveloper` user and role, and
+   attaches a shared customer-managed policy (`AiDiplomacy-AgenticDeveloperPermissions`) to both.
+   A managed policy is used instead of an inline one because the permissions policy exceeds the
+   2048-byte inline-policy limit for IAM users (roles allow up to 10240 bytes inline, but a single
+   managed policy attached to both keeps them in sync).
+3. Creates an access key for the user, **unless** an `[ai-diplomacy]` profile already exists
    in `~/.aws-ai-diplomacy/credentials` (the script never overwrites or rotates an existing key).
 4. Writes `~/.aws-ai-diplomacy/{config,credentials}` — **not your real `~/.aws`** — so
-   `AWS_PROFILE=ai-diplomacy` transparently assumes the role via the user's key.
+   `AWS_PROFILE=ai-diplomacy` uses the user's key directly.
 
 Re-running the script is safe: the role/user/policies are updated in place, and an existing access
 key is left alone.
@@ -94,26 +99,42 @@ echo "${TOKEN}" | cut -d. -f2 | base64 -d | jq '{aud, sub, repository_id, reposi
 
 ## Why a dedicated directory, not your real `~/.aws`
 
-The devcontainer bind-mounts `~/.aws-ai-diplomacy` (not `~/.aws`) to `~/.aws` inside the container
-(see [devcontainer.json](../../.devcontainer/devcontainer.json)). If it mounted your real `~/.aws`,
-the container — and anything running in it, including an agent — would see every profile on your
-host: personal admin credentials, other projects, all of it. That defeats the point of scoping
-`AiDiplomacy-AgenticDeveloper` down to this app's resources. With a dedicated directory, the container (and the
-AWS Toolkit extension's connection picker, which reads the same files) can only ever see the one
-scoped profile.
+`setup-agentic-developer.sh` writes the profile to `~/.aws-ai-diplomacy` (not your real `~/.aws`)
+on the **host**. The devcontainer does not bind-mount that directory (or any other host `~/.aws`)
+into the container: `~/.aws` inside the container starts empty and is not persisted across
+rebuilds (see [devcontainer.json](../../.devcontainer/devcontainer.json), which has no `~/.aws`
+mount). If it mounted your real `~/.aws`, the container — and anything running in it, including
+an agent — would see every profile on your host: personal admin credentials, other projects, all
+of it. That defeats the point of scoping `AiDiplomacy-AgenticDeveloper` down to this app's
+resources. Keeping the profile in a dedicated host directory means only the one scoped profile
+ever needs to be copied in, and never anything else from your real `~/.aws`.
 
 ## Using it
 
+`devcontainer.json` sets `AWS_PROFILE=ai-diplomacy` for you, but since the container's `~/.aws` is
+empty on every fresh build, each new/rebuilt **local devcontainer** needs a one-time `aws configure`
+to copy in the credentials `setup-agentic-developer.sh` already created on the host:
+
 ```bash
-export AWS_PROFILE=ai-diplomacy
-aws sts get-caller-identity   # should show the AiDiplomacy-AgenticDeveloper role's assumed-role ARN
+aws configure --profile ai-diplomacy
+# AWS Access Key ID / Secret Access Key: from ~/.aws-ai-diplomacy/credentials on the host
+# (aws configure get aws_access_key_id/aws_secret_access_key --profile ai-diplomacy \
+#  --config-file ~/.aws-ai-diplomacy/config --shared-credentials-file ~/.aws-ai-diplomacy/credentials
+#  run on the host, outside the container, to read them back out)
+# Default region name: eu-central-1
+```
+
+This only has to be repeated when the container is rebuilt (not on every restart, since `~/.aws`
+survives a plain restart of the same container). Once done:
+
+```bash
+aws sts get-caller-identity   # should show the AiDiplomacy-AgenticDeveloper user's ARN
 cd cdk && npx cdk deploy AiDiplomacy-Data-dev  # etc.
 ```
 
-Inside the devcontainer this works with no extra configuration, since `~/.aws-ai-diplomacy` is
-mounted as the container's `~/.aws`. Running it directly on the host (outside the container)
-instead needs `AWS_CONFIG_FILE=~/.aws-ai-diplomacy/config AWS_SHARED_CREDENTIALS_FILE=~/.aws-ai-diplomacy/credentials`
-alongside `AWS_PROFILE`, since it isn't your host's default `~/.aws`.
+Running outside the devcontainer instead (directly on the host) needs
+`AWS_CONFIG_FILE=~/.aws-ai-diplomacy/config AWS_SHARED_CREDENTIALS_FILE=~/.aws-ai-diplomacy/credentials`
+alongside `AWS_PROFILE=ai-diplomacy`, since it isn't your host's default `~/.aws`.
 
 ## Codespaces and the Copilot coding agent
 
@@ -121,15 +142,15 @@ Neither GitHub Codespaces nor the async Copilot coding agent has your `~/.aws-ai
 directory to bind-mount, so each gets scoped AWS access a different way.
 
 **Codespaces** (an interactive human session, not a GitHub Actions job) can't obtain a GitHub OIDC
-token, so it still uses the base-user access key created above, delivered as Codespaces secrets:
+token, so it still uses the user's access key created above, delivered as Codespaces secrets:
 
-1. Read the base-user access key out of the local profile (never re-create a new key just for
-   this): `aws configure get aws_access_key_id --profile ai-diplomacy-base` and the matching
+1. Read the access key out of the local profile (never re-create a new key just for this):
+   `aws configure get aws_access_key_id --profile ai-diplomacy` and the matching
    `aws_secret_access_key`.
 2. Configure two **Codespaces secrets** (repo Settings > Secrets and variables > Codespaces):
-   `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` — the `AiDiplomacy-AgenticDeveloper` user's key.
-3. `.devcontainer/post-create.sh` builds the `ai-diplomacy-base`/`ai-diplomacy` profile pair from
-   those secrets on first Codespace creation. No-op if the secrets aren't configured.
+   `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (the `AiDiplomacy-AgenticDeveloper` user's key).
+3. `.devcontainer/post-create.sh` writes the same `ai-diplomacy` profile described above from
+   those secrets on Codespace creation. No-op if they aren't configured.
 
 **The Copilot coding agent** runs `copilot-setup-steps.yml` as a normal GitHub Actions job, so it
 uses GitHub's OIDC identity provider instead — no long-lived keys or secrets at all:
@@ -155,7 +176,7 @@ uses GitHub's OIDC identity provider instead — no long-lived keys or secrets a
    `bedrock-agentcore.eu-central-1.amazonaws.com`) rather than a blanket `amazonaws.com`. See
    [Customizing or disabling the firewall for GitHub Copilot](https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/customize-the-firewall).
 
-This grants the same scoped role as local development — never wider. Regardless of scope, the
+This grants the same scoped permissions as local development — never wider. Regardless of scope, the
 coding agent must never use this access to run `cdk deploy`, `cdk destroy`, or other mutating
 commands autonomously (see `AGENTS.md`).
 

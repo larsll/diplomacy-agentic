@@ -51,11 +51,4 @@ if [ -n "${CODESPACES:-}" ] && [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SE
   unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
 fi
 
-# Authenticate docker to AWS public ECR (public.ecr.aws) so pulling the SAM/Lambda base
-# images used for bundling isn't limited to anonymous-pull rate limits.
-if aws sts get-caller-identity --no-cli-pager >/dev/null 2>&1; then
-  aws ecr-public get-login-password --region us-east-1 --no-cli-pager \
-    | docker login --username AWS --password-stdin public.ecr.aws
-else
-  echo "Skipping docker login to public.ecr.aws: no AWS credentials found" >&2
-fi
+make docker.login

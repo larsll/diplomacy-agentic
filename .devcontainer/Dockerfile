@@ -1,5 +1,4 @@
-# Ubuntu 26.04 (Resolute Raccoon) ships Python 3.14 in its default apt repositories,
-# so no PPA/deadsnakes/pyenv is needed to get the runtime this project standardizes on.
+# Ubuntu 26.04 (Resolute Raccoon) ships Python 3.14 in its default apt repositories
 FROM ubuntu:26.04
 
 ARG USERNAME=vscode
@@ -13,6 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     unzip \
     curl \
     jq \
+    locales \
     nano \
     openssl \
     rsync \
@@ -22,7 +22,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     zstd \
     git \
     less \
-    && rm -rf /var/lib/apt/lists/*
+    groff \
+    && rm -rf /var/lib/apt/lists/* \
+    && locale-gen en_US.UTF-8
+
+ENV LANG=en_US.UTF-8 \
+    LANGUAGE=en_US:en \
+    LC_ALL=en_US.UTF-8
 
 # AWS CLI v2 has no arm64/amd64 apt package; install the official arch-aware installer directly
 # rather than relying on the ghcr.io feature's pinned build.
@@ -63,3 +69,6 @@ USER $USERNAME
 # Docker doesn't record HOME in image env metadata for the USER directive, so
 # devcontainer.json's remoteEnv "${containerEnv:HOME}" would otherwise resolve to empty.
 ENV HOME=/home/$USERNAME
+
+RUN mkdir -p "/home/$USERNAME/.docker-devcontainer" \
+    && printf '{}\n' > "/home/$USERNAME/.docker-devcontainer/config.json"

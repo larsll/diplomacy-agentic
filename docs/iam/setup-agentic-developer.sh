@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Provisions a single AgenticDeveloper IAM role (deploy + full access to what it deploys)
-# and an IAM user that can only assume it, then writes a local AWS CLI profile for it.
+# Provisions the AgenticDeveloperPermissions policy (deploy + full access to what it
+# deploys) and attaches it both to an IAM user (for local/human use, via a long-lived
+# access key) and an IAM role assumable only via GitHub Actions OIDC (for the Copilot
+# coding agent). Writes a local AWS CLI profile for the user.
 #
 # Run this ONCE, manually, with your own elevated AWS credentials (not an agent's sandbox
 # role) -- it creates IAM entities and long-lived access keys. Safe to re-run: existing
@@ -15,6 +17,7 @@ ROLE_NAME="${ROLE_NAME:-AiDiplomacy-AgenticDeveloper}"
 USER_NAME="${USER_NAME:-AiDiplomacy-AgenticDeveloper}"
 TOOLKIT_STACK_NAME="${TOOLKIT_STACK_NAME:-CDKToolkit-AiDiplomacy}"
 PROFILE_NAME="${PROFILE_NAME:-ai-diplomacy}"
+POLICY_NAME="${POLICY_NAME:-AiDiplomacy-AgenticDeveloperPermissions}"
 GITHUB_REPO="${GITHUB_REPO:-larsll/diplomacy-agentic}"
 # This repo's OIDC tokens use GitHub's immutable subject-claim format (repo:OWNER@OWNER_ID/
 # REPO@REPO_ID:...), not the plain-name format -- confirmed via a temporary token-decoding
@@ -40,7 +43,6 @@ echo "Account: ${ACCOUNT_ID}  Region: ${REGION}  Qualifier: ${QUALIFIER}"
 #)
 
 ROLE_ARN="arn:aws:iam::${ACCOUNT_ID}:role/${ROLE_NAME}"
-USER_ARN="arn:aws:iam::${ACCOUNT_ID}:user/${USER_NAME}"
 OIDC_PROVIDER_ARN="arn:aws:iam::${ACCOUNT_ID}:oidc-provider/${GITHUB_OIDC_URL}"
 
 echo "==> Creating/updating GitHub Actions OIDC identity provider"
@@ -61,16 +63,13 @@ sed \
   -e "s/eu-central-1/${REGION}/g" \
   "${SCRIPT_DIR}/agentic-developer-policy.json" >"${PERMISSIONS_POLICY}"
 
+# Only the OIDC federation (the Copilot coding agent's GitHub Actions job) assumes this
+# role; the human user gets the same managed policy attached directly instead (see below).
 TRUST_POLICY="${WORK_DIR}/trust-policy.json"
 cat >"${TRUST_POLICY}" <<EOF
 {
   "Version": "2012-10-17",
   "Statement": [
-    {
-      "Effect": "Allow",
-      "Principal": { "AWS": "${USER_ARN}" },
-      "Action": ["sts:AssumeRole", "sts:TagSession"]
-    },
     {
       "Effect": "Allow",
       "Principal": { "Federated": "${OIDC_PROVIDER_ARN}" },
@@ -84,33 +83,39 @@ cat >"${TRUST_POLICY}" <<EOF
 }
 EOF
 
+echo "==> Creating/updating managed policy ${POLICY_NAME}"
+POLICY_ARN="arn:aws:iam::${ACCOUNT_ID}:policy/${POLICY_NAME}"
+if aws iam get-policy --policy-arn "${POLICY_ARN}" --no-cli-pager >/dev/null 2>&1; then
+  # A policy keeps at most 5 versions; prune the oldest non-default one before adding another.
+  VERSION_COUNT="$(aws iam list-policy-versions --policy-arn "${POLICY_ARN}" --query 'length(Versions)' --output text --no-cli-pager)"
+  if [[ "${VERSION_COUNT}" -ge 5 ]]; then
+    OLDEST_VERSION="$(aws iam list-policy-versions --policy-arn "${POLICY_ARN}" \
+      --query 'Versions[?IsDefaultVersion==`false`]|sort_by(@, &CreateDate)[0].VersionId' --output text --no-cli-pager)"
+    aws iam delete-policy-version --policy-arn "${POLICY_ARN}" --version-id "${OLDEST_VERSION}" --no-cli-pager
+  fi
+  aws iam create-policy-version --policy-arn "${POLICY_ARN}" \
+    --policy-document "file://${PERMISSIONS_POLICY}" --set-as-default --no-cli-pager
+else
+  aws iam create-policy --policy-name "${POLICY_NAME}" \
+    --policy-document "file://${PERMISSIONS_POLICY}" \
+    --description "Deploys and administers the ai-diplomacy CDK stacks; scoped to their resources only." --no-cli-pager
+fi
+
 echo "==> Creating/updating user ${USER_NAME}"
 if ! aws iam get-user --user-name "${USER_NAME}" --no-cli-pager >/dev/null 2>&1; then
   aws iam create-user --user-name "${USER_NAME}" --no-cli-pager
-  # IAM is eventually consistent; the new user must be visible before it can be
-  # referenced as a trust policy principal in create-role below.
   aws iam wait user-exists --user-name "${USER_NAME}" --no-cli-pager
 fi
-ASSUME_ROLE_POLICY="${WORK_DIR}/assume-role-only-policy.json"
-cat >"${ASSUME_ROLE_POLICY}" <<EOF
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    { "Effect": "Allow", "Action": "sts:AssumeRole", "Resource": "${ROLE_ARN}" }
-  ]
-}
-EOF
-aws iam put-user-policy --user-name "${USER_NAME}" \
-  --policy-name "AssumeAgenticDeveloperRole" \
-  --policy-document "file://${ASSUME_ROLE_POLICY}" --no-cli-pager
+# Superseded by the managed policy above; harmless no-op once it no longer exists.
+aws iam delete-user-policy --user-name "${USER_NAME}" --policy-name "AgenticDeveloperPermissions" --no-cli-pager 2>/dev/null || true
+aws iam attach-user-policy --user-name "${USER_NAME}" --policy-arn "${POLICY_ARN}" --no-cli-pager
 
-# The trust policy below references the user's ARN, so the user must exist first.
 echo "==> Creating/updating role ${ROLE_NAME}"
 if aws iam get-role --role-name "${ROLE_NAME}" --no-cli-pager >/dev/null 2>&1; then
   aws iam update-assume-role-policy --role-name "${ROLE_NAME}" --policy-document "file://${TRUST_POLICY}" --no-cli-pager
 else
-  # Retry: even after wait user-exists, IAM's trust-policy principal validation
-  # can lag briefly for a just-created user.
+  # Retry: the OIDC provider created above can take a moment to become a valid
+  # trust-policy principal.
   for attempt in 1 2 3 4 5; do
     if aws iam create-role --role-name "${ROLE_NAME}" \
       --assume-role-policy-document "file://${TRUST_POLICY}" \
@@ -125,17 +130,18 @@ else
     sleep 5
   done
 fi
-aws iam put-role-policy --role-name "${ROLE_NAME}" \
-  --policy-name "AgenticDeveloperPermissions" \
-  --policy-document "file://${PERMISSIONS_POLICY}" --no-cli-pager
+# Superseded by the managed policy above; harmless no-op once it no longer exists.
+aws iam delete-role-policy --role-name "${ROLE_NAME}" --policy-name "AgenticDeveloperPermissions" --no-cli-pager 2>/dev/null || true
+aws iam attach-role-policy --role-name "${ROLE_NAME}" --policy-arn "${POLICY_ARN}" --no-cli-pager
 
+# One profile, no role assumption: the user's access key already carries
+# AgenticDeveloperPermissions directly (put-user-policy above).
 AWS_DIR="${AWS_DIR:-${HOME}/.aws-ai-diplomacy}"
 AWS_CREDENTIALS_FILE="${AWS_DIR}/credentials"
 AWS_CONFIG_FILE_PATH="${AWS_DIR}/config"
-BASE_PROFILE="${PROFILE_NAME}-base"
 
-if grep -q "^\[${BASE_PROFILE}\]" "${AWS_CREDENTIALS_FILE}" 2>/dev/null; then
-  echo "==> Profile [${BASE_PROFILE}] already exists in ${AWS_CREDENTIALS_FILE}; leaving its access key untouched."
+if grep -q "^\[${PROFILE_NAME}\]" "${AWS_CREDENTIALS_FILE}" 2>/dev/null; then
+  echo "==> Profile [${PROFILE_NAME}] already exists in ${AWS_CREDENTIALS_FILE}; leaving its access key untouched."
 else
   EXISTING_KEY_COUNT="$(aws iam list-access-keys --user-name "${USER_NAME}" --query 'length(AccessKeyMetadata)' --output text --no-cli-pager)"
   if [[ "${EXISTING_KEY_COUNT}" -ge 2 ]]; then
@@ -151,7 +157,7 @@ else
   touch "${AWS_CREDENTIALS_FILE}" "${AWS_CONFIG_FILE_PATH}"
   {
     echo ""
-    echo "[${BASE_PROFILE}]"
+    echo "[${PROFILE_NAME}]"
     echo "aws_access_key_id = ${ACCESS_KEY_ID}"
     echo "aws_secret_access_key = ${SECRET_ACCESS_KEY}"
   } >>"${AWS_CREDENTIALS_FILE}"
@@ -161,8 +167,6 @@ if ! grep -q "^\[profile ${PROFILE_NAME}\]" "${AWS_CONFIG_FILE_PATH}" 2>/dev/nul
   {
     echo ""
     echo "[profile ${PROFILE_NAME}]"
-    echo "role_arn = ${ROLE_ARN}"
-    echo "source_profile = ${BASE_PROFILE}"
     echo "region = ${REGION}"
   } >>"${AWS_CONFIG_FILE_PATH}"
 fi

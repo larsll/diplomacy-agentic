@@ -53,6 +53,17 @@ install.cdk:						## Install CDK (npm) dependencies
 install.web:						## Install web SPA (npm) dependencies
 	cd web && npm install
 
+##@ Docker
+
+.PHONY: docker.login
+docker.login:						## Authenticate docker to AWS public ECR (pulls SAM/Lambda base images past anonymous rate limits)
+	@if aws sts get-caller-identity --no-cli-pager >/dev/null 2>&1; then \
+	    aws ecr-public get-login-password --region us-east-1 --no-cli-pager \
+	        | docker login --username AWS --password-stdin public.ecr.aws; \
+	else \
+	    echo "Skipping docker login to public.ecr.aws: no AWS credentials found" >&2; \
+	fi
+
 ##@ Build
 
 .PHONY: build build.cdk build.web web.env
