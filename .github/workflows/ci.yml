@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: "3.14"
       - run: pip install -r requirements-dev.txt
-      - run: pytest engine/ agents/ api/ config/ orchestration/
+      - run: pytest engine/ lib/agents/ lib/api/ lib/config/ lib/orchestration/
 
   cdk:
     runs-on: ubuntu-latest
