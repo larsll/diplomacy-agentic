@@ -1060,6 +1060,52 @@ def test_builds_turn_handler_recovers_unit_type_from_corrupted_key(
     assert "used 'unitType softmax' instead of 'unitType'" in frames[0]["payload"]["warnings"][0]
 
 
+def test_builds_turn_handler_recovers_build_order_missing_type(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Observed: qwen.qwen3-32b omits the 'type' key entirely for BUILD orders (e.g.
+    {"unitType": "ARMY", "location": "Moscow"}) - infer 'BUILD' from the presence of
+    'unitType' rather than rejecting it as "Your None order ... is illegal"."""
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {
+            "stream": _tool_use_stream(
+                "tool-1",
+                "submit_orders",
+                '{"orders":[{"unitType":"ARMY","location":"Moscow"}]}',
+            )
+        },
+        {"stream": _tool_use_stream("tool-2", "diary_entry", "{}")},
+    ]
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    monkeypatch.setattr("agents.harness_bridge._validate_builds_orders", Mock(return_value=None))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = builds_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/russia",
+            "gameId": "game-123",
+            "power": "RUSSIA",
+            "requiredCount": 1,
+            "availableBuildLocations": [{"territory": "Moscow", "army": "Moscow"}],
+            "gameState": {"map": "standard", "phase": "1901-WINTER-ADJUSTMENT"},
+            "config": {"timing": {"orderRetryLimit": 2, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {
+        "power": "RUSSIA",
+        "orders": [{"unitType": "ARMY", "location": "Moscow", "type": "BUILD"}],
+    }
+    frames = write_frames_mock.call_args.args[1]
+    assert frames[0]["payload"]["orders"] == [
+        {"unitType": "ARMY", "location": "Moscow", "type": "BUILD"}
+    ]
+    assert "was missing 'type'; treated as BUILD" in frames[0]["payload"]["warnings"][0]
+
+
 def test_builds_turn_handler_retries_when_model_writes_tool_call_as_text(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

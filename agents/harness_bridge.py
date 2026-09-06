@@ -465,7 +465,9 @@ def builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             continue
 
         orders = submit_orders_call["input"]["orders"]
-        orders, order_warnings = _recover_build_unit_type(power, orders)
+        orders, type_warnings = _recover_missing_build_type(power, orders)
+        orders, unit_type_warnings = _recover_build_unit_type(power, orders)
+        order_warnings = type_warnings + unit_type_warnings
         error_detail = _validate_builds_orders(game_state, power, orders)
         if error_detail is not None:
             orders, error_detail = _recover_orders_fixed(
@@ -673,6 +675,31 @@ def _recover_move_destination(power: str, orders: Any) -> tuple[list[Any], list[
                     "type": "MOVE",
                     "destination": recovered,
                 }
+        normalized.append(order)
+    return normalized, warnings
+
+
+def _recover_missing_build_type(power: str, orders: Any) -> tuple[list[Any], list[str]]:
+    """Recover a build-phase order's missing 'type' field.
+
+    Some models (observed: qwen.qwen3-32b) omit the 'type' key entirely for BUILD orders,
+    e.g. `{"unitType": "ARMY", "location": "Moscow"}` with no 'type' at all - this fails
+    validation with a generic "Your None order ... is illegal" and, unlike a rejected build,
+    doesn't prompt the model to retry with a fix; observed responses instead retry with an
+    empty order list, silently forfeiting an available build. The only two order types valid
+    during a builds turn are BUILD and DISBAND, so infer 'BUILD' when 'unitType' is present
+    (DISBAND orders never carry it) and 'DISBAND' otherwise.
+    """
+    normalized: list[Any] = []
+    warnings: list[str] = []
+    for order in orders:
+        if isinstance(order, Mapping) and order.get("type") is None:
+            inferred = "BUILD" if order.get("unitType") is not None else "DISBAND"
+            warnings.append(
+                f"{power}'s order for '{order.get('location')}' was missing 'type'; treated as "
+                f"{inferred}."
+            )
+            order = {**order, "type": inferred}
         normalized.append(order)
     return normalized, warnings
 
