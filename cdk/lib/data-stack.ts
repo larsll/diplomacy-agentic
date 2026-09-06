@@ -23,7 +23,7 @@ export class DataStack extends StageStack {
     this.gamesTable = this.createTable("Games");
     this.framesTable = this.createTable("Frames");
     this.defaultGameConfigParameter = new ssm.StringParameter(this, "DefaultGameConfig", {
-      parameterName: `/ai-diplomacy/${props.stageName}/default-game-config`,
+      parameterName: `/ai-diplomacy/${props.namespace}/default-game-config`,
       stringValue: readFileSync(
         props.gameConfigPath ?? join(__dirname, "../../config/default-game-config.json"),
         "utf8",

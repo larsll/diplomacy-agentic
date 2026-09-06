@@ -19,8 +19,8 @@ export class WebStack extends StageStack {
     this.bucket = new s3.Bucket(this, "SiteBucket", {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       enforceSSL: true,
-      removalPolicy: props.stageName === "demo" ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
-      autoDeleteObjects: props.stageName !== "demo",
+      removalPolicy: props.retain ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
+      autoDeleteObjects: !props.retain,
     });
 
     this.distribution = new cloudfront.Distribution(this, "Distribution", {
@@ -41,5 +41,6 @@ export class WebStack extends StageStack {
 
     new CfnOutput(this, "SiteUrl", { value: this.originUrl });
     new CfnOutput(this, "SiteBucketName", { value: this.bucket.bucketName });
+    new CfnOutput(this, "DistributionId", { value: this.distribution.distributionId });
   }
 }

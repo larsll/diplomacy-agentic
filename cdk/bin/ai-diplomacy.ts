@@ -10,8 +10,19 @@ const env = {
   region: "eu-central-1",
 };
 
-new AiDiplomacyStage(app, "dev", { env, stageName: "dev" });
-new AiDiplomacyStage(app, "demo", { env, stageName: "demo" });
+// Required: -c namespace=<name>, e.g. `npx cdk deploy --all -c namespace=dev`.
+// Optional: -c retain=true keeps stateful resources (S3 bucket, Cognito user pool) on stack
+// deletion; use it for persistent deployments (e.g. the "demo" namespace).
+const namespace = app.node.tryGetContext("namespace") as string | undefined;
+if (!namespace) {
+  throw new Error(
+    'Missing required context "namespace". Pass it with -c namespace=<name>, ' +
+      'e.g. "npx cdk deploy --all -c namespace=dev".',
+  );
+}
+const retain = app.node.tryGetContext("retain") === "true";
+
+new AiDiplomacyStage(app, namespace, { env, namespace, retain });
 
 // Lets IAM policies scope access by aws:ResourceTag for resources whose CDK-generated
 // name doesn't include the stack name (e.g. Step Functions state machines).

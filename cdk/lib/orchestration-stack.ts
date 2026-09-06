@@ -9,7 +9,7 @@ import * as logs from "aws-cdk-lib/aws-logs";
 import { PythonLayerVersion } from "@aws-cdk/aws-lambda-python-alpha";
 import { Construct } from "constructs";
 
-import { StageStack, StageStackProps } from "./stage-stack";
+import { REPO_CODE_ASSET_EXCLUDES, StageStack, StageStackProps } from "./stage-stack";
 
 export interface OrchestrationStackProps extends StageStackProps {
   readonly bundlePythonDependencies?: boolean;
@@ -26,6 +26,22 @@ export class OrchestrationStack extends StageStack {
   public constructor(scope: Construct, id: string, props: OrchestrationStackProps) {
     super(scope, id, props);
 
+    // Shared across every Lambda below: fromAsset/PythonLayerVersion fingerprint their source
+    // tree on every call, so computing these once (instead of per-Lambda) avoids redundantly
+    // re-walking the repo and re-bundling the identical agents/layer dependencies 6+ times.
+    const repoCode = lambda.Code.fromAsset(`${__dirname}/../..`, {
+      exclude: REPO_CODE_ASSET_EXCLUDES,
+    });
+    const agentsLayer = (props.bundlePythonDependencies ?? true)
+      ? new PythonLayerVersion(this, "AgentsDependencies", {
+          entry: join(__dirname, "../../agents/layer"),
+          compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
+        })
+      : new lambda.LayerVersion(this, "AgentsDependencies", {
+          code: lambda.Code.fromAsset(join(__dirname, "../../agents/layer")),
+          compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
+        });
+
     const initializeBoard = new sfnTasks.LambdaInvoke(this, "InitializeBoard", {
       lambdaFunction: props.engineFunction,
       payload: sfn.TaskInput.fromObject({ action: "initialize" }),
@@ -36,9 +52,7 @@ export class OrchestrationStack extends StageStack {
       runtime: lambda.Runtime.PYTHON_3_14,
       handler: "orchestration.frame_writer.lambda_handler",
       timeout: Duration.seconds(30),
-      code: lambda.Code.fromAsset(`${__dirname}/../..`, {
-        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
-      }),
+      code: repoCode,
       environment: {
         FRAMES_TABLE_NAME: props.framesTable.tableName,
         GAMES_TABLE_NAME: props.gamesTable.tableName,
@@ -54,22 +68,10 @@ export class OrchestrationStack extends StageStack {
     const negotiationTurn = new lambda.Function(this, "NegotiationTurn", {
       runtime: lambda.Runtime.PYTHON_3_14,
       handler: "agents.harness_bridge.negotiation_turn_handler",
-      code: lambda.Code.fromAsset(`${__dirname}/../..`, {
-        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
-      }),
+      code: repoCode,
       // Same pinned-boto3 layer as HarnessBridge (agent-stack.ts) - the preinstalled runtime
       // boto3/botocore predates InvokeHarness's additionalParams/apiFormat fields.
-      layers: [
-        (props.bundlePythonDependencies ?? true)
-          ? new PythonLayerVersion(this, "NegotiationTurnDependencies", {
-              entry: join(__dirname, "../../agents/layer"),
-              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
-            })
-          : new lambda.LayerVersion(this, "NegotiationTurnDependencies", {
-              code: lambda.Code.fromAsset(join(__dirname, "../../agents/layer")),
-              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
-            }),
-      ],
+      layers: [agentsLayer],
       timeout: Duration.seconds(240),
       environment: {
         FRAMES_TABLE_NAME: props.framesTable.tableName,
@@ -90,22 +92,10 @@ export class OrchestrationStack extends StageStack {
     const ordersTurn = new lambda.Function(this, "OrdersTurn", {
       runtime: lambda.Runtime.PYTHON_3_14,
       handler: "agents.harness_bridge.orders_turn_handler",
-      code: lambda.Code.fromAsset(`${__dirname}/../..`, {
-        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
-      }),
+      code: repoCode,
       // Same pinned-boto3 layer as HarnessBridge/NegotiationTurn - the preinstalled runtime
       // boto3/botocore predates InvokeHarness's additionalParams/apiFormat fields.
-      layers: [
-        (props.bundlePythonDependencies ?? true)
-          ? new PythonLayerVersion(this, "OrdersTurnDependencies", {
-              entry: join(__dirname, "../../agents/layer"),
-              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
-            })
-          : new lambda.LayerVersion(this, "OrdersTurnDependencies", {
-              code: lambda.Code.fromAsset(join(__dirname, "../../agents/layer")),
-              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
-            }),
-      ],
+      layers: [agentsLayer],
       timeout: Duration.seconds(240),
       environment: {
         FRAMES_TABLE_NAME: props.framesTable.tableName,
@@ -128,20 +118,8 @@ export class OrchestrationStack extends StageStack {
     const retreatsTurn = new lambda.Function(this, "RetreatsTurn", {
       runtime: lambda.Runtime.PYTHON_3_14,
       handler: "agents.harness_bridge.retreats_turn_handler",
-      code: lambda.Code.fromAsset(`${__dirname}/../..`, {
-        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
-      }),
-      layers: [
-        (props.bundlePythonDependencies ?? true)
-          ? new PythonLayerVersion(this, "RetreatsTurnDependencies", {
-              entry: join(__dirname, "../../agents/layer"),
-              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
-            })
-          : new lambda.LayerVersion(this, "RetreatsTurnDependencies", {
-              code: lambda.Code.fromAsset(join(__dirname, "../../agents/layer")),
-              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
-            }),
-      ],
+      code: repoCode,
+      layers: [agentsLayer],
       timeout: Duration.seconds(240),
       environment: {
         FRAMES_TABLE_NAME: props.framesTable.tableName,
@@ -164,20 +142,8 @@ export class OrchestrationStack extends StageStack {
     const buildsTurn = new lambda.Function(this, "BuildsTurn", {
       runtime: lambda.Runtime.PYTHON_3_14,
       handler: "agents.harness_bridge.builds_turn_handler",
-      code: lambda.Code.fromAsset(`${__dirname}/../..`, {
-        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
-      }),
-      layers: [
-        (props.bundlePythonDependencies ?? true)
-          ? new PythonLayerVersion(this, "BuildsTurnDependencies", {
-              entry: join(__dirname, "../../agents/layer"),
-              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
-            })
-          : new lambda.LayerVersion(this, "BuildsTurnDependencies", {
-              code: lambda.Code.fromAsset(join(__dirname, "../../agents/layer")),
-              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
-            }),
-      ],
+      code: repoCode,
+      layers: [agentsLayer],
       timeout: Duration.seconds(240),
       environment: {
         FRAMES_TABLE_NAME: props.framesTable.tableName,
@@ -200,22 +166,10 @@ export class OrchestrationStack extends StageStack {
     const narratorTurn = new lambda.Function(this, "NarratorTurn", {
       runtime: lambda.Runtime.PYTHON_3_14,
       handler: "agents.harness_bridge.narrator_turn_handler",
-      code: lambda.Code.fromAsset(`${__dirname}/../..`, {
-        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
-      }),
+      code: repoCode,
       // Same pinned-boto3 layer as HarnessBridge/NegotiationTurn - the preinstalled runtime
       // boto3/botocore predates InvokeHarness's additionalParams/apiFormat fields.
-      layers: [
-        (props.bundlePythonDependencies ?? true)
-          ? new PythonLayerVersion(this, "NarratorTurnDependencies", {
-              entry: join(__dirname, "../../agents/layer"),
-              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
-            })
-          : new lambda.LayerVersion(this, "NarratorTurnDependencies", {
-              code: lambda.Code.fromAsset(join(__dirname, "../../agents/layer")),
-              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
-            }),
-      ],
+      layers: [agentsLayer],
       timeout: Duration.seconds(240),
       environment: {
         FRAMES_TABLE_NAME: props.framesTable.tableName,
@@ -236,20 +190,8 @@ export class OrchestrationStack extends StageStack {
     const diaryTurn = new lambda.Function(this, "DiaryTurn", {
       runtime: lambda.Runtime.PYTHON_3_14,
       handler: "agents.harness_bridge.diary_turn_handler",
-      code: lambda.Code.fromAsset(`${__dirname}/../..`, {
-        exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
-      }),
-      layers: [
-        (props.bundlePythonDependencies ?? true)
-          ? new PythonLayerVersion(this, "DiaryTurnDependencies", {
-              entry: join(__dirname, "../../agents/layer"),
-              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
-            })
-          : new lambda.LayerVersion(this, "DiaryTurnDependencies", {
-              code: lambda.Code.fromAsset(join(__dirname, "../../agents/layer")),
-              compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
-            }),
-      ],
+      code: repoCode,
+      layers: [agentsLayer],
       timeout: Duration.seconds(240),
       environment: {
         FRAMES_TABLE_NAME: props.framesTable.tableName,
@@ -995,12 +937,12 @@ export class OrchestrationStack extends StageStack {
     const executionLogGroup = new logs.LogGroup(this, "GameStateMachineLogs", {
       // Explicit, name-pattern-matching name so the developer IAM policy can scope
       // logs access by ARN prefix instead of relying on tag-based conditions.
-      logGroupName: `/aws/vendedlogs/states/AiDiplomacy-Orchestration-${props.stageName}-Game`,
+      logGroupName: `/aws/vendedlogs/states/AiDiplomacy-Orchestration-${props.namespace}-Game`,
       retention: logs.RetentionDays.ONE_WEEK,
       removalPolicy: undefined,
     });
     this.gameStateMachine = new sfn.StateMachine(this, "GameStateMachine", {
-      stateMachineName: `AiDiplomacy-Orchestration-${props.stageName}-Game`,
+      stateMachineName: `AiDiplomacy-Orchestration-${props.namespace}-Game`,
       definitionBody: sfn.DefinitionBody.fromChainable(
         initializeBoard
           .next(writeInitialBoardState)

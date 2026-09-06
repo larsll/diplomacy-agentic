@@ -1,6 +1,7 @@
 {
   "app": "npx ts-node --prefer-ts-exts bin/ai-diplomacy.ts",
   "context": {
-    "@aws-cdk/core:bootstrapQualifier": "aidiplo"
+    "@aws-cdk/core:bootstrapQualifier": "aidiplo",
+    "namespace": "dev"
   }
 }

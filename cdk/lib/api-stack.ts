@@ -10,7 +10,7 @@ import * as sfn from "aws-cdk-lib/aws-stepfunctions";
 import { Construct } from "constructs";
 import { join } from "node:path";
 
-import { StageStack, StageStackProps } from "./stage-stack";
+import { REPO_CODE_ASSET_EXCLUDES, StageStack, StageStackProps } from "./stage-stack";
 
 export interface ApiStackProps extends StageStackProps {
   readonly bundlePythonDependencies?: boolean;
@@ -41,7 +41,7 @@ export class ApiStack extends StageStack {
         });
 
     const codeAsset = lambda.Code.fromAsset(join(__dirname, "../.."), {
-      exclude: [".git/**", ".venv/**", "cdk/**", "engine/**", "web/**"],
+      exclude: REPO_CODE_ASSET_EXCLUDES,
     });
     const pythonFunction = (name: string, handler: string): lambda.Function =>
       new lambda.Function(this, name, {
@@ -101,14 +101,14 @@ export class ApiStack extends StageStack {
 
     // Admin-created users only (no self-signup) — appropriate for an internal demo (§9).
     this.userPool = new cognito.UserPool(this, "UserPool", {
-      userPoolName: `ai-diplomacy-${props.stageName}`,
+      userPoolName: `ai-diplomacy-${props.namespace}`,
       selfSignUpEnabled: false,
       signInAliases: { email: true },
       passwordPolicy: { minLength: 12 },
-      removalPolicy: props.stageName === "demo" ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
+      removalPolicy: props.retain ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
     });
     const userPoolDomain = this.userPool.addDomain("UserPoolDomain", {
-      cognitoDomain: { domainPrefix: `ai-diplomacy-${props.stageName}-${this.account}` },
+      cognitoDomain: { domainPrefix: `ai-diplomacy-${props.namespace}-${this.account}` },
     });
     this.userPoolClient = this.userPool.addClient("SpaClient", {
       generateSecret: false,
@@ -129,8 +129,8 @@ export class ApiStack extends StageStack {
     };
 
     this.api = new apigateway.RestApi(this, "RestApi", {
-      restApiName: `ai-diplomacy-${props.stageName}`,
-      deployOptions: { stageName: props.stageName },
+      restApiName: `ai-diplomacy-${props.namespace}`,
+      deployOptions: { stageName: props.namespace },
       defaultCorsPreflightOptions: {
         allowOrigins: [props.webOriginUrl, "http://localhost:5173"],
         allowMethods: apigateway.Cors.ALL_METHODS,

@@ -1,0 +1,154 @@
+## ----------------------------------------------------------------------------
+## The purpose of this Makefile is to help document some of the commonly run
+## tasks for AI Diplomacy (see AGENTS.md for the full build/test spec).
+## There is no CDK pipeline (single-account, manual `cdk deploy` by design —
+## see cdk/lib/application-stage.ts), so this only wraps direct/local commands.
+## ----------------------------------------------------------------------------
+
+VENV_PYTHON := .venv/bin/python3
+
+# `make deploy namespace=alice retain=true` — see cdk/bin/ai-diplomacy.ts.
+namespace ?= dev
+retain ?=
+ifneq ($(strip $(retain)),)
+retain_arg := -c retain=$(retain)
+endif
+CDK_CONTEXT := -c namespace=$(namespace) $(retain_arg)
+
+## ----------------------------------------------------------------------------
+.PHONY: help
+help:						## Show this help
+	@awk 'BEGIN { \
+	    FS = ":.*?## "; \
+	    printf "\n\033[1mAI Diplomacy — common Makefile targets\033[0m\n\nUsage: \033[1mmake\033[0m \033[36m<target>\033[0m\n"; \
+	  } \
+	  /^##@ / { sub(/^##@ /, ""); printf "\n\033[1m%s\033[0m\n", $$0; next } \
+	  /^[a-zA-Z_.][a-zA-Z0-9_.-]*:.*## / { \
+	    match($$0, /## /); desc = substr($$0, RSTART + 3); \
+	    match($$0, /^[a-zA-Z_.][a-zA-Z0-9_.-]*/); target = substr($$0, 1, RLENGTH); \
+	    printf "  \033[36m%-24s\033[0m %s\n", target, desc; \
+	  }' $(MAKEFILE_LIST)
+	@printf "\n"
+
+##@ Install / bootstrap
+
+.PHONY: install install.python install.cdk install.web venv
+install: install.python install.cdk install.web	## Install Python + CDK + web dependencies
+
+.venv/.installed: requirements-dev.txt pyproject.toml	# (internal) rebuild venv when deps change
+	python3.14 -m venv .venv
+	.venv/bin/pip install --quiet -r requirements-dev.txt
+	@touch .venv/.installed
+
+venv: .venv/.installed					## Create/refresh the Python virtual environment
+install.python: venv					## Alias for `venv`
+
+install.cdk:						## Install CDK (npm) dependencies
+	cd cdk && npm install
+
+install.web:						## Install web SPA (npm) dependencies
+	cd web && npm install
+
+##@ Build
+
+.PHONY: build build.cdk build.web
+build: build.cdk build.web				## Type-check the CDK app and build the web SPA
+
+build.cdk:						## Type-check the CDK app (tsc --noEmit)
+	cd cdk && npm run build
+
+build.web:						## Build the web SPA for production
+	cd web && npm run build
+
+##@ Test
+
+.PHONY: test test.python test.scripts test.cdk
+test: test.python test.scripts test.cdk		## Run all test suites (Python Levels 0-1 + scripts + CDK)
+
+test.python: venv					## Run Level 0-1 Python tests (engine/agents/api/config/orchestration)
+	$(VENV_PYTHON) -m pytest engine/ agents/ api/ config/ orchestration/
+
+test.scripts: venv					## Run scripts/ unit tests
+	$(VENV_PYTHON) -m pytest scripts/
+
+test.cdk:						## Run CDK jest tests
+	cd cdk && npm test
+
+##@ Lint / format / type-check
+
+.PHONY: lint lint.python lint.cdk lint.web
+lint: lint.python lint.cdk lint.web			## Run all linters
+
+lint.python: venv					## Lint Python with ruff
+	$(VENV_PYTHON) -m ruff check .
+
+lint.cdk:						## Lint the CDK app with eslint
+	cd cdk && npm run lint
+
+lint.web:						## Lint the web SPA with eslint
+	cd web && npm run lint
+
+.PHONY: format format.python format.cdk
+format: format.python format.cdk			## Auto-format Python and CDK code
+
+format.python: venv					## Format Python with ruff
+	$(VENV_PYTHON) -m ruff format .
+
+format.cdk:						## Format the CDK app with prettier
+	cd cdk && npm run format
+
+.PHONY: typecheck typecheck.python typecheck.cdk
+typecheck: typecheck.python typecheck.cdk		## Run static type checkers
+
+typecheck.python: venv					## Type-check Python with mypy
+	$(VENV_PYTHON) -m mypy .
+
+typecheck.cdk:						## Type-check the CDK app (tsc --noEmit)
+	cd cdk && npm run build
+
+##@ CDK (manual deploy — usage: make deploy namespace=alice retain=true)
+
+.PHONY: synth diff deploy deploy.cdk deploy.web destroy
+synth:							## Synth the CDK app for `namespace` (default: dev)
+	cd cdk && npx cdk synth $(CDK_CONTEXT)
+
+diff:							## Diff the CDK app against the deployed `namespace`
+	cd cdk && npx cdk diff $(CDK_CONTEXT)
+
+deploy: deploy.cdk deploy.web				## Deploy all stacks, then build+upload the web SPA, for `namespace` (default: dev)
+
+deploy.cdk:						## Deploy all stacks for `namespace` (default: dev)
+	cd cdk && npx cdk deploy --all $(CDK_CONTEXT)
+
+deploy.web: build.web					## Build and upload the web SPA to the `AiDiplomacy-Web-<namespace>` stack's bucket/distribution
+	@bucket=$$(aws cloudformation describe-stacks --stack-name AiDiplomacy-Web-$(namespace) \
+	    --query "Stacks[0].Outputs[?OutputKey=='SiteBucketName'].OutputValue" --output text --no-cli-pager); \
+	distribution_id=$$(aws cloudformation describe-stacks --stack-name AiDiplomacy-Web-$(namespace) \
+	    --query "Stacks[0].Outputs[?OutputKey=='DistributionId'].OutputValue" --output text --no-cli-pager); \
+	aws s3 sync web/dist/ s3://$$bucket --delete --no-cli-pager; \
+	aws cloudfront create-invalidation --distribution-id $$distribution_id --paths '/*' --no-cli-pager
+
+destroy:						## Destroy all stacks for `namespace` (default: dev)
+	cd cdk && npx cdk destroy --all $(CDK_CONTEXT)
+
+##@ Local development
+
+.PHONY: local.api local.web local.web-local-api
+local.api: venv						## Run the API Lambda handlers locally (needs Data/Orchestration deployed to `namespace`)
+	$(VENV_PYTHON) -m scripts.local_api_server --stage $(namespace)
+
+local.web:						## Run the web SPA locally against the deployed API Gateway
+	cd web && npm run dev
+
+local.web-local-api:					## Run the web SPA locally against `local.api` instead of API Gateway
+	cd web && npm run dev:local
+
+##@ Cleanup
+
+.PHONY: clean
+clean:							## Remove the Python venv and installed node_modules/build output
+	rm -rf .venv
+	rm -rf cdk/node_modules cdk/cdk.out
+	rm -rf web/node_modules web/dist
+
+.DEFAULT_GOAL := help

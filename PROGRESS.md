@@ -5,6 +5,19 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 ## Milestone history (compressed)
 
 - **2026-09-05**: Fixed the mypy failure caused by generated CDK `asset.*` files in `cdk/cdk.out/`; excluded that synth output from the Python type scan so `mypy .` checks only source files. Validation: `pytest -q` passes (309 tests); `mypy .` passes after the exclusion.
+- **2026-09-06**: Replaced the fixed `dev`/`demo` `stageName` union with an arbitrary `namespace`
+  string (required CDK context `-c namespace=<name>`, validated: lowercase alphanumeric/hyphen,
+  1-8 chars) across all six stage-aware stacks, so ad-hoc deployments (e.g. `-c namespace=alice`)
+  no longer require code changes. Decoupled retention behavior from the namespace value into its
+  own `-c retain=true` context flag (`StageStack.retain`); `RemovalPolicy.RETAIN`/
+  `autoDeleteObjects` in `web-stack.ts`/`api-stack.ts` now key off `retain`, not
+  `namespace === "demo"`. `cdk.json` sets `namespace: "dev"` as the local default so
+  `npx cdk synth`/existing `AiDiplomacy-*-dev` stack-name selectors in docs keep working
+  unchanged; `demo` (or any other namespace) requires an explicit `-c namespace=` override, and
+  `bin/ai-diplomacy.ts` now deploys a single `AiDiplomacyStage` (no more implicit dual dev+demo
+  synth). Validation: `cd cdk && npm test` (14/16 pass; the 2 pre-existing ITALY-model-assignment
+  failures reproduce identically on `main`, confirmed via `git stash`), `npx tsc --noEmit`, and
+  manual `npx cdk synth` runs with the default, an invalid (`Bad_Name`), and an empty namespace.
 - **Milestone 0** (2026-08-26): Agent workflow setup (`AGENTS.md`/`CLAUDE.md`, code-review checklist, `.venv`/Python 3.14 convention).
 - **Milestone 1**: Forked/ported `taparkins/pydip` into `engine/vendor/pydip/` (MIT, 202 inherited tests pass on 3.14); added `engine/adjudicator.py` (JSON-facing wrapper, pydip authoritative) and `engine/map_render.py`; packaged as a container-image Lambda.
 - **Milestone 2**: CDK skeleton — six empty stage-aware stacks (`dev`/`demo`), CDK/Jest/ESLint/Prettier/cdk-nag tooling.

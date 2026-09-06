@@ -10,32 +10,30 @@ const STACK_NAMES = ["Data", "Engine", "Agent", "Orchestration", "Api", "Web"];
 // not test fixture data, and changes independently of what these tests need to assert.
 const TEST_GAME_CONFIG_PATH = join(__dirname, "fixtures/test-game-config.json");
 
-describe.each(["dev", "demo"] as const)("%s application stage", (stageName) => {
+describe.each(["dev", "demo"] as const)("%s application stage", (namespace) => {
   test("contains all six stage-aware stacks", () => {
     const app = new App();
-    const stage = new AiDiplomacyStage(app, stageName, {
+    const stage = new AiDiplomacyStage(app, namespace, {
       env: { account: "111111111111", region: "eu-central-1" },
-      stageName,
+      namespace,
       bundlePythonDependencies: false,
       gameConfigPath: TEST_GAME_CONFIG_PATH,
     });
 
     expect(stage.applicationStacks).toHaveLength(6);
     expect(stage.applicationStacks.map((stack) => stack.stackName)).toEqual(
-      STACK_NAMES.map((name) => `AiDiplomacy-${name}-${stageName}`),
+      STACK_NAMES.map((name) => `AiDiplomacy-${name}-${namespace}`),
     );
-    expect(stage.applicationStacks.every((stack) => stack.deploymentStage === stageName)).toBe(
-      true,
-    );
+    expect(stage.applicationStacks.every((stack) => stack.namespace === namespace)).toBe(true);
   });
 });
 
-describe.each(["dev", "demo"] as const)("%s data stack", (stageName) => {
+describe.each(["dev", "demo"] as const)("%s data stack", (namespace) => {
   test("stores games and replay frames in on-demand composite-key tables", () => {
     const app = new App();
-    const stage = new AiDiplomacyStage(app, stageName, {
+    const stage = new AiDiplomacyStage(app, namespace, {
       env: { account: "111111111111", region: "eu-central-1" },
-      stageName,
+      namespace,
       bundlePythonDependencies: false,
       gameConfigPath: TEST_GAME_CONFIG_PATH,
     });
@@ -57,12 +55,12 @@ describe.each(["dev", "demo"] as const)("%s data stack", (stageName) => {
   });
 });
 
-describe.each(["dev", "demo"] as const)("%s game creation infrastructure", (stageName) => {
+describe.each(["dev", "demo"] as const)("%s game creation infrastructure", (namespace) => {
   test("starts games through a stub state machine", () => {
     const app = new App();
-    const stage = new AiDiplomacyStage(app, stageName, {
+    const stage = new AiDiplomacyStage(app, namespace, {
       env: { account: "111111111111", region: "eu-central-1" },
-      stageName,
+      namespace,
       bundlePythonDependencies: false,
       gameConfigPath: TEST_GAME_CONFIG_PATH,
     });
@@ -81,12 +79,12 @@ describe.each(["dev", "demo"] as const)("%s game creation infrastructure", (stag
   });
 });
 
-describe.each(["dev", "demo"] as const)("%s web hosting infrastructure", (stageName) => {
+describe.each(["dev", "demo"] as const)("%s web hosting infrastructure", (namespace) => {
   test("serves the SPA from an S3-origin CloudFront distribution", () => {
     const app = new App();
-    const stage = new AiDiplomacyStage(app, stageName, {
+    const stage = new AiDiplomacyStage(app, namespace, {
       env: { account: "111111111111", region: "eu-central-1" },
-      stageName,
+      namespace,
       bundlePythonDependencies: false,
       gameConfigPath: TEST_GAME_CONFIG_PATH,
     });
@@ -97,12 +95,12 @@ describe.each(["dev", "demo"] as const)("%s web hosting infrastructure", (stageN
   });
 });
 
-describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) => {
+describe.each(["dev", "demo"] as const)("%s agent infrastructure", (namespace) => {
   test("scopes adapter model access to the curated catalog", () => {
     const app = new App();
-    const stage = new AiDiplomacyStage(app, stageName, {
+    const stage = new AiDiplomacyStage(app, namespace, {
       env: { account: "111111111111", region: "eu-central-1" },
-      stageName,
+      namespace,
       bundlePythonDependencies: false,
       gameConfigPath: TEST_GAME_CONFIG_PATH,
     });
@@ -187,9 +185,9 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
 
   test("provisions managed Harness execution with private AgentCore Memory", () => {
     const app = new App();
-    const stage = new AiDiplomacyStage(app, stageName, {
+    const stage = new AiDiplomacyStage(app, namespace, {
       env: { account: "111111111111", region: "eu-central-1" },
-      stageName,
+      namespace,
       bundlePythonDependencies: false,
       gameConfigPath: TEST_GAME_CONFIG_PATH,
     });
@@ -262,7 +260,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
       Model: {
         BedrockModelConfig: {
           ModelId: "nvidia.nemotron-super-3-120b",
-          ApiFormat: "chat_completions",
+          ApiFormat: "responses",
         },
       },
     });
@@ -270,9 +268,9 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
 
   test("provisions a single fixed-model narrator Harness distinct from the power Harnesses", () => {
     const app = new App();
-    const stage = new AiDiplomacyStage(app, stageName, {
+    const stage = new AiDiplomacyStage(app, namespace, {
       env: { account: "111111111111", region: "eu-central-1" },
-      stageName,
+      namespace,
       bundlePythonDependencies: false,
       gameConfigPath: TEST_GAME_CONFIG_PATH,
     });
@@ -300,12 +298,12 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (stageName) =
   });
 });
 
-describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stageName) => {
+describe.each(["dev", "demo"] as const)("%s game initialization workflow", (namespace) => {
   test("initializes the board and invokes all seven national Harnesses", () => {
     const app = new App();
-    const stage = new AiDiplomacyStage(app, stageName, {
+    const stage = new AiDiplomacyStage(app, namespace, {
       env: { account: "111111111111", region: "eu-central-1" },
-      stageName,
+      namespace,
       bundlePythonDependencies: false,
       gameConfigPath: TEST_GAME_CONFIG_PATH,
     });
@@ -449,9 +447,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
               ".*RESOLUTION.*gameState\\.orderOutcomes.*BOARD_STATE.*InvokeNarratorTurn.*UpdateNarrativeSummary.*" +
                 "BedrockThrottlingError.*States.ALL.*WriteNarratorInfraFailure.*",
             ),
-            Match.stringLikeRegexp(
-              ".*harnessArn.*",
-            ),
+            Match.stringLikeRegexp(".*harnessArn.*"),
             Match.stringLikeRegexp(
               ".*gameId.*gameState.*resolution.*previousSummary.*config.*UpdateNarrativeSummary.*" +
                 "narratorTurn\\.narrativeSummary.*CheckNeedsRetreats.*" +
@@ -475,9 +471,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (stag
             Match.stringLikeRegexp(
               ".*harnessArn.*gameId.*power.*modelId.*gameState.*config.*WriteDiaryInfraFailure.*",
             ),
-            Match.stringLikeRegexp(
-              ".*TIMEOUT.*SKIP.*DIARY.*",
-            ),
+            Match.stringLikeRegexp(".*TIMEOUT.*SKIP.*DIARY.*"),
             Match.stringLikeRegexp(
               ".*RESOLUTION.*gameState\\.orderOutcomes.*BOARD_STATE.*AdjudicateAdjustments.*WriteAdjustmentsResolutionFrames.*",
             ),

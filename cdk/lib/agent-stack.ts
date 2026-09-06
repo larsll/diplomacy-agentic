@@ -98,7 +98,12 @@ export class AgentStack extends StageStack {
     const actions = JSON.parse(
       readFileSync(`${__dirname}/../../agents/schema/actions.json`, "utf8"),
     ) as HarnessAction[];
-    const stageLabel = props.stageName === "dev" ? "Dev" : "Demo";
+    // AgentCore resource names are alphanumeric-only, so hyphens in the namespace are stripped;
+    // each hyphen-separated segment is capitalized instead (e.g. "pr-12" -> "Pr12").
+    const stageLabel = props.namespace
+      .split("-")
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join("");
     // Context override for testing a model without editing default-game-config.json, e.g.:
     //   cdk deploy dev/Agent -c agentModelId=eu.google.gemma-4-26b-a4b-v1:0
     //   cdk deploy dev/Agent -c agentModelId:FRANCE=eu.google.gemma-4-26b-a4b-v1:0
