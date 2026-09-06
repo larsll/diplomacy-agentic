@@ -40,7 +40,7 @@ help:						## Show this help
 install: install.python install.cdk install.web	## Install Python + CDK + web dependencies
 
 .venv/.installed: requirements-dev.txt pyproject.toml	# (internal) rebuild venv when deps change
-	python3.14 -m venv .venv
+	python3.14 -m venv .venv --prompt ai-diplomacy
 	.venv/bin/pip install --quiet -r requirements-dev.txt
 	@touch .venv/.installed
 
