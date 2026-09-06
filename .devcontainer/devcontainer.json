@@ -17,7 +17,7 @@
   },
   "mounts": [
     // Named volume (not a host bind mount) so bash history survives container rebuilds.
-    "source=ai-diplomacy-bashhistory,target=/commandhistory,type=volume"
+    "source=ai-diplomacy-home,target=/home/${localEnv:USER:vscode},type=volume"
   ],
   "remoteEnv": {
     "PATH": "${containerWorkspaceFolder}/.venv/bin:${containerEnv:PATH}",

@@ -58,13 +58,6 @@ RUN (getent passwd ubuntu >/dev/null 2>&1 && userdel -r ubuntu || true) \
     && echo "$USERNAME ALL=(root) NOPASSWD:ALL" > /etc/sudoers.d/$USERNAME \
     && chmod 0440 /etc/sudoers.d/$USERNAME
 
-# Persist bash history across container rebuilds via the volume mounted in devcontainer.json.
-RUN SNIPPET="export PROMPT_COMMAND='history -a' && export HISTFILE=/commandhistory/.bash_history" \
-    && mkdir /commandhistory \
-    && touch /commandhistory/.bash_history \
-    && chown -R $USERNAME /commandhistory \
-    && echo "$SNIPPET" >> "/home/$USERNAME/.bashrc"
-
 USER $USERNAME
 # Docker doesn't record HOME in image env metadata for the USER directive, so
 # devcontainer.json's remoteEnv "${containerEnv:HOME}" would otherwise resolve to empty.
