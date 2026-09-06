@@ -10,7 +10,9 @@ The complete build specification and preserved design decisions are in `PLAN.md`
   a lower-risk environment to run builds/tests/deploys in.
 - CDK: `cd cdk && npm install && npm test && npx cdk synth`
 - Python setup: `python3.14 -m venv .venv`, activate it, then `pip install -r requirements-dev.txt`
-- Python Levels 0-1: `pytest engine/ agents/ api/ config/ orchestration/`
+- Python Levels 0-1: `PYTHONPATH=lib pytest engine/ lib/agents/ lib/api/ lib/config/ lib/orchestration/`
+  (agents/api/config/orchestration live under `lib/`; `PYTHONPATH=lib` is exported automatically
+  by the root Makefile).
 - Install all Python packages in `.venv`; never use global `pip`, `pip --user`, or globally installed Python tools.
 - Run Python tools by name (`pytest`, `ruff`, `mypy`, `pip`) after `.venv` is activated; VS Code terminals activate the selected workspace environment automatically.
 - In a persistent terminal, activate `.venv` once as a separate command. Run subsequent commands without a `source ... &&` prefix so command auto-approval remains stable.

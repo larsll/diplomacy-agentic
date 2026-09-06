@@ -29,18 +29,19 @@ export class OrchestrationStack extends StageStack {
     // Shared across every Lambda below: fromAsset/PythonLayerVersion fingerprint their source
     // tree on every call, so computing these once (instead of per-Lambda) avoids redundantly
     // re-walking the repo and re-bundling the identical agents/layer dependencies 6+ times.
-    const repoCode = lambda.Code.fromAsset(`${__dirname}/../..`, {
+    const repoCode = lambda.Code.fromAsset(join(__dirname, "../../lib"), {
       exclude: REPO_CODE_ASSET_EXCLUDES,
     });
-    const agentsLayer = (props.bundlePythonDependencies ?? true)
-      ? new PythonLayerVersion(this, "AgentsDependencies", {
-          entry: join(__dirname, "../../agents/layer"),
-          compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
-        })
-      : new lambda.LayerVersion(this, "AgentsDependencies", {
-          code: lambda.Code.fromAsset(join(__dirname, "../../agents/layer")),
-          compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
-        });
+    const agentsLayer =
+      (props.bundlePythonDependencies ?? true)
+        ? new PythonLayerVersion(this, "AgentsDependencies", {
+            entry: join(__dirname, "../../lib/agents/layer"),
+            compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
+          })
+        : new lambda.LayerVersion(this, "AgentsDependencies", {
+            code: lambda.Code.fromAsset(join(__dirname, "../../lib/agents/layer")),
+            compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
+          });
 
     const initializeBoard = new sfnTasks.LambdaInvoke(this, "InitializeBoard", {
       lambdaFunction: props.engineFunction,

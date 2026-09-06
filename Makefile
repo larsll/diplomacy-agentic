@@ -7,6 +7,10 @@
 
 VENV_PYTHON := .venv/bin/python3
 
+# agents/api/config/orchestration live under lib/ (see pyproject.toml); engine/
+# and scripts/ stay at the repo root and need lib/ on the import path too.
+export PYTHONPATH := lib
+
 # `make deploy namespace=alice retain=true` — see cdk/bin/ai-diplomacy.ts.
 namespace ?= dev
 retain ?=
@@ -66,7 +70,7 @@ build.web:						## Build the web SPA for production
 test: test.python test.scripts test.cdk		## Run all test suites (Python Levels 0-1 + scripts + CDK)
 
 test.python: venv					## Run Level 0-1 Python tests (engine/agents/api/config/orchestration)
-	$(VENV_PYTHON) -m pytest engine/ agents/ api/ config/ orchestration/
+	$(VENV_PYTHON) -m pytest engine/ lib/agents/ lib/api/ lib/config/ lib/orchestration/
 
 test.scripts: venv					## Run scripts/ unit tests
 	$(VENV_PYTHON) -m pytest scripts/

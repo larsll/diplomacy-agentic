@@ -49,12 +49,12 @@ export class AgentStack extends StageStack {
 
     const deploymentConfig = JSON.parse(
       readFileSync(
-        props.gameConfigPath ?? `${__dirname}/../../config/default-game-config.json`,
+        props.gameConfigPath ?? `${__dirname}/../../lib/config/default-game-config.json`,
         "utf8",
       ),
     ) as DeploymentGameConfig;
     const modelCatalog = JSON.parse(
-      readFileSync(`${__dirname}/../../config/model-catalog.json`, "utf8"),
+      readFileSync(`${__dirname}/../../lib/config/model-catalog.json`, "utf8"),
     ) as ModelCatalogEntry[];
     const modelCatalogById = new Map(modelCatalog.map((entry) => [entry.modelId, entry]));
     // Mirrors agents/harness_bridge.py's per-call model override: non-Anthropic models (e.g.
@@ -77,11 +77,11 @@ export class AgentStack extends StageStack {
       return config;
     };
     const rulesLayer = readFileSync(
-      `${__dirname}/../../agents/prompts/rules_layer.md`,
+      `${__dirname}/../../lib/agents/prompts/rules_layer.md`,
       "utf8",
     ).trim();
     const personaTemplate = readFileSync(
-      `${__dirname}/../../agents/prompts/persona_template.md`,
+      `${__dirname}/../../lib/agents/prompts/persona_template.md`,
       "utf8",
     ).trim();
     // Single source of truth for adjacency is the vendored pydip map; render it here so the
@@ -96,7 +96,7 @@ export class AgentStack extends StageStack {
       { cwd: `${__dirname}/../..`, encoding: "utf8" },
     ).trim();
     const actions = JSON.parse(
-      readFileSync(`${__dirname}/../../agents/schema/actions.json`, "utf8"),
+      readFileSync(`${__dirname}/../../lib/agents/schema/actions.json`, "utf8"),
     ) as HarnessAction[];
     // AgentCore resource names are alphanumeric-only, so hyphens in the namespace are stripped;
     // each hyphen-separated segment is capitalized instead (e.g. "pr-12" -> "Pr12").
@@ -265,11 +265,11 @@ export class AgentStack extends StageStack {
     }
 
     const narratorPrompt = readFileSync(
-      `${__dirname}/../../agents/prompts/narrator_prompt.md`,
+      `${__dirname}/../../lib/agents/prompts/narrator_prompt.md`,
       "utf8",
     ).trim();
     const narratorActions = JSON.parse(
-      readFileSync(`${__dirname}/../../agents/schema/narrator_actions.json`, "utf8"),
+      readFileSync(`${__dirname}/../../lib/agents/schema/narrator_actions.json`, "utf8"),
     ) as HarnessAction[];
     const narratorRole = new iam.Role(this, "NarratorHarnessRole", {
       assumedBy: new iam.ServicePrincipal("bedrock-agentcore.amazonaws.com"),

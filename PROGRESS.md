@@ -5,6 +5,24 @@ Append concise session notes here. Record decisions, validation evidence, blocke
 ## Milestone history (compressed)
 
 - **2026-09-05**: Fixed the mypy failure caused by generated CDK `asset.*` files in `cdk/cdk.out/`; excluded that synth output from the Python type scan so `mypy .` checks only source files. Validation: `pytest -q` passes (309 tests); `mypy .` passes after the exclusion.
+- **2026-09-06**: Moved `agents/`, `api/`, `config/`, `orchestration/` under a new `lib/` directory
+  (`lib/agents/`, etc.); `engine/` and `scripts/` stay at the repo root. Import statements are
+  unchanged (`from agents.x import y` still resolves) via `pythonpath = ["lib", "."]`
+  (pyproject.toml) and `export PYTHONPATH := lib` (Makefile). `orchestration-stack.ts`/
+  `api-stack.ts`'s `lambda.Code.fromAsset`/`PythonLayerVersion` now point at `lib/` instead of the
+  repo root, so the Lambda asset fingerprint/zip only ever contains the 58 files (700K) actually
+  needed, instead of walking the whole repo behind an exclude list that had to chase every
+  dev-tool cache dir (`.mypy_cache`, `.ruff_cache`, etc.) by hand. `REPO_CODE_ASSET_EXCLUDES`
+  (stage-stack.ts) shrank accordingly. Also fixed `agent-stack.ts`'s direct `readFileSync`/
+  `execFileSync` references to `config/`/`agents/` JSON+prompt files to the new `lib/` paths.
+  `.github/workflows/ci.yml`'s `pytest engine/ agents/ api/ config/ orchestration/` line was
+  intentionally NOT touched (workflow changes need explicit human approval) — needs a manual
+  one-line update to `pytest engine/ lib/agents/ lib/api/ lib/config/ lib/orchestration/` (with
+  `PYTHONPATH=lib` set) before CI will pass again.
+  Validation: `make test.python test.scripts` (325 + 17 passed), `make test.cdk` (16/16),
+  `make lint.python` (added `src = [".", "lib"]` to `[tool.ruff]` so isort still recognizes
+  `agents`/`api`/`config`/`orchestration` as first-party from their new location), `make
+  typecheck.python` (added `mypy_path = ["lib"]`), `npm run format:check` in `cdk/` all pass.
 - **2026-09-06**: Replaced the fixed `dev`/`demo` `stageName` union with an arbitrary `namespace`
   string (required CDK context `-c namespace=<name>`, validated: lowercase alphanumeric/hyphen,
   1-8 chars) across all six stage-aware stacks, so ad-hoc deployments (e.g. `-c namespace=alice`)

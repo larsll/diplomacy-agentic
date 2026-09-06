@@ -29,7 +29,7 @@ export class ApiStack extends StageStack {
   public constructor(scope: Construct, id: string, props: ApiStackProps) {
     super(scope, id, props);
 
-    const layerEntry = join(__dirname, "../../api/layer");
+    const layerEntry = join(__dirname, "../../lib/api/layer");
     const validationDependencies = props.bundlePythonDependencies
       ? new PythonLayerVersion(this, "ValidationDependencies", {
           entry: layerEntry,
@@ -40,7 +40,7 @@ export class ApiStack extends StageStack {
           compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
         });
 
-    const codeAsset = lambda.Code.fromAsset(join(__dirname, "../.."), {
+    const codeAsset = lambda.Code.fromAsset(join(__dirname, "../../lib"), {
       exclude: REPO_CODE_ASSET_EXCLUDES,
     });
     const pythonFunction = (name: string, handler: string): lambda.Function =>

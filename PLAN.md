@@ -607,7 +607,7 @@ Full spec: ai-diplomacy-implementation-plan.md (this repo's docs/ or root).
 ## Build & test
 - CDK: cd cdk && npm install && npm test && npx cdk synth
 - Python setup: `python3.14 -m venv .venv`, activate it, then `pip install -r requirements-dev.txt`
-- Python (Level 0-1, no AWS creds needed): `pytest engine/ agents/ api/ config/ orchestration/`
+- Python (Level 0-1, no AWS creds needed): `PYTHONPATH=lib pytest engine/ lib/agents/ lib/api/ lib/config/ lib/orchestration/`
 - Step Functions Local + moto tests need Docker — see orchestration/tests/README.md
 
 ## Before marking any task done

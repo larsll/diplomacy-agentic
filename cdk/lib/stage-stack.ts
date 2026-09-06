@@ -15,30 +15,17 @@ export function validateNamespace(namespace: string): void {
   }
 }
 
-// Shared by every `lambda.Code.fromAsset(repoRoot, { exclude })` call (orchestration-stack.ts,
-// api-stack.ts) so the patterns don't drift between stacks. Mirrors ../../.gitignore's dev-tool
-// caches, which are NOT excluded by default and otherwise get fingerprinted and zipped into
-// every Lambda's deployment package, dominating synth time (e.g. .mypy_cache alone was 2500+
-// files/63MB).
+// Shared by every `lambda.Code.fromAsset(repoRoot + "/lib", { exclude })` call
+// (orchestration-stack.ts, api-stack.ts). lib/ only holds agents/api/config/orchestration
+// (see pyproject.toml), so nothing outside it (cdk/, web/, docs/, .venv, .git, etc.) is ever
+// walked or zipped in the first place; this just excludes dev-tool caches that get generated
+// inside lib/ itself by running pytest/mypy/ruff locally.
 export const REPO_CODE_ASSET_EXCLUDES = [
-  ".git/**",
-  ".venv/**",
-  "cdk/**",
-  "engine/**",
-  "web/**",
-  ".github/**",
-  ".devcontainer/**",
-  ".vscode/**",
-  ".claude/**",
   ".mypy_cache/**",
   ".pytest_cache/**",
   ".ruff_cache/**",
   "**/__pycache__/**",
   "**/*.py[cod]",
-  "docs/**",
-  "PLAN.md",
-  "PROGRESS.md",
-  "UPDATE.md",
 ];
 
 export interface StageStackProps extends StackProps {
