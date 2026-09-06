@@ -22,7 +22,7 @@
   "remoteEnv": {
     "PATH": "${containerWorkspaceFolder}/.venv/bin:${containerEnv:PATH}",
     // Bypasses VS Code's host-forwarded docker credential helper (broken for Windows
-    // hosts using docker-credential-wincred); see post-create.sh for the matching setup.
+    // hosts using docker-credential-wincred); see Dockerfile for the matching setup.
     "DOCKER_CONFIG": "${containerEnv:HOME}/.docker-devcontainer",
     // Makes the scoped AgenticDeveloper profile (docs/iam/) the default for AWS CLI/SDK
     // and the AWS Toolkit, without needing --profile on every command.

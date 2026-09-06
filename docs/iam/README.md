@@ -51,10 +51,10 @@ One known gap, called out inline in the policy:
   reading them.
 
 Also worth noting: `ecr:GetAuthorizationToken`, `ecr-public:GetAuthorizationToken`,
-`sts:GetServiceBearerToken` (used by `.devcontainer/post-create.sh`/`make docker.login` to
-authenticate `docker` to `public.ecr.aws`), and `cloudformation:ListStacks` cannot be scoped by
-resource ARN — AWS requires `Resource: "*"` for all four. All are metadata-only (they let you
-obtain a registry login token / list stack *names*), not access to other accounts' data.
+`sts:GetServiceBearerToken` (used by `make docker.login` to authenticate `docker` to
+`public.ecr.aws`), and `cloudformation:ListStacks` cannot be scoped by resource ARN — AWS requires
+`Resource: "*"` for all four. All are metadata-only (they let you obtain a registry login token /
+list stack *names*), not access to other accounts' data.
 
 ## One-time setup
 
@@ -149,8 +149,14 @@ token, so it still uses the user's access key created above, delivered as Codesp
    `aws_secret_access_key`.
 2. Configure two **Codespaces secrets** (repo Settings > Secrets and variables > Codespaces):
    `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (the `AiDiplomacy-AgenticDeveloper` user's key).
-3. `.devcontainer/post-create.sh` writes the same `ai-diplomacy` profile described above from
-   those secrets on Codespace creation. No-op if they aren't configured.
+   Codespaces exposes these as environment variables in the container.
+3. Same one-time step as the local devcontainer (see "Using it" above), sourced from those
+   env vars instead of typed by hand:
+   ```bash
+   aws configure set aws_access_key_id "$AWS_ACCESS_KEY_ID" --profile ai-diplomacy
+   aws configure set aws_secret_access_key "$AWS_SECRET_ACCESS_KEY" --profile ai-diplomacy
+   aws configure set region eu-central-1 --profile ai-diplomacy
+   ```
 
 **The Copilot coding agent** runs `copilot-setup-steps.yml` as a normal GitHub Actions job, so it
 uses GitHub's OIDC identity provider instead — no long-lived keys or secrets at all:
