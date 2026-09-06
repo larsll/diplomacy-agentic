@@ -6,8 +6,8 @@ import { Construct } from "constructs";
 
 import { StageStack, StageStackProps } from "./stage-stack";
 
-// S3 + CloudFront hosting for the Cloudscape SPA (§10 of PLAN.md). No custom domain
-// yet (§10.1 deferred); `dev` runs on the default CloudFront domain.
+// S3 + CloudFront hosting for the Cloudscape SPA (docs/architecture/api-and-web.md). No custom
+// domain yet (deferred; see docs/deferred-work.md); `dev` runs on the default CloudFront domain.
 export class WebStack extends StageStack {
   public readonly bucket: s3.Bucket;
   public readonly distribution: cloudfront.Distribution;

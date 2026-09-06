@@ -2,7 +2,10 @@
 
 ## Project
 AI Diplomacy demo: seven LLM agents play Diplomacy through AWS CDK, Step Functions, and Bedrock.
-The complete build specification and preserved design decisions are in `PLAN.md`.
+Architecture, data model, and component docs live under `docs/architecture/` (start at
+`docs/architecture/README.md`); preserved design decisions with rationale are individual ADRs under
+`docs/adr/`. `PLAN.md` is superseded by these and kept only as a historical pointer. Work is
+tracked as GitHub issues and pull requests, not in `PLAN.md`/`PROGRESS.md`.
 
 ## Build and test
 - Prefer working inside the devcontainer (`.devcontainer/`): it provisions Python 3.14, Node LTS,
@@ -19,10 +22,18 @@ The complete build specification and preserved design decisions are in `PLAN.md`
 - Add `--no-cli-pager` to every `aws` CLI command so agent-run commands never open an interactive pager.
 - Step Functions Local and moto tests require Docker; see `orchestration/tests/README.md` when present.
 
+## Workflow
+- Every fix or feature starts from an up-to-date `main`, on a new branch (never commit directly to
+  `main`): `git checkout main && git pull && git checkout -b <short-topic>`.
+- Open a pull request for the branch (`gh pr create`) once the change is ready for review; link the
+  GitHub issue it addresses (e.g. `Fixes #123`) instead of writing a `PROGRESS.md` entry.
+- Use GitHub issues to track bugs and work items; use PR descriptions and commit messages to record
+  decisions, validation evidence, and follow-up work instead of appending to `PROGRESS.md`.
+
 ## Before marking work done
 - Run the specific tests named by the task's acceptance criteria and report their output.
 - Review the diff against `docs/checklists/code-review.md`.
-- Append decisions, validation results, and unfinished work to `PROGRESS.md`.
+- Summarize decisions, validation results, and unfinished work in the pull request description.
 
 ## Preserved decisions
 - `pydip` is the sole authority for order legality and adjudication; never delegate either to an LLM.

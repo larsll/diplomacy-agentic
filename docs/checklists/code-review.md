@@ -4,7 +4,7 @@ Use this checklist for every change. Mark non-applicable items explicitly rather
 
 ## Correctness
 
-- [ ] The implementation matches the acceptance criteria and preserves the decisions in `PLAN.md` section 17.
+- [ ] The implementation matches the acceptance criteria and preserves the decisions in `docs/adr/`.
 - [ ] Adjudication and legal-order validation remain deterministic and owned by `pydip`.
 - [ ] Orders and messages use forced tool calls; no model prose is parsed for structured output.
 - [ ] Model-quality failures are reason-coded degraded events; infrastructure throttling is excluded.

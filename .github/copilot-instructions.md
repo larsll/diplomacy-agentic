@@ -9,8 +9,10 @@ before making any change. The points below are repeated here because they're eas
   either to an LLM.
 - Extract messages and orders through forced tool use; never parse them from free text.
 - Never commit credentials, account identifiers, secrets, or generated local environment files.
+- Never commit directly to `main`; do the work on a new branch and open a pull request.
 - Run the tests named by the task's acceptance criteria, review the diff against
-  `docs/checklists/code-review.md`, and append notes to `PROGRESS.md` before considering work done.
+  `docs/checklists/code-review.md`, and summarize validation results in the pull request
+  description before considering work done.
 
 ## Codespaces and the coding agent environment
 
