@@ -10,6 +10,7 @@ from typing import Any, cast
 import boto3
 from boto3.dynamodb.conditions import Attr
 
+from api.cors import cors_headers
 from api.step_functions import reconcile_status
 
 
@@ -37,7 +38,7 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         body["nextCursor"] = _encode_cursor(result["LastEvaluatedKey"])
     return {
         "statusCode": 200,
-        "headers": {"content-type": "application/json"},
+        "headers": cors_headers(event),
         "body": json.dumps(body),
     }
 

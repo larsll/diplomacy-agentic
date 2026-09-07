@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import boto3
 
+from api.cors import cors_headers
 from config.game_config import InvalidGameConfigError, merge_game_config
 
 _CONFIG_DIR = Path(__file__).parent.parent / "config"
@@ -26,7 +27,7 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         body = json.loads(event.get("body") or "{}")
         resolved_config = merge_game_config(body, defaults=_load_default_config())
     except (InvalidGameConfigError, json.JSONDecodeError) as error:
-        return _response(400, {"message": str(error)})
+        return _response(event, 400, {"message": str(error)})
 
     cost_estimate = _estimate_cost(resolved_config)
     game_id = str(uuid4())
@@ -58,13 +59,13 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     warning = _budget_warning(resolved_config["budget"]["maxSpendUsd"], cost_estimate)
     if warning:
         response_body["warning"] = warning
-    return _response(201, response_body)
+    return _response(event, 201, response_body)
 
 
-def _response(status_code: int, body: dict[str, Any]) -> dict[str, Any]:
+def _response(event: dict[str, Any], status_code: int, body: dict[str, Any]) -> dict[str, Any]:
     return {
         "statusCode": status_code,
-        "headers": {"content-type": "application/json"},
+        "headers": cors_headers(event),
         "body": json.dumps(body),
     }
 

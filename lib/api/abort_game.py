@@ -9,6 +9,7 @@ from typing import Any
 
 import boto3
 
+from api.cors import cors_headers
 from api.step_functions import execution_arn
 from orchestration.frame_writer import write_frame
 
@@ -19,9 +20,9 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     games_table = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
     item = games_table.get_item(Key={"PK": f"GAME#{game_id}", "SK": "META"}).get("Item")
     if item is None:
-        return _response(404, {"message": f"Game {game_id} not found."})
+        return _response(event, 404, {"message": f"Game {game_id} not found."})
     if item["status"] != "RUNNING":
-        return _response(409, {"message": f"Game {game_id} is not running."})
+        return _response(event, 409, {"message": f"Game {game_id} is not running."})
 
     boto3.client("stepfunctions").stop_execution(
         executionArn=execution_arn(os.environ["STATE_MACHINE_ARN"], game_id),
@@ -42,12 +43,12 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             "payload": {"reason": "Manually aborted via API."},
         },
     )
-    return _response(200, {"gameId": game_id, "status": "ABORTED"})
+    return _response(event, 200, {"gameId": game_id, "status": "ABORTED"})
 
 
-def _response(status_code: int, body: dict[str, Any]) -> dict[str, Any]:
+def _response(event: dict[str, Any], status_code: int, body: dict[str, Any]) -> dict[str, Any]:
     return {
         "statusCode": status_code,
-        "headers": {"content-type": "application/json"},
+        "headers": cors_headers(event),
         "body": json.dumps(body),
     }

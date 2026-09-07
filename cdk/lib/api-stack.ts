@@ -43,6 +43,7 @@ export class ApiStack extends StageStack {
     const codeAsset = lambda.Code.fromAsset(join(__dirname, "../../lib"), {
       exclude: REPO_CODE_ASSET_EXCLUDES,
     });
+    const allowedOrigins = [props.webOriginUrl, "http://localhost:5173"];
     const pythonFunction = (name: string, handler: string): lambda.Function =>
       new lambda.Function(this, name, {
         runtime: lambda.Runtime.PYTHON_3_14,
@@ -50,6 +51,9 @@ export class ApiStack extends StageStack {
         code: codeAsset,
         layers: [validationDependencies],
         timeout: Duration.seconds(30),
+        // Lambda-proxy integration responses bypass API Gateway's CORS config entirely, so each
+        // handler echoes its own Access-Control-Allow-Origin via lib/api/cors.py using this list.
+        environment: { ALLOWED_ORIGINS: allowedOrigins.join(",") },
         // Explicit LogGroup (not the Lambda service's implicit one) so it inherits the stack's
         // "Application" tag and the developer IAM policy's tag-conditioned logs:* grant applies.
         logGroup: new logs.LogGroup(this, `${name}Logs`, {
@@ -132,10 +136,28 @@ export class ApiStack extends StageStack {
       restApiName: `ai-diplomacy-${props.namespace}`,
       deployOptions: { stageName: props.namespace },
       defaultCorsPreflightOptions: {
-        allowOrigins: [props.webOriginUrl, "http://localhost:5173"],
+        allowOrigins: allowedOrigins,
         allowMethods: apigateway.Cors.ALL_METHODS,
         allowHeaders: [...apigateway.Cors.DEFAULT_HEADERS, "Authorization"],
+        allowCredentials: true,
       },
+    });
+
+    // API Gateway's built-in Gateway Responses (401 UNAUTHORIZED, 403 ACCESS_DENIED, etc.) skip
+    // defaultCorsPreflightOptions entirely, so an expired/missing token surfaces in the browser as
+    // an opaque CORS error instead of the real auth failure. Echo the request's Origin back so
+    // both the deployed webOriginUrl and localhost dev keep working.
+    const corsGatewayResponseHeaders = {
+      "Access-Control-Allow-Origin": "method.request.header.origin",
+      "Access-Control-Allow-Headers": "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token,X-Amz-User-Agent'",
+    };
+    this.api.addGatewayResponse("Default4xx", {
+      type: apigateway.ResponseType.DEFAULT_4XX,
+      responseHeaders: corsGatewayResponseHeaders,
+    });
+    this.api.addGatewayResponse("Default5xx", {
+      type: apigateway.ResponseType.DEFAULT_5XX,
+      responseHeaders: corsGatewayResponseHeaders,
     });
 
     const config = this.api.root.addResource("config");

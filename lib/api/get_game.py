@@ -8,6 +8,7 @@ from typing import Any
 
 import boto3
 
+from api.cors import cors_headers
 from api.step_functions import reconcile_status
 
 
@@ -17,7 +18,7 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     table = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
     item = table.get_item(Key={"PK": f"GAME#{game_id}", "SK": "META"}).get("Item")
     if item is None:
-        return _response(404, {"message": f"Game {game_id} not found."})
+        return _response(event, 404, {"message": f"Game {game_id} not found."})
 
     status = reconcile_status(
         boto3.client("stepfunctions"), os.environ["STATE_MACHINE_ARN"], game_id, item["status"]
@@ -31,6 +32,7 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         )
 
     return _response(
+        event,
         200,
         {
             "gameId": game_id,
@@ -43,9 +45,9 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     )
 
 
-def _response(status_code: int, body: dict[str, Any]) -> dict[str, Any]:
+def _response(event: dict[str, Any], status_code: int, body: dict[str, Any]) -> dict[str, Any]:
     return {
         "statusCode": status_code,
-        "headers": {"content-type": "application/json"},
+        "headers": cors_headers(event),
         "body": json.dumps(body, default=float),
     }
