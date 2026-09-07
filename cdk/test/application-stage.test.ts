@@ -107,9 +107,10 @@ describe.each(["dev", "demo"] as const)("%s web hosting infrastructure", (namesp
         hostedZoneName: "example.com",
       },
     });
-    const template = Template.fromStack(stage.applicationStacks[5]);
+    const webTemplate = Template.fromStack(stage.applicationStacks[5]);
+    const apiTemplate = Template.fromStack(stage.applicationStacks[4]);
 
-    template.hasResourceProperties("AWS::CloudFront::Distribution", {
+    webTemplate.hasResourceProperties("AWS::CloudFront::Distribution", {
       DistributionConfig: {
         Aliases: [`spa-${namespace}.example.com`],
         ViewerCertificate: Match.objectLike({
@@ -117,8 +118,26 @@ describe.each(["dev", "demo"] as const)("%s web hosting infrastructure", (namesp
         }),
       },
     });
-    template.resourceCountIs("AWS::Route53::RecordSet", 2);
-    template.hasOutput("SiteUrl", { Value: `https://spa-${namespace}.example.com` });
+    webTemplate.resourceCountIs("AWS::Route53::RecordSet", 2);
+    webTemplate.hasOutput("SiteUrl", { Value: `https://spa-${namespace}.example.com` });
+
+    apiTemplate.hasResourceProperties("AWS::Lambda::Function", {
+      Environment: {
+        Variables: Match.objectLike({
+          ALLOWED_ORIGINS: `https://spa-${namespace}.example.com,http://localhost:5173`,
+        }),
+      },
+    });
+    apiTemplate.hasResourceProperties("AWS::Cognito::UserPoolClient", {
+      CallbackURLs: Match.arrayWith([
+        Match.stringLikeRegexp("^https://spa-.*\\.example\\.com$"),
+        "http://localhost:5173",
+      ]),
+      LogoutURLs: Match.arrayWith([
+        Match.stringLikeRegexp("^https://spa-.*\\.example\\.com$"),
+        "http://localhost:5173",
+      ]),
+    });
   });
 });
 
