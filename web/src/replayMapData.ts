@@ -80,7 +80,6 @@ export const FLEET_MARKERS: Record<string, string> = {
   "Berlin Coast": "F_BER",
   "Black Sea": "F_BLA",
   "Brest Coast": "F_BRE",
-  "Bulgaria East Coast": "F_BUL:NC",
   "Bulgaria North Coast": "F_BUL:NC",
   "Bulgaria South Coast": "F_BUL:SC",
   "Clyde Coast": "F_CLY",

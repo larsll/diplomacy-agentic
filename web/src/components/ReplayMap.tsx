@@ -28,24 +28,39 @@ interface UnitMarker {
 const MAP_VIEWBOX = "0 0 1152 966";
 const UNIT_MARKER_ID = /^[AF]_[A-Z]+(?::[A-Z]+)?$/;
 let diplomacyMapSvgPromise: Promise<string> | null = null;
+let diplomacyMapSvgCache: string | null = null;
+
+interface PreparedTemplate {
+  svg: SVGSVGElement;
+  unitPositions: Record<string, MapPoint>;
+}
 
 export default function ReplayMap({ board }: { board: BoardPayload | undefined }) {
   const [svgTemplate, setSvgTemplate] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    loadDiplomacyMapSvg().then((svg) => {
-      if (!cancelled) setSvgTemplate(svg);
-    });
+    loadDiplomacyMapSvg()
+      .then((svg) => {
+        if (cancelled) return;
+        setSvgTemplate(svg);
+        setLoadError(null);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setLoadError(error instanceof Error ? error.message : "Unable to load diplomacy map.");
+        }
+      });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  const renderedMap = useMemo(() => {
-    if (!board || !svgTemplate) return null;
-
+  const template = useMemo<PreparedTemplate | null>(() => {
+    if (!svgTemplate) return null;
     const document = new DOMParser().parseFromString(svgTemplate, "image/svg+xml");
+    sanitizeSvg(document);
     const unitPositions: Record<string, MapPoint> = {};
     for (const node of document.querySelectorAll("[id]")) {
       const id = node.getAttribute("id");
@@ -60,22 +75,33 @@ export default function ReplayMap({ board }: { board: BoardPayload | undefined }
       node.setAttribute("display", "none");
     }
 
+    const svg = document.documentElement;
+    svg.setAttribute("viewBox", svg.getAttribute("viewBox") ?? MAP_VIEWBOX);
+    svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+    svg.setAttribute("style", "width: 100%; height: auto; display: block;");
+
+    return { svg: svg as unknown as SVGSVGElement, unitPositions };
+  }, [svgTemplate]);
+
+  const renderedMap = useMemo(() => {
+    if (!board || !template) return null;
+
+    const svg = template.svg.cloneNode(true) as SVGSVGElement;
     for (const [power, territories] of Object.entries(board.supplyCenters)) {
       const palette = POWER_COLORS[power];
       if (!palette) continue;
 
       for (const territory of territories) {
         const markerId = SUPPLY_CENTER_MARKERS[territory];
-        if (markerId) tintSupplyCenter(document.getElementById(markerId), palette.background);
+        if (markerId) tintSupplyCenter(findMarker(svg, markerId), palette.background);
       }
     }
 
     const units: UnitMarker[] = [];
     const missing: string[] = [];
     for (const unit of board.units) {
-      const markerId =
-        unit.type === "ARMY" ? ARMY_MARKERS[unit.location] : FLEET_MARKERS[normalizeFleetLocation(unit.location)];
-      const point = markerId ? unitPositions[markerId] : undefined;
+      const markerId = unit.type === "ARMY" ? ARMY_MARKERS[unit.location] : FLEET_MARKERS[unit.location];
+      const point = markerId ? template.unitPositions[markerId] : undefined;
       if (!markerId || !point) {
         missing.push(`${unit.type} ${unit.location}`);
         continue;
@@ -91,16 +117,24 @@ export default function ReplayMap({ board }: { board: BoardPayload | undefined }
       });
     }
 
-    const svg = document.documentElement;
-    svg.setAttribute("viewBox", svg.getAttribute("viewBox") ?? MAP_VIEWBOX);
-    svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
-    svg.setAttribute("style", "width: 100%; height: auto; display: block;");
-
     return { svgMarkup: svg.outerHTML, units, missing };
-  }, [board, svgTemplate]);
+  }, [board, template]);
 
   if (!board) return null;
-  if (!renderedMap) return <Box color="text-body-secondary">Loading map…</Box>;
+  if (loadError) {
+    return (
+      <div role="alert" aria-live="assertive">
+        <Box color="text-status-error">{loadError}</Box>
+      </div>
+    );
+  }
+  if (!renderedMap) {
+    return (
+      <div role="status" aria-live="polite">
+        <Box color="text-body-secondary">Loading map…</Box>
+      </div>
+    );
+  }
 
   return (
     <Box>
@@ -150,16 +184,47 @@ export default function ReplayMap({ board }: { board: BoardPayload | undefined }
   );
 }
 
-function normalizeFleetLocation(location: string): string {
-  return location === "Bulgaria East Coast" ? "Bulgaria North Coast" : location;
-}
-
 function loadDiplomacyMapSvg(): Promise<string> {
+  if (diplomacyMapSvgCache) return Promise.resolve(diplomacyMapSvgCache);
   diplomacyMapSvgPromise ??= fetch(diplomacyMapAssetUrl).then(async (response) => {
     if (!response.ok) throw new Error(`Unable to load diplomacy map: ${response.status}`);
-    return response.text();
+    const svg = await response.text();
+    diplomacyMapSvgCache = svg;
+    return svg;
   });
-  return diplomacyMapSvgPromise;
+  return diplomacyMapSvgPromise.catch((error: unknown) => {
+    diplomacyMapSvgPromise = null;
+    throw error;
+  });
+}
+
+function sanitizeSvg(document: XMLDocument) {
+  document.querySelectorAll("script, style, foreignObject").forEach((node) => node.remove());
+  document.querySelectorAll("*").forEach((node) => {
+    for (const attribute of [...node.attributes]) {
+      const name = attribute.name.toLowerCase();
+      if (name.startsWith("on")) node.removeAttribute(attribute.name);
+      if ((name === "href" || name.endsWith(":href")) && !isSafeSvgHref(attribute.value)) {
+        node.removeAttribute(attribute.name);
+      }
+      if (name === "style" && isUnsafeInlineStyle(attribute.value)) {
+        node.removeAttribute(attribute.name);
+      }
+    }
+  });
+}
+
+function findMarker(svg: SVGSVGElement, markerId: string): Element | null {
+  return svg.querySelector(`[id="${markerId}"]`);
+}
+
+function isSafeSvgHref(value: string): boolean {
+  const normalized = value.trim().toLowerCase();
+  return normalized.startsWith("#") || normalized.startsWith("data:image/");
+}
+
+function isUnsafeInlineStyle(value: string): boolean {
+  return /url\s*\(|@import|expression\s*\(/i.test(value);
 }
 
 function tintSupplyCenter(marker: Element | null, color: string) {
