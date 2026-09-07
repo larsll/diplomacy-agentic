@@ -40,8 +40,10 @@ suite.
   deployment gate.
 
 **UI:**
-- React Testing Library against Cloudscape components with mocked API responses — not yet
-  implemented (see [deferred-work.md](deferred-work.md)).
+- `web/src/components/replayMapSvg.test.ts` — jsdom/Vitest golden-SVG tests for Replay map
+  rendering against checked-in example images.
+- Broader React Testing Library coverage against Cloudscape components with mocked API responses is
+  still not implemented.
 
 **In CI, practically:** a fast job (Levels 0–2, every push, no real AWS credentials needed) and a
 slow/manual one (Levels 3–4, needs real credentials and budget).

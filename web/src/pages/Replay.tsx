@@ -14,16 +14,11 @@ import { useNavigate, useParams } from "react-router-dom";
 import type { Frame, GameDetail } from "../api";
 import { GAME_STATUS_INDICATOR_TYPE, abortGame, frameCursorAfter, getFrames, getGame } from "../api";
 import ReplayMap from "../components/ReplayMap";
+import type { BoardPayload } from "../components/replayMapSvg";
 import { POWER_COLORS } from "../replayMapData";
 import { useSplitPanel } from "../splitPanelContext";
 
 const POLL_INTERVAL_MS = 4000;
-
-type BoardPayload = {
-  phase: string;
-  units: { power: string; type: string; location: string }[];
-  supplyCenters: Record<string, string[]>;
-};
 
 export default function Replay() {
   const { gameId = "" } = useParams();
