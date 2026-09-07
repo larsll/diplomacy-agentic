@@ -53,10 +53,9 @@ every build.
 ### Custom domain (SPA)
 
 The Web stack can optionally configure a CloudFront alias + Route53 records using an existing
-hosted zone and an existing ACM certificate (issued in `us-east-1`, as required by CloudFront).
-Provide all four CDK context values together:
+hosted zone. The stack creates and DNS-validates the ACM certificate in `us-east-1` (required by
+CloudFront) against that zone. Provide all three CDK context values together:
 
-- `webCertificateArn`
 - `webDomainName` (for example `diplomacy.example.com`)
 - `webHostedZoneId`
 - `webHostedZoneName`

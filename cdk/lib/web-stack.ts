@@ -10,8 +10,6 @@ import { Construct } from "constructs";
 import { StageStack, StageStackProps } from "./stage-stack";
 
 export interface WebCustomDomainConfig {
-  // Must be an ACM certificate ARN in us-east-1 (CloudFront requirement).
-  readonly certificateArn: string;
   readonly domainName: string;
   // Hosted zone is assumed to already exist; this stack only creates alias records.
   readonly hostedZoneId: string;
@@ -38,18 +36,19 @@ export class WebStack extends StageStack {
       autoDeleteObjects: !props.retain,
     });
 
-    const hostedZone = props.customDomain
+    const customDomain = validateCustomDomain(props.customDomain);
+    const hostedZone = customDomain
       ? route53.HostedZone.fromHostedZoneAttributes(this, "HostedZone", {
-          hostedZoneId: props.customDomain.hostedZoneId,
-          zoneName: props.customDomain.hostedZoneName,
+          hostedZoneId: customDomain.hostedZoneId,
+          zoneName: customDomain.hostedZoneName,
         })
       : undefined;
-    const certificate = props.customDomain
-      ? certificatemanager.Certificate.fromCertificateArn(
-          this,
-          "SiteCertificate",
-          props.customDomain.certificateArn,
-        )
+    const certificate = customDomain && hostedZone
+      ? new certificatemanager.DnsValidatedCertificate(this, "SiteCertificate", {
+          domainName: customDomain.domainName,
+          hostedZone,
+          region: "us-east-1",
+        })
       : undefined;
     this.distribution = new cloudfront.Distribution(this, "Distribution", {
       defaultRootObject: "index.html",
@@ -64,28 +63,42 @@ export class WebStack extends StageStack {
         { httpStatus: 404, responseHttpStatus: 200, responsePagePath: "/index.html" },
       ],
       certificate,
-      domainNames: props.customDomain ? [props.customDomain.domainName] : undefined,
+      domainNames: customDomain ? [customDomain.domainName] : undefined,
     });
 
-    if (props.customDomain && hostedZone) {
+    if (customDomain && hostedZone) {
       new route53.ARecord(this, "SiteAliasRecord", {
         zone: hostedZone,
-        recordName: props.customDomain.domainName,
+        recordName: customDomain.domainName,
         target: route53.RecordTarget.fromAlias(new route53Targets.CloudFrontTarget(this.distribution)),
       });
       new route53.AaaaRecord(this, "SiteAliasRecordIpv6", {
         zone: hostedZone,
-        recordName: props.customDomain.domainName,
+        recordName: customDomain.domainName,
         target: route53.RecordTarget.fromAlias(new route53Targets.CloudFrontTarget(this.distribution)),
       });
     }
 
-    this.originUrl = props.customDomain
-      ? `https://${props.customDomain.domainName}`
+    this.originUrl = customDomain
+      ? `https://${customDomain.domainName}`
       : `https://${this.distribution.distributionDomainName}`;
 
     new CfnOutput(this, "SiteUrl", { value: this.originUrl });
     new CfnOutput(this, "SiteBucketName", { value: this.bucket.bucketName });
     new CfnOutput(this, "DistributionId", { value: this.distribution.distributionId });
   }
+}
+
+function validateCustomDomain(
+  customDomain: WebCustomDomainConfig | undefined,
+): WebCustomDomainConfig | undefined {
+  if (!customDomain) {
+    return undefined;
+  }
+  if (!customDomain.domainName || !customDomain.hostedZoneId || !customDomain.hostedZoneName) {
+    throw new Error(
+      "customDomain requires domainName, hostedZoneId, and hostedZoneName when configured.",
+    );
+  }
+  return customDomain;
 }
