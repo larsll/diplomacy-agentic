@@ -63,7 +63,9 @@ export interface CostEstimate {
   maximum: number;
 }
 
-const BASE_URL = import.meta.env.VITE_API_BASE_URL as string;
+// Strip any trailing slash so `${BASE_URL}${path}` never doubles up (e.g. CDK's RestApi.url
+// always ends with "/").
+const BASE_URL = (import.meta.env.VITE_API_BASE_URL as string)?.replace(/\/+$/, "");
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!BASE_URL) throw new Error("VITE_API_BASE_URL must be configured.");
