@@ -9,10 +9,12 @@ from typing import Any
 
 import boto3
 
+from api.cors import cors_headers
+
 _MODEL_CATALOG_PATH = Path(__file__).parent.parent / "config" / "model-catalog.json"
 
 
-def lambda_handler(_event: dict[str, Any], _context: Any) -> dict[str, Any]:
+def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Return the SSM-resolved default config plus the static model catalog."""
     default_config = json.loads(
         boto3.client("ssm").get_parameter(Name=os.environ["DEFAULT_GAME_CONFIG_PARAMETER_NAME"])[
@@ -23,6 +25,6 @@ def lambda_handler(_event: dict[str, Any], _context: Any) -> dict[str, Any]:
         model_catalog = json.load(catalog_file)
     return {
         "statusCode": 200,
-        "headers": {"content-type": "application/json"},
+        "headers": cors_headers(event),
         "body": json.dumps({"defaultConfig": default_config, "modelCatalog": model_catalog}),
     }
