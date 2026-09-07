@@ -66,6 +66,7 @@ function Shell() {
         splitPanelOpen={isOpen && panel !== null}
         onSplitPanelToggle={({ detail }) => setOpen(detail.open)}
         splitPanel={panel ? <SplitPanel header={panel.header}>{panel.body}</SplitPanel> : undefined}
+        splitPanelPreferences={{ position: 'side' }}
         content={
           <RouteErrorBoundary key={routeKey}>
             <Suspense fallback={<Spinner size="large" />}>
