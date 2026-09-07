@@ -3,8 +3,6 @@
 Explicitly out of scope for now, not oversights. New work items should become GitHub issues rather
 than entries here; this list is a snapshot carried over from the original planning document.
 
-- Graphical map rendering in Replay (structured table view ships; SVG/graphic map is a stretch
-  goal).
 - Live/streaming replay of an in-progress game (AppSync/WebSocket) — replay is post-hoc only.
 - "Alliance durability"/"betrayal" metrics — the scoreboard is win progress + rules-compliance
   only.

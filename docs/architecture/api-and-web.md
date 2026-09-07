@@ -39,8 +39,8 @@ Three pages:
 2. **Replay** — message-by-message playback over `GET /games/{id}/frames`: play/pause/step/speed
    controls, a running log panel (messages, orders, resolutions, `NARRATION` frames in order), a
    `DEGRADED_EVENT` frame rendered as a visible badge/alert tied to the offending power, an Abort
-   button while a game is `RUNNING`. Board-state panel updates on `BOARD_STATE` frames (a
-   structured table of units/supply-centers per power — a graphical map is a stretch goal).
+   button while a game is `RUNNING`. Completed-game board states render both a structured per-phase
+   supply-center table and an SVG map of unit positions and supply-center ownership.
 3. **Scoreboard** — per game (or aggregated across games by model): supply-center trajectory per
    power, and the compliance metric from `DEGRADED_EVENT` counts (illegal order / malformed output
    / timeout, broken out — throttling retries are explicitly excluded from this count).

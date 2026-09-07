@@ -13,6 +13,8 @@ import { useNavigate, useParams } from "react-router-dom";
 
 import type { Frame, GameDetail } from "../api";
 import { GAME_STATUS_INDICATOR_TYPE, abortGame, frameCursorAfter, getFrames, getGame } from "../api";
+import ReplayMap from "../components/ReplayMap";
+import { POWER_COLORS } from "../replayMapData";
 import { useSplitPanel } from "../splitPanelContext";
 
 const POLL_INTERVAL_MS = 4000;
@@ -271,35 +273,38 @@ function CompletedGameSplitView({
         </Header>
       }
     >
-      <Table
-        columnDefinitions={[
-          { id: "phase", header: "Phase", cell: (item) => item.phase },
-          { id: "frameCount", header: "Frames", cell: (item) => item.frameCount },
-          ...powers.map((power) => ({
-            id: `sc-${power}`,
-            header: power,
-            cell: (item: TurnSummary) => item.board?.supplyCenters[power]?.length ?? 0,
-          })),
-          {
-            id: "notable",
-            header: "Notable events",
-            cell: (item) => (
-              <SpaceBetween direction="horizontal" size="xs">
-                {item.degraded > 0 && <Badge color="red">{item.degraded} degraded</Badge>}
-                {item.eliminated && <Badge color="red">Elimination</Badge>}
-                {item.gameEnd && <Badge color="green">Game end</Badge>}
-              </SpaceBetween>
-            ),
-          },
-        ]}
-        items={turns}
-        trackBy="phase"
-        selectionType="single"
-        selectedItems={selectedTurn ? [selectedTurn] : []}
-        onSelectionChange={({ detail }) => setSelectedPhase(detail.selectedItems[0]?.phase ?? null)}
-        variant="embedded"
-        empty={<Box textAlign="center">No frames yet.</Box>}
-      />
+      <SpaceBetween size="l">
+        <ReplayMap board={selectedTurn?.board} />
+        <Table
+          columnDefinitions={[
+            { id: "phase", header: "Phase", cell: (item) => item.phase },
+            { id: "frameCount", header: "Frames", cell: (item) => item.frameCount },
+            ...powers.map((power) => ({
+              id: `sc-${power}`,
+              header: power,
+              cell: (item: TurnSummary) => item.board?.supplyCenters[power]?.length ?? 0,
+            })),
+            {
+              id: "notable",
+              header: "Notable events",
+              cell: (item) => (
+                <SpaceBetween direction="horizontal" size="xs">
+                  {item.degraded > 0 && <Badge color="red">{item.degraded} degraded</Badge>}
+                  {item.eliminated && <Badge color="red">Elimination</Badge>}
+                  {item.gameEnd && <Badge color="green">Game end</Badge>}
+                </SpaceBetween>
+              ),
+            },
+          ]}
+          items={turns}
+          trackBy="phase"
+          selectionType="single"
+          selectedItems={selectedTurn ? [selectedTurn] : []}
+          onSelectionChange={({ detail }) => setSelectedPhase(detail.selectedItems[0]?.phase ?? null)}
+          variant="embedded"
+          empty={<Box textAlign="center">No frames yet.</Box>}
+        />
+      </SpaceBetween>
     </Container>
   );
 }
@@ -359,17 +364,6 @@ function str(payload: Record<string, unknown>, key: string): string {
 function strArray(payload: Record<string, unknown>, key: string): string[] {
   return Array.isArray(payload[key]) ? (payload[key] as string[]) : [];
 }
-
-// Classic Diplomacy board colors, used to make a power recognizable at a glance in badges.
-const POWER_COLORS: Record<string, { background: string; color: string; borderColor?: string }> = {
-  AUSTRIA: { background: "#cc0000", color: "#ffffff" }, // Red
-  ENGLAND: { background: "#4169e1", color: "#ffffff" }, // Royal blue
-  FRANCE: { background: "#87cefa", color: "#0b3d5c" }, // Light blue
-  GERMANY: { background: "#000000", color: "#ffffff" }, // Black
-  ITALY: { background: "#228b22", color: "#ffffff" }, // Green
-  RUSSIA: { background: "#ffffff", color: "#2c3e50", borderColor: "#2c3e50" }, // White
-  TURKEY: { background: "#ffd700", color: "#2c3e50" }, // Yellow
-};
 
 function PowerBadge({ power }: { power: string }) {
   const palette = POWER_COLORS[power];
