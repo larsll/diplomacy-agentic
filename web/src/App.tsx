@@ -27,7 +27,7 @@ class RouteErrorBoundary extends Component<{ children: ReactNode }, { hasError: 
       return (
         <div role="alert" style={{ padding: "1rem" }}>
           <p>Unable to load this page. Please reload and try again.</p>
-          <Button onClick={() => window.location.reload()} variant="primary">
+          <Button ariaLabel="Reload page" onClick={() => window.location.reload()} variant="primary">
             Reload
           </Button>
         </div>
