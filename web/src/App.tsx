@@ -40,6 +40,7 @@ function Shell() {
   const location = useLocation();
   const navigate = useNavigate();
   const { panel, isOpen, setOpen } = useSplitPanel();
+  const routeKey = `${location.pathname}${location.search}${location.hash}`;
   return (
     <>
       <TopNavigation
@@ -65,7 +66,7 @@ function Shell() {
         onSplitPanelToggle={({ detail }) => setOpen(detail.open)}
         splitPanel={panel ? <SplitPanel header={panel.header}>{panel.body}</SplitPanel> : undefined}
         content={
-          <RouteErrorBoundary key={location.key}>
+          <RouteErrorBoundary key={routeKey}>
             <Suspense fallback={<Spinner size="large" />}>
               <Routes>
                 <Route path="/" element={<NewGame />} />
