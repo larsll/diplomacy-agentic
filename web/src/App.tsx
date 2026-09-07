@@ -1,9 +1,9 @@
-import { Suspense, lazy, useEffect, useState } from "react";
 import AppLayout from "@cloudscape-design/components/app-layout";
 import SplitPanel from "@cloudscape-design/components/split-panel";
 import Spinner from "@cloudscape-design/components/spinner";
 import TopNavigation from "@cloudscape-design/components/top-navigation";
 import SideNavigation from "@cloudscape-design/components/side-navigation";
+import { Component, Suspense, lazy, type ReactNode, useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 
 import { ensureAuthenticated, signOut } from "./auth";
@@ -13,6 +13,28 @@ const NewGame = lazy(() => import("./pages/NewGame"));
 const GamesList = lazy(() => import("./pages/GamesList"));
 const Replay = lazy(() => import("./pages/Replay"));
 const Scoreboard = lazy(() => import("./pages/Scoreboard"));
+
+class RouteErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div role="alert" style={{ padding: "1rem" }}>
+          <p>Unable to load this page. Please reload and try again.</p>
+          <button onClick={() => window.location.reload()} type="button">
+            Reload
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 function Shell() {
   const navigate = useNavigate();
@@ -42,15 +64,17 @@ function Shell() {
         onSplitPanelToggle={({ detail }) => setOpen(detail.open)}
         splitPanel={panel ? <SplitPanel header={panel.header}>{panel.body}</SplitPanel> : undefined}
         content={
-          <Suspense fallback={<Spinner size="large" />}>
-            <Routes>
-              <Route path="/" element={<NewGame />} />
-              <Route path="/games" element={<GamesList />} />
-              <Route path="/games/:gameId" element={<Replay />} />
-              <Route path="/games/:gameId/scoreboard" element={<Scoreboard />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </Suspense>
+          <RouteErrorBoundary key={window.location.pathname}>
+            <Suspense fallback={<Spinner size="large" />}>
+              <Routes>
+                <Route path="/" element={<NewGame />} />
+                <Route path="/games" element={<GamesList />} />
+                <Route path="/games/:gameId" element={<Replay />} />
+                <Route path="/games/:gameId/scoreboard" element={<Scoreboard />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Suspense>
+          </RouteErrorBoundary>
         }
       />
     </>
