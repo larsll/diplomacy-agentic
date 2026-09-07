@@ -1,4 +1,5 @@
 import AppLayout from "@cloudscape-design/components/app-layout";
+import Button from "@cloudscape-design/components/button";
 import SplitPanel from "@cloudscape-design/components/split-panel";
 import Spinner from "@cloudscape-design/components/spinner";
 import TopNavigation from "@cloudscape-design/components/top-navigation";
@@ -26,9 +27,9 @@ class RouteErrorBoundary extends Component<{ children: ReactNode }, { hasError: 
       return (
         <div role="alert" style={{ padding: "1rem" }}>
           <p>Unable to load this page. Please reload and try again.</p>
-          <button onClick={() => window.location.reload()} type="button">
+          <Button onClick={() => window.location.reload()} variant="primary">
             Reload
-          </button>
+          </Button>
         </div>
       );
     }
