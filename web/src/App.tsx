@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import AppLayout from "@cloudscape-design/components/app-layout";
 import SplitPanel from "@cloudscape-design/components/split-panel";
 import Spinner from "@cloudscape-design/components/spinner";
@@ -9,10 +9,10 @@ import { BrowserRouter, Navigate, Route, Routes, useNavigate } from "react-route
 import { ensureAuthenticated, signOut } from "./auth";
 import { SplitPanelProvider } from "./SplitPanelProvider";
 import { useSplitPanel } from "./splitPanelContext";
-import NewGame from "./pages/NewGame";
-import GamesList from "./pages/GamesList";
-import Replay from "./pages/Replay";
-import Scoreboard from "./pages/Scoreboard";
+const NewGame = lazy(() => import("./pages/NewGame"));
+const GamesList = lazy(() => import("./pages/GamesList"));
+const Replay = lazy(() => import("./pages/Replay"));
+const Scoreboard = lazy(() => import("./pages/Scoreboard"));
 
 function Shell() {
   const navigate = useNavigate();
@@ -42,13 +42,15 @@ function Shell() {
         onSplitPanelToggle={({ detail }) => setOpen(detail.open)}
         splitPanel={panel ? <SplitPanel header={panel.header}>{panel.body}</SplitPanel> : undefined}
         content={
-          <Routes>
-            <Route path="/" element={<NewGame />} />
-            <Route path="/games" element={<GamesList />} />
-            <Route path="/games/:gameId" element={<Replay />} />
-            <Route path="/games/:gameId/scoreboard" element={<Scoreboard />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+          <Suspense fallback={<Spinner size="large" />}>
+            <Routes>
+              <Route path="/" element={<NewGame />} />
+              <Route path="/games" element={<GamesList />} />
+              <Route path="/games/:gameId" element={<Replay />} />
+              <Route path="/games/:gameId/scoreboard" element={<Scoreboard />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
         }
       />
     </>
@@ -72,4 +74,3 @@ export default function App() {
     </BrowserRouter>
   );
 }
-
