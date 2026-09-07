@@ -11,65 +11,14 @@ export default defineConfig({
           if (!id.includes('node_modules')) return undefined
           if (id.includes('@cloudscape-design/components')) {
             const componentName = id.split('@cloudscape-design/components/')[1]?.split('/')[0]
-            if (componentName && ['app-layout', 'side-navigation', 'split-panel', 'top-navigation'].includes(componentName)) {
-              return 'cloudscape-layout'
+            if (componentName && ['app-layout', 'button', 'side-navigation', 'spinner', 'split-panel', 'top-navigation'].includes(componentName)) {
+              return 'cloudscape-shell'
             }
-            if (
-              componentName &&
-              [
-                'alert',
-                'badge',
-                'spinner',
-                'status-indicator',
-              ].includes(componentName)
-            ) {
-              return 'cloudscape-feedback'
-            }
-            if (
-              componentName &&
-              [
-                'table',
-                'tabs',
-              ].includes(componentName)
-            ) {
-              return 'cloudscape-table'
-            }
-            if (
-              componentName &&
-              [
-                'area-chart',
-                'box',
-                'expandable-section',
-                'header',
-                'link',
-                'skeleton',
-                'space-between',
-              ].includes(componentName)
-            ) {
-              return 'cloudscape-data'
-            }
-            if (
-              componentName &&
-              [
-                'button',
-                'checkbox',
-                'column-layout',
-                'container',
-                'form',
-                'form-field',
-                'input',
-                'modal',
-                'textarea',
-              ].includes(componentName)
-            ) {
-              return 'cloudscape-forms'
-            }
-            return 'cloudscape-data'
+            return 'cloudscape'
           }
-          if (id.includes('@cloudscape-design')) return 'cloudscape-core'
+          if (id.includes('@cloudscape-design')) return 'cloudscape'
           if (id.includes('react-router-dom') || id.includes('react-router')) return 'react-router'
-          if (id.includes('react-dom')) return 'react-dom'
-          if (id.includes('react')) return 'react'
+          if (id.includes('react-dom') || id.includes('react')) return 'react'
           return 'vendor'
         },
       },
