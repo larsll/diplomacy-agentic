@@ -207,14 +207,6 @@ function CompletedGameSplitView({
     return [...byPhase.values()];
   }, [frames]);
 
-  const powers = useMemo(() => {
-    const set = new Set<string>();
-    turns.forEach((turn) => {
-      if (turn.board) Object.keys(turn.board.supplyCenters).forEach((power) => set.add(power));
-    });
-    return [...set].sort();
-  }, [turns]);
-
   const [selectedPhase, setSelectedPhase] = useState<string | null>(null);
 
   const effectivePhase =
@@ -268,17 +260,18 @@ function CompletedGameSplitView({
         </Header>
       }
     >
-      <SpaceBetween size="l">
-        <ReplayMap board={selectedTurn?.board} />
+      <div
+        style={{
+          display: "grid",
+          gap: "1.5rem",
+          gridTemplateColumns: "minmax(18rem, 1fr) minmax(0, 2fr)",
+          alignItems: "start",
+        }}
+      >
         <Table
           columnDefinitions={[
             { id: "phase", header: "Phase", cell: (item) => item.phase },
             { id: "frameCount", header: "Frames", cell: (item) => item.frameCount },
-            ...powers.map((power) => ({
-              id: `sc-${power}`,
-              header: power,
-              cell: (item: TurnSummary) => item.board?.supplyCenters[power]?.length ?? 0,
-            })),
             {
               id: "notable",
               header: "Notable events",
@@ -299,7 +292,8 @@ function CompletedGameSplitView({
           variant="embedded"
           empty={<Box textAlign="center">No frames yet.</Box>}
         />
-      </SpaceBetween>
+        <ReplayMap board={selectedTurn?.board} />
+      </div>
     </Container>
   );
 }
