@@ -31,8 +31,7 @@ than entries here; this list is a snapshot carried over from the original planni
   [architecture/orchestration.md](architecture/orchestration.md#recorded-decision-chained-per-phase-executions-not-yet-implemented).
 - Mantle model support — add only when the AWS SDK publishes a compatible service model, after
   per-model forced-tool-use conformance tests pass.
-- Custom domain for the SPA/API (Route53 + ACM) — see
-  [architecture/api-and-web.md](architecture/api-and-web.md#custom-domain-deferred).
+- Custom domain for the API (Route53 + ACM regional API Gateway domain + alias record).
 - React Testing Library tests for the SPA — not yet implemented; a Playwright/Cypress pass against
   a real dev stage is a further stretch goal.
 - JS bundle code-splitting for the web SPA (currently a single >1MB chunk).

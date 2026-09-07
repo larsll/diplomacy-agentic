@@ -43,3 +43,5 @@ invalidates the CloudFront distribution. Vite bakes `VITE_*` values into the bui
 not runtime, so this env file must exist *before* `npm run build` runs — `make build.web`/
 `deploy.web` handle that automatically; a manual `npm run build` in `web/` will not.
 
+For a custom SPA domain, deploy CDK with all of:
+`-c webDomainName=<fqdn> -c webHostedZoneId=<zone-id> -c webHostedZoneName=<zone-name>`.

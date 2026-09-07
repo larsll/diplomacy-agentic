@@ -50,10 +50,14 @@ Three pages:
 `web/.env.production.local` from the deployed `AiDiplomacy-Api-<stage>` stack's `CfnOutput`s before
 every build.
 
-### Custom domain (deferred)
+### Custom domain (SPA)
 
-CDK wiring for a custom domain on both the SPA and the API — Route53 + ACM (issued in `us-east-1`
-for CloudFront regardless of the stack's primary region), a CloudFront alias, and a regional API
-Gateway custom domain with its own Route53 alias. `dev` runs on default CloudFront/API Gateway
-domains; this is reserved for a future `demo`-equivalent stage. See
-[../deferred-work.md](../deferred-work.md).
+The Web stack can optionally provision a CloudFront alias + Route53 records + ACM DNS-validated
+certificate (issued in `us-east-1`, as required by CloudFront). Provide all three CDK context
+values together:
+
+- `webDomainName` (for example `diplomacy.example.com`)
+- `webHostedZoneId`
+- `webHostedZoneName`
+
+If these are omitted, the deployment keeps the default CloudFront distribution domain.

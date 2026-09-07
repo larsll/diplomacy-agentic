@@ -7,7 +7,7 @@ import { DataStack } from "./data-stack";
 import { EngineStack } from "./engine-stack";
 import { OrchestrationStack } from "./orchestration-stack";
 import { StageStack } from "./stage-stack";
-import { WebStack } from "./web-stack";
+import { WebCustomDomainConfig, WebStack } from "./web-stack";
 
 export interface AiDiplomacyStageProps extends StageProps {
   readonly bundlePythonDependencies?: boolean;
@@ -17,6 +17,7 @@ export interface AiDiplomacyStageProps extends StageProps {
   readonly retain?: boolean;
   // Overridable so CDK tests can point at a fixture instead of the real deployment config.
   readonly gameConfigPath?: string;
+  readonly webCustomDomain?: WebCustomDomainConfig;
 }
 
 export class AiDiplomacyStage extends Stage {
@@ -65,6 +66,7 @@ export class AiDiplomacyStage extends Stage {
       stackName: `AiDiplomacy-Web-${props.namespace}`,
       namespace: props.namespace,
       retain: props.retain,
+      customDomain: props.webCustomDomain,
     });
     const apiStack = new ApiStack(this, "Api", {
       env: props.env,

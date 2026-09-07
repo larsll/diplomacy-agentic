@@ -21,8 +21,25 @@ if (!namespace) {
   );
 }
 const retain = app.node.tryGetContext("retain") === "true";
+const webDomainName = app.node.tryGetContext("webDomainName") as string | undefined;
+const webHostedZoneId = app.node.tryGetContext("webHostedZoneId") as string | undefined;
+const webHostedZoneName = app.node.tryGetContext("webHostedZoneName") as string | undefined;
+const hasAnyWebDomainContext = Boolean(webDomainName || webHostedZoneId || webHostedZoneName);
+if (hasAnyWebDomainContext && !(webDomainName && webHostedZoneId && webHostedZoneName)) {
+  throw new Error(
+    "Custom web domain requires all context values: -c webDomainName=... -c webHostedZoneId=... -c webHostedZoneName=...",
+  );
+}
+const webCustomDomain =
+  webDomainName && webHostedZoneId && webHostedZoneName
+    ? {
+        domainName: webDomainName,
+        hostedZoneId: webHostedZoneId,
+        hostedZoneName: webHostedZoneName,
+      }
+    : undefined;
 
-new AiDiplomacyStage(app, namespace, { env, namespace, retain });
+new AiDiplomacyStage(app, namespace, { env, namespace, retain, webCustomDomain });
 
 // Lets IAM policies scope access by aws:ResourceTag for resources whose CDK-generated
 // name doesn't include the stack name (e.g. Step Functions state machines).

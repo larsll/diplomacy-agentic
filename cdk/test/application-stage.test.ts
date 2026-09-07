@@ -93,6 +93,30 @@ describe.each(["dev", "demo"] as const)("%s web hosting infrastructure", (namesp
     template.resourceCountIs("AWS::S3::Bucket", 1);
     template.resourceCountIs("AWS::CloudFront::Distribution", 1);
   });
+
+  test("optionally configures CloudFront + Route53 custom domain wiring", () => {
+    const app = new App();
+    const stage = new AiDiplomacyStage(app, namespace, {
+      env: { account: "111111111111", region: "eu-central-1" },
+      namespace,
+      bundlePythonDependencies: false,
+      gameConfigPath: TEST_GAME_CONFIG_PATH,
+      webCustomDomain: {
+        domainName: `spa-${namespace}.example.com`,
+        hostedZoneId: "Z0123456789ABCDEF",
+        hostedZoneName: "example.com",
+      },
+    });
+    const template = Template.fromStack(stage.applicationStacks[5]);
+
+    template.hasResourceProperties("AWS::CloudFront::Distribution", {
+      DistributionConfig: {
+        Aliases: [`spa-${namespace}.example.com`],
+      },
+    });
+    template.resourceCountIs("AWS::Route53::RecordSet", 2);
+    template.hasOutput("SiteUrl", { Value: `https://spa-${namespace}.example.com` });
+  });
 });
 
 describe.each(["dev", "demo"] as const)("%s agent infrastructure", (namespace) => {

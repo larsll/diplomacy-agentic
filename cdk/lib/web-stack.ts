@@ -1,19 +1,31 @@
 import { CfnOutput, RemovalPolicy } from "aws-cdk-lib";
+import * as certificatemanager from "aws-cdk-lib/aws-certificatemanager";
 import * as cloudfront from "aws-cdk-lib/aws-cloudfront";
 import * as origins from "aws-cdk-lib/aws-cloudfront-origins";
+import * as route53 from "aws-cdk-lib/aws-route53";
+import * as route53Targets from "aws-cdk-lib/aws-route53-targets";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import { Construct } from "constructs";
 
 import { StageStack, StageStackProps } from "./stage-stack";
 
-// S3 + CloudFront hosting for the Cloudscape SPA (docs/architecture/api-and-web.md). No custom
-// domain yet (deferred; see docs/deferred-work.md); `dev` runs on the default CloudFront domain.
+export interface WebCustomDomainConfig {
+  readonly domainName: string;
+  readonly hostedZoneId: string;
+  readonly hostedZoneName: string;
+}
+
+export interface WebStackProps extends StageStackProps {
+  readonly customDomain?: WebCustomDomainConfig;
+}
+
+// S3 + CloudFront hosting for the Cloudscape SPA (docs/architecture/api-and-web.md).
 export class WebStack extends StageStack {
   public readonly bucket: s3.Bucket;
   public readonly distribution: cloudfront.Distribution;
   public readonly originUrl: string;
 
-  public constructor(scope: Construct, id: string, props: StageStackProps) {
+  public constructor(scope: Construct, id: string, props: WebStackProps) {
     super(scope, id, props);
 
     this.bucket = new s3.Bucket(this, "SiteBucket", {
@@ -23,6 +35,19 @@ export class WebStack extends StageStack {
       autoDeleteObjects: !props.retain,
     });
 
+    const hostedZone = props.customDomain
+      ? route53.HostedZone.fromHostedZoneAttributes(this, "HostedZone", {
+          hostedZoneId: props.customDomain.hostedZoneId,
+          zoneName: props.customDomain.hostedZoneName,
+        })
+      : undefined;
+    const certificate = props.customDomain && hostedZone
+      ? new certificatemanager.DnsValidatedCertificate(this, "SiteCertificate", {
+          domainName: props.customDomain.domainName,
+          hostedZone,
+          region: "us-east-1",
+        })
+      : undefined;
     this.distribution = new cloudfront.Distribution(this, "Distribution", {
       defaultRootObject: "index.html",
       defaultBehavior: {
@@ -35,9 +60,26 @@ export class WebStack extends StageStack {
         { httpStatus: 403, responseHttpStatus: 200, responsePagePath: "/index.html" },
         { httpStatus: 404, responseHttpStatus: 200, responsePagePath: "/index.html" },
       ],
+      certificate,
+      domainNames: props.customDomain ? [props.customDomain.domainName] : undefined,
     });
 
-    this.originUrl = `https://${this.distribution.distributionDomainName}`;
+    if (props.customDomain && hostedZone) {
+      new route53.ARecord(this, "SiteAliasRecord", {
+        zone: hostedZone,
+        recordName: props.customDomain.domainName,
+        target: route53.RecordTarget.fromAlias(new route53Targets.CloudFrontTarget(this.distribution)),
+      });
+      new route53.AaaaRecord(this, "SiteAliasRecordIpv6", {
+        zone: hostedZone,
+        recordName: props.customDomain.domainName,
+        target: route53.RecordTarget.fromAlias(new route53Targets.CloudFrontTarget(this.distribution)),
+      });
+    }
+
+    this.originUrl = props.customDomain
+      ? `https://${props.customDomain.domainName}`
+      : `https://${this.distribution.distributionDomainName}`;
 
     new CfnOutput(this, "SiteUrl", { value: this.originUrl });
     new CfnOutput(this, "SiteBucketName", { value: this.bucket.bucketName });
