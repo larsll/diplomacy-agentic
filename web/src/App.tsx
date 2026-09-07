@@ -4,7 +4,7 @@ import Spinner from "@cloudscape-design/components/spinner";
 import TopNavigation from "@cloudscape-design/components/top-navigation";
 import SideNavigation from "@cloudscape-design/components/side-navigation";
 import { Component, Suspense, lazy, type ReactNode, useEffect, useState } from "react";
-import { BrowserRouter, Navigate, Route, Routes, useNavigate } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { ensureAuthenticated, signOut } from "./auth";
 import { SplitPanelProvider } from "./SplitPanelProvider";
@@ -37,6 +37,7 @@ class RouteErrorBoundary extends Component<{ children: ReactNode }, { hasError: 
 }
 
 function Shell() {
+  const location = useLocation();
   const navigate = useNavigate();
   const { panel, isOpen, setOpen } = useSplitPanel();
   return (
@@ -64,7 +65,7 @@ function Shell() {
         onSplitPanelToggle={({ detail }) => setOpen(detail.open)}
         splitPanel={panel ? <SplitPanel header={panel.header}>{panel.body}</SplitPanel> : undefined}
         content={
-          <RouteErrorBoundary key={window.location.pathname}>
+          <RouteErrorBoundary key={location.key}>
             <Suspense fallback={<Spinner size="large" />}>
               <Routes>
                 <Route path="/" element={<NewGame />} />
