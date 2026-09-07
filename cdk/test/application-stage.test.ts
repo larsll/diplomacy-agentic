@@ -102,6 +102,7 @@ describe.each(["dev", "demo"] as const)("%s web hosting infrastructure", (namesp
       bundlePythonDependencies: false,
       gameConfigPath: TEST_GAME_CONFIG_PATH,
       webCustomDomain: {
+        certificateArn: "arn:aws:acm:us-east-1:111111111111:certificate/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
         domainName: `spa-${namespace}.example.com`,
         hostedZoneId: "Z0123456789ABCDEF",
         hostedZoneName: "example.com",
@@ -112,9 +113,14 @@ describe.each(["dev", "demo"] as const)("%s web hosting infrastructure", (namesp
     template.hasResourceProperties("AWS::CloudFront::Distribution", {
       DistributionConfig: {
         Aliases: [`spa-${namespace}.example.com`],
+        ViewerCertificate: {
+          AcmCertificateArn:
+            "arn:aws:acm:us-east-1:111111111111:certificate/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        },
       },
     });
     template.resourceCountIs("AWS::Route53::RecordSet", 2);
+    template.resourceCountIs("AWS::CertificateManager::Certificate", 0);
     template.hasOutput("SiteUrl", { Value: `https://spa-${namespace}.example.com` });
   });
 });

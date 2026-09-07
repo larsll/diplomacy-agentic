@@ -21,18 +21,25 @@ if (!namespace) {
   );
 }
 const retain = app.node.tryGetContext("retain") === "true";
+const webCertificateArn = app.node.tryGetContext("webCertificateArn") as string | undefined;
 const webDomainName = app.node.tryGetContext("webDomainName") as string | undefined;
 const webHostedZoneId = app.node.tryGetContext("webHostedZoneId") as string | undefined;
 const webHostedZoneName = app.node.tryGetContext("webHostedZoneName") as string | undefined;
-const hasAnyWebDomainContext = Boolean(webDomainName || webHostedZoneId || webHostedZoneName);
-if (hasAnyWebDomainContext && !(webDomainName && webHostedZoneId && webHostedZoneName)) {
+const hasAnyWebDomainContext = Boolean(
+  webCertificateArn || webDomainName || webHostedZoneId || webHostedZoneName,
+);
+if (
+  hasAnyWebDomainContext &&
+  !(webCertificateArn && webDomainName && webHostedZoneId && webHostedZoneName)
+) {
   throw new Error(
-    "Custom web domain requires all context values: -c webDomainName=... -c webHostedZoneId=... -c webHostedZoneName=...",
+    "Custom web domain requires all context values: -c webCertificateArn=... -c webDomainName=... -c webHostedZoneId=... -c webHostedZoneName=...",
   );
 }
 const webCustomDomain =
-  webDomainName && webHostedZoneId && webHostedZoneName
+  webCertificateArn && webDomainName && webHostedZoneId && webHostedZoneName
     ? {
+        certificateArn: webCertificateArn,
         domainName: webDomainName,
         hostedZoneId: webHostedZoneId,
         hostedZoneName: webHostedZoneName,

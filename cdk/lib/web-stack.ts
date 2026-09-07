@@ -10,7 +10,10 @@ import { Construct } from "constructs";
 import { StageStack, StageStackProps } from "./stage-stack";
 
 export interface WebCustomDomainConfig {
+  // Must be an ACM certificate ARN in us-east-1 (CloudFront requirement).
+  readonly certificateArn: string;
   readonly domainName: string;
+  // Hosted zone is assumed to already exist; this stack only creates alias records.
   readonly hostedZoneId: string;
   readonly hostedZoneName: string;
 }
@@ -41,12 +44,12 @@ export class WebStack extends StageStack {
           zoneName: props.customDomain.hostedZoneName,
         })
       : undefined;
-    const certificate = props.customDomain && hostedZone
-      ? new certificatemanager.DnsValidatedCertificate(this, "SiteCertificate", {
-          domainName: props.customDomain.domainName,
-          hostedZone,
-          region: "us-east-1",
-        })
+    const certificate = props.customDomain
+      ? certificatemanager.Certificate.fromCertificateArn(
+          this,
+          "SiteCertificate",
+          props.customDomain.certificateArn,
+        )
       : undefined;
     this.distribution = new cloudfront.Distribution(this, "Distribution", {
       defaultRootObject: "index.html",
