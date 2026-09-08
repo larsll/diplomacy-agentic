@@ -416,10 +416,10 @@ function CompletedGameGrid({
         <ReplayMap board={selectedTurn?.board} />
       </Container>
 
-      <Container header={<Header variant="h2">Details</Header>}>
+      <Container header={<Header variant="h2">Details</Header>} fitHeight={true}>
         {/* Cap the height and scroll the content inside the box so the page
             itself doesn't grow as the frame tabs load. */}
-        <div style={{ maxHeight: "70vh", overflowY: "auto" }}>
+        <div style={{ maxHeight: "80vh", overflowY: "scroll" }}>
         {selectedFrames.length === 0 ? (
           <Box>Select a turn to see its frames.</Box>
         ) : (
