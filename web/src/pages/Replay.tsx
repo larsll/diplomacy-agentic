@@ -276,6 +276,22 @@ function CompletedGameGrid({
   // so it persists across turn changes and we only update the content here — never the open state.
   const { setPanel } = useSplitPanel();
 
+  // Notable events aggregated across all turns (previously the Turns table column).
+  const notableEvents = useMemo(
+    () =>
+      turns
+        .map((turn) => ({
+          phase: turn.phase,
+          degraded: turn.degraded,
+          eliminated: turn.eliminated,
+          gameEnd: turn.gameEnd,
+        }))
+        .filter(
+          (turn) => turn.degraded > 0 || turn.eliminated || turn.gameEnd,
+        ),
+    [turns],
+  );
+
   useEffect(() => {
     const board = selectedTurn?.board;
     if (board) {
@@ -296,34 +312,73 @@ function CompletedGameGrid({
         ...new Set([...Object.keys(scCounts), ...Object.keys(unitCounts)]),
       ].sort();
       setPanel({
-        header: "Score",
+        header: "Score and Statistics",
         body: (
-          <Table
-            columnDefinitions={[
-              {
-                id: "power",
-                header: "Power",
-                cell: (item) => <PowerBadge power={item} />,
-              },
-              {
-                id: "sc",
-                header: "Supply centers",
-                cell: (item) => scCounts[item] ?? 0,
-              },
-              {
-                id: "armies",
-                header: "Armies",
-                cell: (item) => unitCounts[item]?.ARMY ?? 0,
-              },
-              {
-                id: "fleets",
-                header: "Fleets",
-                cell: (item) => unitCounts[item]?.FLEET ?? 0,
-              },
-            ]}
-            items={powers}
-            trackBy={(item) => item}
-          />
+          <SpaceBetween size="l">
+            <SpaceBetween size="xs">
+              <Header variant="h3">Score</Header>
+              <Table
+                columnDefinitions={[
+                  {
+                    id: "power",
+                    header: "Power",
+                    cell: (item) => <PowerBadge power={item} />,
+                  },
+                  {
+                    id: "sc",
+                    header: "Supply centers",
+                    cell: (item) => scCounts[item] ?? 0,
+                  },
+                  {
+                    id: "armies",
+                    header: "Armies",
+                    cell: (item) => unitCounts[item]?.ARMY ?? 0,
+                  },
+                  {
+                    id: "fleets",
+                    header: "Fleets",
+                    cell: (item) => unitCounts[item]?.FLEET ?? 0,
+                  },
+                ]}
+                items={powers}
+                trackBy={(item) => item}
+              />
+            </SpaceBetween>
+            <SpaceBetween size="xs">
+              <Header variant="h3">Notable events</Header>
+              {notableEvents.length === 0 ? (
+                <Box>No notable events yet.</Box>
+              ) : (
+                <Table
+                  columnDefinitions={[
+                    { id: "phase", header: "Phase", cell: (item) => item.phase },
+                    {
+                      id: "events",
+                      header: "Events",
+                      cell: (item) => (
+                        <SpaceBetween direction="horizontal" size="xs">
+                          {item.degraded > 0 && (
+                            <Badge color="red">
+                              {item.degraded} degraded
+                            </Badge>
+                          )}
+                          {item.eliminated && (
+                            <Badge color="red">Elimination</Badge>
+                          )}
+                          {item.gameEnd && (
+                            <Badge color="green">Game end</Badge>
+                          )}
+                        </SpaceBetween>
+                      ),
+                    },
+                  ]}
+                  items={notableEvents}
+                  trackBy={(item) => item.phase}
+                  variant="embedded"
+                />
+              )}
+            </SpaceBetween>
+          </SpaceBetween>
         ),
       });
     }
@@ -344,19 +399,6 @@ function CompletedGameGrid({
               header: "Frames",
               cell: (item) => item.frameCount,
             },
-            {
-              id: "notable",
-              header: "Notable events",
-              cell: (item) => (
-                <SpaceBetween direction="horizontal" size="xs">
-                  {item.degraded > 0 && (
-                    <Badge color="red">{item.degraded} degraded</Badge>
-                  )}
-                  {item.eliminated && <Badge color="red">Elimination</Badge>}
-                  {item.gameEnd && <Badge color="green">Game end</Badge>}
-                </SpaceBetween>
-              ),
-            },
           ]}
           items={turns}
           trackBy="phase"
@@ -374,10 +416,10 @@ function CompletedGameGrid({
         <ReplayMap board={selectedTurn?.board} />
       </Container>
 
-      <Container
-        header={<Header variant="h2">Details</Header>}
-        fitHeight={true}
-      >
+      <Container header={<Header variant="h2">Details</Header>}>
+        {/* Cap the height and scroll the content inside the box so the page
+            itself doesn't grow as the frame tabs load. */}
+        <div style={{ maxHeight: "70vh", overflowY: "auto" }}>
         {selectedFrames.length === 0 ? (
           <Box>Select a turn to see its frames.</Box>
         ) : (
@@ -406,6 +448,7 @@ function CompletedGameGrid({
             ]}
           />
         )}
+        </div>
       </Container>
     </Grid>
   );
