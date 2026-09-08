@@ -4,6 +4,7 @@ import Badge from "@cloudscape-design/components/badge";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
 import Container from "@cloudscape-design/components/container";
+import Grid from "@cloudscape-design/components/grid";
 import Header from "@cloudscape-design/components/header";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
@@ -237,7 +238,9 @@ function CompletedGameGrid({
   }, [selectedFrames]);
 
   // Current score (SCs and units per power) shown in the split view at the bottom of the page.
-  const { setPanel, setOpen } = useSplitPanel();
+  // The panel starts collapsed; the user's open/closed choice lives in the SplitPanelProvider,
+  // so it persists across turn changes and we only update the content here — never the open state.
+  const { setPanel } = useSplitPanel();
 
   useEffect(() => {
     const board = selectedTurn?.board;
@@ -269,27 +272,17 @@ function CompletedGameGrid({
           />
         ),
       });
-      setOpen(true);
     }
     return () => {
       setPanel(null);
-      setOpen(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedTurn]);
 
   return (
-    <div
-      style={{
-        display: "grid",
-        gap: "1.5rem",
-        gridTemplateColumns: "repeat(12, minmax(0, 1fr))",
-        alignItems: "start",
-      }}
-    >
-      <div style={{ gridColumn: "span 4", minWidth: 0 }}>
-        <Container header={<Header variant="h2">Turns</Header>}>
-          <Table
+    <Grid gridDefinition={[{ colspan: 4 }, { colspan: 6 }, { colspan: 4 }]}>
+      <Container header={<Header variant="h2">Turns</Header>}>
+        <Table
           columnDefinitions={[
             { id: "phase", header: "Phase", cell: (item) => item.phase },
             { id: "frameCount", header: "Frames", cell: (item) => item.frameCount },
@@ -313,17 +306,13 @@ function CompletedGameGrid({
           variant="embedded"
           empty={<Box textAlign="center">No frames yet.</Box>}
         />
-        </Container>
-      </div>
+      </Container>
 
-      <div style={{ gridColumn: "span 6", minWidth: 0 }}>
-        <Container header={<Header variant="h2">Map</Header>}>
-          <ReplayMap board={selectedTurn?.board} />
-        </Container>
-      </div>
+      <Container header={<Header variant="h2">Map</Header>}>
+        <ReplayMap board={selectedTurn?.board} />
+      </Container>
 
-      <div style={{ gridColumn: "span 4", minWidth: 0 }}>
-        <Container header={<Header variant="h2">Details</Header>}>
+      <Container header={<Header variant="h2">Details</Header>}>
         {selectedFrames.length === 0 ? (
           <Box>Select a turn to see its frames.</Box>
         ) : (
@@ -336,9 +325,8 @@ function CompletedGameGrid({
             ]}
           />
         )}
-        </Container>
-      </div>
-    </div>
+      </Container>
+    </Grid>
   );
 }
 
