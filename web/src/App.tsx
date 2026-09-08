@@ -83,6 +83,7 @@ function Shell() {
         splitPanel={panel ? <SplitPanel header={panel.header}>{panel.body}</SplitPanel> : undefined}
         // The split panel is used for the score at the bottom of the page.
         splitPanelPreferences={{ position: "bottom" }}
+        maxContentWidth={Number.MAX_VALUE}
         content={
           <RouteErrorBoundary key={routeKey}>
             <Suspense fallback={<Spinner size="large" />}>

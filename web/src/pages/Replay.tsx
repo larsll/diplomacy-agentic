@@ -334,7 +334,7 @@ function CompletedGameGrid({
   }, [selectedTurn]);
 
   return (
-    <Grid gridDefinition={[{ colspan: 3 }, { colspan: 6 }, { colspan: 3 }]}>
+    <Grid gridDefinition={[{ colspan: 2 }, { colspan: 6 }, { colspan: 4 }]}>
       <Container header={<Header variant="h2">Turns</Header>} fitHeight={true}>
         <Table
           columnDefinitions={[
