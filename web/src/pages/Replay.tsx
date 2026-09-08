@@ -4,6 +4,8 @@ import Badge from "@cloudscape-design/components/badge";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
 import Container from "@cloudscape-design/components/container";
+import ContentLayout from "@cloudscape-design/components/content-layout";
+import Grid from "@cloudscape-design/components/grid";
 import Header from "@cloudscape-design/components/header";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
@@ -12,16 +14,20 @@ import Tabs from "@cloudscape-design/components/tabs";
 import { useNavigate, useParams } from "react-router-dom";
 
 import type { Frame, GameDetail } from "../api";
-import { GAME_STATUS_INDICATOR_TYPE, abortGame, frameCursorAfter, getFrames, getGame } from "../api";
+import {
+  GAME_STATUS_INDICATOR_TYPE,
+  abortGame,
+  frameCursorAfter,
+  getFrames,
+  getGame,
+} from "../api";
+import ReplayMap from "../components/ReplayMap";
+import { isBoardPayload } from "../components/replayMapSvg";
+import type { BoardPayload } from "../components/replayMapSvg";
+import { POWER_COLORS } from "../replayMapData";
 import { useSplitPanel } from "../splitPanelContext";
 
 const POLL_INTERVAL_MS = 4000;
-
-type BoardPayload = {
-  phase: string;
-  units: { power: string; type: string; location: string }[];
-  supplyCenters: Record<string, string[]>;
-};
 
 export default function Replay() {
   const { gameId = "" } = useParams();
@@ -31,6 +37,8 @@ export default function Replay() {
   const [loading, setLoading] = useState(true);
   const [aborting, setAborting] = useState(false);
   const [liveEnabled, setLiveEnabled] = useState(true);
+  // Phase selection is shared between the Turns table and the page title (Game - ID - Phase).
+  const [selectedPhase, setSelectedPhase] = useState<string | null>(null);
   const framesRef = useRef<Frame[]>([]);
 
   useEffect(() => {
@@ -68,7 +76,10 @@ export default function Replay() {
       const current = framesRef.current;
       const last = current[current.length - 1];
       const cursor = last ? frameCursorAfter(gameId, last.sequence) : undefined;
-      const [page, detail] = await Promise.all([getFrames(gameId, cursor), getGame(gameId)]);
+      const [page, detail] = await Promise.all([
+        getFrames(gameId, cursor),
+        getGame(gameId),
+      ]);
       if (page.frames.length > 0) {
         setFrames((prev) => [...prev, ...page.frames]);
       }
@@ -83,32 +94,48 @@ export default function Replay() {
 
   const isRunning = game.status === "RUNNING";
 
+  const latestPhase = (() => {
+    let last: string | undefined;
+    for (const frame of frames) last = frame.phase;
+    return last;
+  })();
+  const titlePhase = selectedPhase ?? latestPhase;
+
   async function handleAbort() {
     setAborting(true);
     try {
       await abortGame(gameId);
-      setGame((current) => (current ? { ...current, status: "ABORTED" } : current));
+      setGame((current) =>
+        current ? { ...current, status: "ABORTED" } : current,
+      );
     } finally {
       setAborting(false);
     }
   }
 
   return (
-    <SpaceBetween size="l">
-      <Header
-        variant="h1"
-        actions={
-          isRunning ? (
-            <Button loading={aborting} onClick={handleAbort}>
-              Abort game
-            </Button>
-          ) : undefined
-        }
-      >
-        Game {gameId} —{" "}
-        <StatusIndicator type={GAME_STATUS_INDICATOR_TYPE[game.status] ?? "pending"}>{game.status}</StatusIndicator>
-      </Header>
-
+    <ContentLayout
+      header={
+        <Header
+          variant="h1"
+          actions={
+            isRunning ? (
+              <Button loading={aborting} onClick={handleAbort}>
+                Abort game
+              </Button>
+            ) : undefined
+          }
+        >
+          Game {gameId}
+          {titlePhase ? ` — ${titlePhase}` : ""} —{" "}
+          <StatusIndicator
+            type={GAME_STATUS_INDICATOR_TYPE[game.status] ?? "pending"}
+          >
+            {game.status}
+          </StatusIndicator>
+        </Header>
+      }
+    >
       {isRunning ? (
         <LiveFrameFeed
           frames={frames}
@@ -117,9 +144,13 @@ export default function Replay() {
           onViewScoreboard={() => navigate(`/games/${gameId}/scoreboard`)}
         />
       ) : (
-        <CompletedGameSplitView frames={frames} onViewScoreboard={() => navigate(`/games/${gameId}/scoreboard`)} />
+        <CompletedGameGrid
+          frames={frames}
+          selectedPhase={selectedPhase}
+          onSelectPhase={setSelectedPhase}
+        />
       )}
-    </SpaceBetween>
+    </ContentLayout>
   );
 }
 
@@ -162,7 +193,9 @@ function LiveFrameFeed({
           {frames.length === 0 ? (
             <Box>No frames yet.</Box>
           ) : (
-            [...frames].reverse().map((frame) => <FrameLine key={frame.sequence} frame={frame} />)
+            [...frames]
+              .reverse()
+              .map((frame) => <FrameLine key={frame.sequence} frame={frame} />)
           )}
         </SpaceBetween>
       </Container>
@@ -180,12 +213,14 @@ interface TurnSummary {
   board?: BoardPayload;
 }
 
-function CompletedGameSplitView({
+function CompletedGameGrid({
   frames,
-  onViewScoreboard,
+  selectedPhase,
+  onSelectPhase,
 }: {
   frames: Frame[];
-  onViewScoreboard: () => void;
+  selectedPhase: string | null;
+  onSelectPhase: (phase: string | null) => void;
 }) {
   const turns = useMemo(() => {
     const byPhase = new Map<string, TurnSummary>();
@@ -204,107 +239,220 @@ function CompletedGameSplitView({
       if (frame.type === "DEGRADED_EVENT") turn.degraded += 1;
       if (frame.type === "ELIMINATION") turn.eliminated = true;
       if (frame.type === "GAME_END") turn.gameEnd = true;
-      if (frame.type === "BOARD_STATE") turn.board = frame.payload as BoardPayload;
+      if (frame.type === "BOARD_STATE" && isBoardPayload(frame.payload))
+        turn.board = frame.payload;
       byPhase.set(frame.phase, turn);
     });
     return [...byPhase.values()];
   }, [frames]);
-
-  const powers = useMemo(() => {
-    const set = new Set<string>();
-    turns.forEach((turn) => {
-      if (turn.board) Object.keys(turn.board.supplyCenters).forEach((power) => set.add(power));
-    });
-    return [...set].sort();
-  }, [turns]);
-
-  const [selectedPhase, setSelectedPhase] = useState<string | null>(null);
 
   const effectivePhase =
     selectedPhase !== null && turns.some((turn) => turn.phase === selectedPhase)
       ? selectedPhase
       : (turns[turns.length - 1]?.phase ?? null);
 
-  const selectedTurn = turns.find((turn) => turn.phase === effectivePhase) ?? null;
+  const selectedTurn =
+    turns.find((turn) => turn.phase === effectivePhase) ?? null;
   const selectedFrames = useMemo(
-    () => (selectedTurn ? frames.filter((frame) => frame.phase === selectedTurn.phase) : []),
+    () =>
+      selectedTurn
+        ? frames.filter((frame) => frame.phase === selectedTurn.phase)
+        : [],
     [frames, selectedTurn],
   );
   const framesByTab = useMemo(() => {
-    const groups: Record<TurnTabId, Frame[]> = { narrator: [], negotiations: [], orders: [], cleanup: [] };
+    const groups: Record<TurnTabId, Frame[]> = {
+      narrator: [],
+      negotiations: [],
+      orders: [],
+      cleanup: [],
+    };
     selectedFrames.forEach((frame) => groups[tabForFrame(frame)].push(frame));
     return groups;
   }, [selectedFrames]);
 
-  const { setPanel, setOpen } = useSplitPanel();
+  // Current score (SCs and units per power) shown in the split view at the bottom of the page.
+  // The panel starts collapsed; the user's open/closed choice lives in the SplitPanelProvider,
+  // so it persists across turn changes and we only update the content here — never the open state.
+  const { setPanel } = useSplitPanel();
+
+  // Notable events aggregated across all turns (previously the Turns table column).
+  const notableEvents = useMemo(
+    () =>
+      turns
+        .map((turn) => ({
+          phase: turn.phase,
+          degraded: turn.degraded,
+          eliminated: turn.eliminated,
+          gameEnd: turn.gameEnd,
+        }))
+        .filter(
+          (turn) => turn.degraded > 0 || turn.eliminated || turn.gameEnd,
+        ),
+    [turns],
+  );
 
   useEffect(() => {
-    setPanel({
-      header: selectedTurn ? `Details — ${selectedTurn.phase}` : "Details",
-      body:
-        selectedFrames.length === 0 ? (
+    const board = selectedTurn?.board;
+    if (board) {
+      const scCounts = Object.fromEntries(
+        Object.entries(board.supplyCenters).map(([power, territories]) => [
+          power,
+          territories.length,
+        ]),
+      );
+      const unitCounts = board.units.reduce<
+        Record<string, { ARMY: number; FLEET: number }>
+      >((acc, unit) => {
+        const key = unit.type === "FLEET" ? "FLEET" : "ARMY";
+        (acc[unit.power] ??= { ARMY: 0, FLEET: 0 })[key] += 1;
+        return acc;
+      }, {});
+      const powers = [
+        ...new Set([...Object.keys(scCounts), ...Object.keys(unitCounts)]),
+      ].sort();
+      setPanel({
+        header: "Score and Statistics",
+        body: (
+          <SpaceBetween size="l">
+            <SpaceBetween size="xs">
+              <Header variant="h3">Score</Header>
+              <Table
+                columnDefinitions={[
+                  {
+                    id: "power",
+                    header: "Power",
+                    cell: (item) => <PowerBadge power={item} />,
+                  },
+                  {
+                    id: "sc",
+                    header: "Supply centers",
+                    cell: (item) => scCounts[item] ?? 0,
+                  },
+                  {
+                    id: "armies",
+                    header: "Armies",
+                    cell: (item) => unitCounts[item]?.ARMY ?? 0,
+                  },
+                  {
+                    id: "fleets",
+                    header: "Fleets",
+                    cell: (item) => unitCounts[item]?.FLEET ?? 0,
+                  },
+                ]}
+                items={powers}
+                trackBy={(item) => item}
+              />
+            </SpaceBetween>
+            <SpaceBetween size="xs">
+              <Header variant="h3">Notable events</Header>
+              {notableEvents.length === 0 ? (
+                <Box>No notable events yet.</Box>
+              ) : (
+                <Table
+                  columnDefinitions={[
+                    { id: "phase", header: "Phase", cell: (item) => item.phase },
+                    {
+                      id: "events",
+                      header: "Events",
+                      cell: (item) => (
+                        <SpaceBetween direction="horizontal" size="xs">
+                          {item.degraded > 0 && (
+                            <Badge color="red">
+                              {item.degraded} degraded
+                            </Badge>
+                          )}
+                          {item.eliminated && (
+                            <Badge color="red">Elimination</Badge>
+                          )}
+                          {item.gameEnd && (
+                            <Badge color="green">Game end</Badge>
+                          )}
+                        </SpaceBetween>
+                      ),
+                    },
+                  ]}
+                  items={notableEvents}
+                  trackBy={(item) => item.phase}
+                  variant="embedded"
+                />
+              )}
+            </SpaceBetween>
+          </SpaceBetween>
+        ),
+      });
+    }
+    return () => {
+      setPanel(null);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedTurn]);
+
+  return (
+    <Grid gridDefinition={[{ colspan: 2 }, { colspan: 6 }, { colspan: 4 }]}>
+      <Container header={<Header variant="h2">Turns</Header>} fitHeight={true}>
+        <Table
+          columnDefinitions={[
+            { id: "phase", header: "Phase", cell: (item) => item.phase },
+            {
+              id: "frameCount",
+              header: "Frames",
+              cell: (item) => item.frameCount,
+            },
+          ]}
+          items={turns}
+          trackBy="phase"
+          selectionType="single"
+          selectedItems={selectedTurn ? [selectedTurn] : []}
+          onSelectionChange={({ detail }) =>
+            onSelectPhase(detail.selectedItems[0]?.phase ?? null)
+          }
+          variant="embedded"
+          empty={<Box textAlign="center">No frames yet.</Box>}
+        />
+      </Container>
+
+      <Container header={<Header variant="h2">Map</Header>} fitHeight={true}>
+        <ReplayMap board={selectedTurn?.board} />
+      </Container>
+
+      <Container header={<Header variant="h2">Details</Header>} fitHeight={true}>
+        {/* Cap the height and scroll the content inside the box so the page
+            itself doesn't grow as the frame tabs load. */}
+        <div style={{ maxHeight: "80vh", overflowY: "scroll" }}>
+        {selectedFrames.length === 0 ? (
           <Box>Select a turn to see its frames.</Box>
         ) : (
           <Tabs
             tabs={[
-              { id: "narrator", label: "Narrator & diaries", content: <FrameList frames={framesByTab.narrator} /> },
-              { id: "negotiations", label: "Negotiations", content: <FrameList frames={framesByTab.negotiations} /> },
-              { id: "orders", label: "Orders", content: <FrameList frames={framesByTab.orders} /> },
-              { id: "cleanup", label: "Adjudication", content: <FrameList frames={framesByTab.cleanup} /> },
+              {
+                id: "narrator",
+                label: "Narrator & diaries",
+                content: <FrameList frames={framesByTab.narrator} />,
+              },
+              {
+                id: "negotiations",
+                label: "Negotiations",
+                content: <FrameList frames={framesByTab.negotiations} />,
+              },
+              {
+                id: "orders",
+                label: "Orders",
+                content: <FrameList frames={framesByTab.orders} />,
+              },
+              {
+                id: "cleanup",
+                label: "Adjudication",
+                content: <FrameList frames={framesByTab.cleanup} />,
+              },
             ]}
           />
-        ),
-    });
-    setOpen(true);
-    return () => {
-      setPanel(null);
-      setOpen(false);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedTurn, selectedFrames, framesByTab]);
-
-  return (
-    <Container
-      header={
-        <Header variant="h2" actions={<Button onClick={onViewScoreboard}>View scoreboard</Button>}>
-          Turns
-        </Header>
-      }
-    >
-      <Table
-        columnDefinitions={[
-          { id: "phase", header: "Phase", cell: (item) => item.phase },
-          { id: "frameCount", header: "Frames", cell: (item) => item.frameCount },
-          ...powers.map((power) => ({
-            id: `sc-${power}`,
-            header: power,
-            cell: (item: TurnSummary) => item.board?.supplyCenters[power]?.length ?? 0,
-          })),
-          {
-            id: "notable",
-            header: "Notable events",
-            cell: (item) => (
-              <SpaceBetween direction="horizontal" size="xs">
-                {item.degraded > 0 && <Badge color="red">{item.degraded} degraded</Badge>}
-                {item.eliminated && <Badge color="red">Elimination</Badge>}
-                {item.gameEnd && <Badge color="green">Game end</Badge>}
-              </SpaceBetween>
-            ),
-          },
-        ]}
-        items={turns}
-        trackBy="phase"
-        selectionType="single"
-        selectedItems={selectedTurn ? [selectedTurn] : []}
-        onSelectionChange={({ detail }) => setSelectedPhase(detail.selectedItems[0]?.phase ?? null)}
-        variant="embedded"
-        empty={<Box textAlign="center">No frames yet.</Box>}
-      />
-    </Container>
+        )}
+        </div>
+      </Container>
+    </Grid>
   );
 }
-
-
 
 type TurnTabId = "narrator" | "negotiations" | "orders" | "cleanup";
 
@@ -360,24 +508,19 @@ function strArray(payload: Record<string, unknown>, key: string): string[] {
   return Array.isArray(payload[key]) ? (payload[key] as string[]) : [];
 }
 
-// Classic Diplomacy board colors, used to make a power recognizable at a glance in badges.
-const POWER_COLORS: Record<string, { background: string; color: string; borderColor?: string }> = {
-  AUSTRIA: { background: "#cc0000", color: "#ffffff" }, // Red
-  ENGLAND: { background: "#4169e1", color: "#ffffff" }, // Royal blue
-  FRANCE: { background: "#87cefa", color: "#0b3d5c" }, // Light blue
-  GERMANY: { background: "#000000", color: "#ffffff" }, // Black
-  ITALY: { background: "#228b22", color: "#ffffff" }, // Green
-  RUSSIA: { background: "#ffffff", color: "#2c3e50", borderColor: "#2c3e50" }, // White
-  TURKEY: { background: "#ffd700", color: "#2c3e50" }, // Yellow
-};
-
 function PowerBadge({ power }: { power: string }) {
   const palette = POWER_COLORS[power];
   return (
     <Badge
       style={
         palette
-          ? { root: { background: palette.background, color: palette.color, borderColor: palette.borderColor } }
+          ? {
+              root: {
+                background: palette.background,
+                color: palette.color,
+                borderColor: palette.borderColor,
+              },
+            }
           : undefined
       }
     >
@@ -407,21 +550,23 @@ function FrameLine({ frame }: { frame: Frame }) {
     case "DEGRADED_EVENT":
       return (
         <Alert type="warning">
-          {str(payload, "power")} degraded ({str(payload, "reason")}) — fallback: {str(payload, "fallback")}
+          {str(payload, "power")} degraded ({str(payload, "reason")}) —
+          fallback: {str(payload, "fallback")}
           {payload.detail ? `: ${str(payload, "detail")}` : ""}
         </Alert>
       );
     case "MESSAGE":
       return (
         <Box>
-          <PowerBadge power={str(payload, "from")} /> → <PowerBadge power={str(payload, "to")} />{" "}
-          {str(payload, "body")}
+          <PowerBadge power={str(payload, "from")} /> →{" "}
+          <PowerBadge power={str(payload, "to")} /> {str(payload, "body")}
         </Box>
       );
     case "NEGOTIATION_READY":
       return (
         <Box color="text-body-secondary">
-          <PowerBadge power={str(payload, "power")} /> is done negotiating this round (via {str(payload, "via")})
+          <PowerBadge power={str(payload, "power")} /> is done negotiating this
+          round (via {str(payload, "via")})
         </Box>
       );
     case "ORDER_SUBMITTED": {
@@ -452,11 +597,16 @@ function FrameLine({ frame }: { frame: Frame }) {
         </Box>
       );
     case "ELIMINATION":
-      return <Alert type="error">Eliminated: {strArray(payload, "powers").join(", ")}</Alert>;
+      return (
+        <Alert type="error">
+          Eliminated: {strArray(payload, "powers").join(", ")}
+        </Alert>
+      );
     case "GAME_END":
       return (
         <Alert type="success">
-          Game end ({str(payload, "reason")}) — winner(s): {strArray(payload, "winners").join(", ")}
+          Game end ({str(payload, "reason")}) — winner(s):{" "}
+          {strArray(payload, "winners").join(", ")}
         </Alert>
       );
     case "ABORTED":
@@ -482,7 +632,8 @@ function FrameLine({ frame }: { frame: Frame }) {
         <SpaceBetween size="xxs">
           {outcomes.map((outcome, index) => (
             <Box key={index} color="text-body-secondary">
-              <PowerBadge power={outcome.power} /> {formatOrder(outcome)} — {outcome.result}
+              <PowerBadge power={outcome.power} /> {formatOrder(outcome)} —{" "}
+              {outcome.result}
             </Box>
           ))}
         </SpaceBetween>

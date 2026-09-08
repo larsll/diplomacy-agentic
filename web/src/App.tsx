@@ -42,6 +42,19 @@ function Shell() {
   const navigate = useNavigate();
   const { panel, isOpen, setOpen } = useSplitPanel();
   const routeKey = `${location.pathname}${location.search}${location.hash}`;
+  // Game views own the full page width, so the side menu collapses by default when a game is open.
+  const isGameView = /^\/games\/[^/]+(\/scoreboard)?$/.test(location.pathname);
+  // The menu's open state is user-controlled: it starts open on regular pages and collapsed on game
+  // pages, but can be toggled either way at any time. We only re-default it when the route changes.
+  const [navigationOpen, setNavigationOpen] = useState(!isGameView);
+  const [lastGameView, setLastGameView] = useState(isGameView);
+  if (isGameView !== lastGameView) {
+    // React's "adjust state on prop change" pattern (preferred over a useEffect): the route
+    // changed, so re-apply the default (open on regular pages, collapsed on game pages) without
+    // clobbering the user's in-route toggles.
+    setLastGameView(isGameView);
+    setNavigationOpen(!isGameView);
+  }
   return (
     <>
       <TopNavigation
@@ -62,10 +75,15 @@ function Shell() {
             }}
           />
         }
+        navigationOpen={navigationOpen}
+        onNavigationChange={({ detail }) => setNavigationOpen(detail.open)}
         toolsHide
         splitPanelOpen={isOpen && panel !== null}
         onSplitPanelToggle={({ detail }) => setOpen(detail.open)}
         splitPanel={panel ? <SplitPanel header={panel.header}>{panel.body}</SplitPanel> : undefined}
+        // The split panel is used for the score at the bottom of the page.
+        splitPanelPreferences={{ position: "bottom" }}
+        contentType="cards"
         content={
           <RouteErrorBoundary key={routeKey}>
             <Suspense fallback={<Spinner size="large" />}>
