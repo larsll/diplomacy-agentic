@@ -115,8 +115,18 @@ function expectSnapshot(name: string, board: BoardPayload) {
   const rendered = renderReplayMapSvg(board, TEMPLATE);
   expect(rendered.missing).toEqual([]);
 
+  // resvg's default font auto-detection (loadSystemFonts) does not pick up the
+  // system font directory in some environments (e.g. CI/devcontainer fontconfig
+  // quirks), so pass the known font directories explicitly to render <text>.
   const actualPng = new Resvg(rendered.svgMarkup, {
     fitTo: { mode: "width", value: 1152 },
+    font: {
+      fontDirs: [
+        "/usr/share/fonts",
+        "/usr/local/share/fonts",
+        `${process.env.HOME ?? ""}/.fonts`,
+      ],
+    },
   })
     .render()
     .asPng();
