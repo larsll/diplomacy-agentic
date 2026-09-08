@@ -55,7 +55,11 @@ export default function ReplayMap({ board }: { board: BoardPayload | undefined }
   return (
     <Box>
       <Header variant="h3">Map — {board.phase}</Header>
-      <div style={{ width: "100%", minWidth: 0 }} dangerouslySetInnerHTML={{ __html: renderedMap.svgMarkup }} />
+      <div
+        aria-hidden="true"
+        style={{ width: "100%", minWidth: 0 }}
+        dangerouslySetInnerHTML={{ __html: renderedMap.svgMarkup }}
+      />
       {renderedMap.missing.length > 0 ? (
         <Box color="text-body-secondary" fontSize="body-s">
           Unplaced on map: {renderedMap.missing.join(", ")}

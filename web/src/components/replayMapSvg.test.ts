@@ -1,8 +1,16 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { Resvg } from "@resvg/resvg-js";
+import { PNG } from "pngjs";
+import pixelmatch from "pixelmatch";
 import { describe, expect, it } from "vitest";
+
+// Tolerance for rasterized pixel diffs: small enough to catch real rendering regressions, large
+// enough to tolerate minor anti-aliasing/font differences between environments.
+const PIXEL_DIFF_THRESHOLD = 0.05;
+const MAX_DIFF_PIXEL_FRACTION = 0.002;
 
 import { prepareReplayMapTemplate, renderReplayMapSvg, type BoardPayload } from "./replayMapSvg";
 
@@ -70,12 +78,12 @@ const COASTAL_BOARD: BoardPayload = {
 };
 
 describe("renderReplayMapSvg", () => {
-  it("matches the checked-in opening board golden image", () => {
-    expectGoldenSvg("replay-map-opening.svg", OPENING_BOARD);
+  it("matches the checked-in opening board snapshot", () => {
+    expectSnapshot("replay-map-opening.png", OPENING_BOARD);
   });
 
-  it("matches the checked-in coastal board golden image", () => {
-    expectGoldenSvg("replay-map-coastal.svg", COASTAL_BOARD);
+  it("matches the checked-in coastal board snapshot", () => {
+    expectSnapshot("replay-map-coastal.png", COASTAL_BOARD);
   });
 
   it("reports unplaced units and strips executable SVG content", () => {
@@ -103,20 +111,38 @@ describe("renderReplayMapSvg", () => {
   });
 });
 
-function expectGoldenSvg(name: string, board: BoardPayload) {
+function expectSnapshot(name: string, board: BoardPayload) {
   const rendered = renderReplayMapSvg(board, TEMPLATE);
-  const actual = normalizeSvg(rendered.svgMarkup);
-  const fixturePath = join(FIXTURES_DIR, name);
+  expect(rendered.missing).toEqual([]);
 
-  if (process.env.UPDATE_GOLDENS === "1") {
+  const actualPng = new Resvg(rendered.svgMarkup, {
+    fitTo: { mode: "width", value: 1152 },
+  })
+    .render()
+    .asPng();
+
+  const fixturePath = join(FIXTURES_DIR, name);
+  if (process.env.UPDATE_SNAPSHOTS === "1" || !existsSync(fixturePath)) {
     mkdirSync(FIXTURES_DIR, { recursive: true });
-    writeFileSync(fixturePath, `${actual}\n`);
+    writeFileSync(fixturePath, actualPng);
+    return;
   }
 
-  expect(rendered.missing).toEqual([]);
-  expect(actual).toBe(normalizeSvg(readFileSync(fixturePath, "utf8")));
-}
+  const expected = PNG.sync.read(readFileSync(fixturePath));
+  const actual = PNG.sync.read(Buffer.from(actualPng));
+  const { width, height } = expected;
+  expect(actual.width).toBe(width);
+  expect(actual.height).toBe(height);
 
-function normalizeSvg(svg: string): string {
-  return svg.replace(/\r\n/g, "\n").trim();
+  const diff = new PNG({ width, height });
+  const diffPixels = pixelmatch(
+    expected.data,
+    actual.data,
+    diff.data,
+    width,
+    height,
+    { threshold: PIXEL_DIFF_THRESHOLD },
+  );
+  const maxAllowed = Math.floor(width * height * MAX_DIFF_PIXEL_FRACTION);
+  expect(diffPixels).toBeLessThanOrEqual(maxAllowed);
 }

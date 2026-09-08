@@ -14,6 +14,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import type { Frame, GameDetail } from "../api";
 import { GAME_STATUS_INDICATOR_TYPE, abortGame, frameCursorAfter, getFrames, getGame } from "../api";
 import ReplayMap from "../components/ReplayMap";
+import { isBoardPayload } from "../components/replayMapSvg";
 import type { BoardPayload } from "../components/replayMapSvg";
 import { POWER_COLORS } from "../replayMapData";
 import { useSplitPanel } from "../splitPanelContext";
@@ -201,7 +202,7 @@ function CompletedGameSplitView({
       if (frame.type === "DEGRADED_EVENT") turn.degraded += 1;
       if (frame.type === "ELIMINATION") turn.eliminated = true;
       if (frame.type === "GAME_END") turn.gameEnd = true;
-      if (frame.type === "BOARD_STATE") turn.board = frame.payload as BoardPayload;
+      if (frame.type === "BOARD_STATE" && isBoardPayload(frame.payload)) turn.board = frame.payload;
       byPhase.set(frame.phase, turn);
     });
     return [...byPhase.values()];
