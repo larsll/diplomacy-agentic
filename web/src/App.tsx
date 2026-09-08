@@ -42,6 +42,8 @@ function Shell() {
   const navigate = useNavigate();
   const { panel, isOpen, setOpen } = useSplitPanel();
   const routeKey = `${location.pathname}${location.search}${location.hash}`;
+  // Game views own the full page width, so the side menu collapses when a game is open.
+  const isGameView = /^\/games\/[^/]+(\/scoreboard)?$/.test(location.pathname);
   return (
     <>
       <TopNavigation
@@ -62,11 +64,13 @@ function Shell() {
             }}
           />
         }
+        navigationHide={isGameView}
         toolsHide
         splitPanelOpen={isOpen && panel !== null}
         onSplitPanelToggle={({ detail }) => setOpen(detail.open)}
         splitPanel={panel ? <SplitPanel header={panel.header}>{panel.body}</SplitPanel> : undefined}
-        splitPanelPreferences={{ position: 'side' }}
+        // The split panel is used for the score at the bottom of the page.
+        splitPanelPreferences={{ position: "bottom" }}
         content={
           <RouteErrorBoundary key={routeKey}>
             <Suspense fallback={<Spinner size="large" />}>

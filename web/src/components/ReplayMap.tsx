@@ -1,5 +1,4 @@
 import Box from "@cloudscape-design/components/box";
-import Header from "@cloudscape-design/components/header";
 import { useEffect, useMemo, useState } from "react";
 
 import diplomacyMapAssetUrl from "../assets/diplomacy.svg";
@@ -54,7 +53,6 @@ export default function ReplayMap({ board }: { board: BoardPayload | undefined }
 
   return (
     <Box>
-      <Header variant="h3">Map — {board.phase}</Header>
       <div
         aria-hidden="true"
         style={{ width: "100%", minWidth: 0 }}

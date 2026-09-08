@@ -29,6 +29,8 @@ export default function Replay() {
   const [loading, setLoading] = useState(true);
   const [aborting, setAborting] = useState(false);
   const [liveEnabled, setLiveEnabled] = useState(true);
+  // Phase selection is shared between the Turns table and the page title (Game - ID - Phase).
+  const [selectedPhase, setSelectedPhase] = useState<string | null>(null);
   const framesRef = useRef<Frame[]>([]);
 
   useEffect(() => {
@@ -81,6 +83,13 @@ export default function Replay() {
 
   const isRunning = game.status === "RUNNING";
 
+  const latestPhase = (() => {
+    let last: string | undefined;
+    for (const frame of frames) last = frame.phase;
+    return last;
+  })();
+  const titlePhase = selectedPhase ?? latestPhase;
+
   async function handleAbort() {
     setAborting(true);
     try {
@@ -103,7 +112,8 @@ export default function Replay() {
           ) : undefined
         }
       >
-        Game {gameId} —{" "}
+        Game {gameId}
+        {titlePhase ? ` — ${titlePhase}` : ""} —{" "}
         <StatusIndicator type={GAME_STATUS_INDICATOR_TYPE[game.status] ?? "pending"}>{game.status}</StatusIndicator>
       </Header>
 
@@ -115,7 +125,7 @@ export default function Replay() {
           onViewScoreboard={() => navigate(`/games/${gameId}/scoreboard`)}
         />
       ) : (
-        <CompletedGameSplitView frames={frames} onViewScoreboard={() => navigate(`/games/${gameId}/scoreboard`)} />
+        <CompletedGameGrid frames={frames} selectedPhase={selectedPhase} onSelectPhase={setSelectedPhase} />
       )}
     </SpaceBetween>
   );
@@ -178,12 +188,14 @@ interface TurnSummary {
   board?: BoardPayload;
 }
 
-function CompletedGameSplitView({
+function CompletedGameGrid({
   frames,
-  onViewScoreboard,
+  selectedPhase,
+  onSelectPhase,
 }: {
   frames: Frame[];
-  onViewScoreboard: () => void;
+  selectedPhase: string | null;
+  onSelectPhase: (phase: string | null) => void;
 }) {
   const turns = useMemo(() => {
     const byPhase = new Map<string, TurnSummary>();
@@ -208,8 +220,6 @@ function CompletedGameSplitView({
     return [...byPhase.values()];
   }, [frames]);
 
-  const [selectedPhase, setSelectedPhase] = useState<string | null>(null);
-
   const effectivePhase =
     selectedPhase !== null && turns.some((turn) => turn.phase === selectedPhase)
       ? selectedPhase
@@ -226,50 +236,60 @@ function CompletedGameSplitView({
     return groups;
   }, [selectedFrames]);
 
+  // Current score (SCs and units per power) shown in the split view at the bottom of the page.
   const { setPanel, setOpen } = useSplitPanel();
 
   useEffect(() => {
-    setPanel({
-      header: selectedTurn ? `Details — ${selectedTurn.phase}` : "Details",
-      body:
-        selectedFrames.length === 0 ? (
-          <Box>Select a turn to see its frames.</Box>
-        ) : (
-          <Tabs
-            tabs={[
-              { id: "narrator", label: "Narrator & diaries", content: <FrameList frames={framesByTab.narrator} /> },
-              { id: "negotiations", label: "Negotiations", content: <FrameList frames={framesByTab.negotiations} /> },
-              { id: "orders", label: "Orders", content: <FrameList frames={framesByTab.orders} /> },
-              { id: "cleanup", label: "Adjudication", content: <FrameList frames={framesByTab.cleanup} /> },
+    const board = selectedTurn?.board;
+    if (board) {
+      const scCounts = Object.fromEntries(
+        Object.entries(board.supplyCenters).map(([power, territories]) => [power, territories.length])
+      );
+      const unitCounts = board.units.reduce<Record<string, { ARMY: number; FLEET: number }>>(
+        (acc, unit) => {
+          const key = unit.type === "FLEET" ? "FLEET" : "ARMY";
+          (acc[unit.power] ??= { ARMY: 0, FLEET: 0 })[key] += 1;
+          return acc;
+        },
+        {}
+      );
+      const powers = [...new Set([...Object.keys(scCounts), ...Object.keys(unitCounts)])].sort();
+      setPanel({
+        header: "Score",
+        body: (
+          <Table
+            columnDefinitions={[
+              { id: "power", header: "Power", cell: (item) => <PowerBadge power={item} /> },
+              { id: "sc", header: "Supply centers", cell: (item) => scCounts[item] ?? 0 },
+              { id: "armies", header: "Armies", cell: (item) => unitCounts[item]?.ARMY ?? 0 },
+              { id: "fleets", header: "Fleets", cell: (item) => unitCounts[item]?.FLEET ?? 0 },
             ]}
+            items={powers}
+            trackBy={(item) => item}
           />
         ),
-    });
-    setOpen(true);
+      });
+      setOpen(true);
+    }
     return () => {
       setPanel(null);
       setOpen(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedTurn, selectedFrames, framesByTab]);
+  }, [selectedTurn]);
 
   return (
-    <Container
-      header={
-        <Header variant="h2" actions={<Button onClick={onViewScoreboard}>View scoreboard</Button>}>
-          Turns
-        </Header>
-      }
+    <div
+      style={{
+        display: "grid",
+        gap: "1.5rem",
+        gridTemplateColumns: "repeat(12, minmax(0, 1fr))",
+        alignItems: "start",
+      }}
     >
-      <div
-        style={{
-          display: "grid",
-          gap: "1.5rem",
-          gridTemplateColumns: "minmax(18rem, 1fr) minmax(0, 2fr)",
-          alignItems: "start",
-        }}
-      >
-        <Table
+      <div style={{ gridColumn: "span 4", minWidth: 0 }}>
+        <Container header={<Header variant="h2">Turns</Header>}>
+          <Table
           columnDefinitions={[
             { id: "phase", header: "Phase", cell: (item) => item.phase },
             { id: "frameCount", header: "Frames", cell: (item) => item.frameCount },
@@ -289,13 +309,36 @@ function CompletedGameSplitView({
           trackBy="phase"
           selectionType="single"
           selectedItems={selectedTurn ? [selectedTurn] : []}
-          onSelectionChange={({ detail }) => setSelectedPhase(detail.selectedItems[0]?.phase ?? null)}
+          onSelectionChange={({ detail }) => onSelectPhase(detail.selectedItems[0]?.phase ?? null)}
           variant="embedded"
           empty={<Box textAlign="center">No frames yet.</Box>}
         />
-        <ReplayMap board={selectedTurn?.board} />
+        </Container>
       </div>
-    </Container>
+
+      <div style={{ gridColumn: "span 6", minWidth: 0 }}>
+        <Container header={<Header variant="h2">Map</Header>}>
+          <ReplayMap board={selectedTurn?.board} />
+        </Container>
+      </div>
+
+      <div style={{ gridColumn: "span 4", minWidth: 0 }}>
+        <Container header={<Header variant="h2">Details</Header>}>
+        {selectedFrames.length === 0 ? (
+          <Box>Select a turn to see its frames.</Box>
+        ) : (
+          <Tabs
+            tabs={[
+              { id: "narrator", label: "Narrator & diaries", content: <FrameList frames={framesByTab.narrator} /> },
+              { id: "negotiations", label: "Negotiations", content: <FrameList frames={framesByTab.negotiations} /> },
+              { id: "orders", label: "Orders", content: <FrameList frames={framesByTab.orders} /> },
+              { id: "cleanup", label: "Adjudication", content: <FrameList frames={framesByTab.cleanup} /> },
+            ]}
+          />
+        )}
+        </Container>
+      </div>
+    </div>
   );
 }
 
