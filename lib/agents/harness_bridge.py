@@ -6,6 +6,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from functools import cache, lru_cache
@@ -539,6 +540,12 @@ def narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any
     Mirrors the other *_turn_handlers: a timeout or malformed reply is resolved here into a
     DEGRADED_EVENT frame instead of propagating to Step Functions, and the game's running
     narrative summary carries forward unchanged on any failure or missing narrate call.
+
+    The narrator fires at the start of each season (recapping the season that just ended and
+    setting the stage for the one about to begin). The success path returns both the updated
+    running summary (``narrativeSummary``) and a readable recap (``narration``) that the
+    negotiation turns for the new season inject into each power's context, so agents plan with
+    the same picture a viewer just saw.
     """
     game_id = event["gameId"]
     phase = event["gameState"]["phase"]
@@ -566,7 +573,15 @@ def narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any
 
     narrate_call = next((call for call in tool_calls if call["name"] == "narrate"), None)
     if narrate_call is None:
-        return {"narrativeSummary": previous_summary}
+        return {"narrativeSummary": previous_summary, "narration": ""}
+    narrate_input = narrate_call["input"]
+    payload = {
+        "season": narrate_input.get("season"),
+        "overview": narrate_input.get("overview"),
+        "countries": narrate_input.get("countries", []),
+        "opportunities": narrate_input.get("opportunities", []),
+        "summary": narrate_input.get("summary"),
+    }
     write_frames(
         game_id,
         [
@@ -574,11 +589,14 @@ def narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any
                 "type": "NARRATION",
                 "phase": phase,
                 "timestamp": datetime.now(UTC).isoformat(),
-                "payload": {"bulletin": narrate_call["input"]["bulletin"]},
+                "payload": payload,
             }
         ],
     )
-    return {"narrativeSummary": narrate_call["input"]["summary"]}
+    return {
+        "narrativeSummary": narrate_input.get("summary") or previous_summary,
+        "narration": _render_narration_recap(payload),
+    }
 
 
 def diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -1070,7 +1088,7 @@ def _write_narrator_degraded(
             }
         ],
     )
-    return {"narrativeSummary": previous_summary}
+    return {"narrativeSummary": previous_summary, "narration": ""}
 
 
 def _write_diary_degraded(
@@ -1229,11 +1247,22 @@ def _render_turn_context(event: Mapping[str, Any]) -> str:
     )
     if not messages:
         messages = "(none)"
+    # The season narration is constant for the season and public (derived from board state only)
+    # - show it once, in round 1, alongside the board state, so each power plans with the same
+    # sportscaster recap a viewer just read. Resending it every round would only burn tokens.
+    narration = event.get("narration")
+    narration_block = (
+        f"The announcer's recap of the season that just ended (public - shared with every "
+        f"power):\n{narration}\n\n"
+        if narration
+        else ""
+    )
     # Board state doesn't change during negotiation (only adjudication changes it, which happens
     # after this phase ends) and the Harness's own session already has it from round 1 - resending
     # it every round only burns tokens.
     board_state = (
-        _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
+        narration_block
+        + _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
         + "\n\nCurrent authoritative game state:\n"
         + json.dumps(event["gameState"], sort_keys=True)
         if round_number == 1
@@ -1378,17 +1407,86 @@ def _render_diary_context(event: Mapping[str, Any]) -> str:
     )
 
 
+def _previous_season_label(phase: str) -> str:
+    """Return the human-readable name of the season that ended just before `phase`.
+
+    Phase strings look like '1901-FALL-MOVEMENT' or '1901-WINTER-ADJUSTMENT'. The season about
+    to begin is the phase's own season; the season that just ended is the one before it in the
+    cycle Spring -> Fall -> Winter -> (next year) Spring.
+    """
+    match = re.match(r"^(\d+)-(SPRING|FALL|WINTER)", phase)
+    if not match:
+        return "(the season that just ended)"
+    year = int(match.group(1))
+    current = match.group(2)
+    if current == "SPRING":
+        return f"Winter {year - 1}"
+    if current == "FALL":
+        return f"Spring {year}"
+    return f"Fall {year}"
+
+
 def _render_narrate_context(event: Mapping[str, Any]) -> str:
     previous_summary = event.get("previousSummary") or "(the game has just begun)"
+    phase = event["gameState"]["phase"]
+    is_welcome = bool(event.get("isWelcome")) or not str(previous_summary).strip()
+    if is_welcome:
+        intro = (
+            "The game is about to begin. This is the opening season, so there is no previous "
+            "season to recap yet - write a short welcome to the game instead. Introduce the "
+            "board, the seven powers, and the openings that look most promising. Call narrate "
+            f"with a season field of '{phase.split('-')[1] if '-' in phase else phase} 1901' "
+            "(the season the game is opening on).\n\n"
+        )
+    else:
+        recap_season = _previous_season_label(phase)
+        intro = (
+            f"The season that just ended is {recap_season}. A new season is about to begin. "
+            "Call narrate with a sportscaster-style recap of the season that just ended "
+            "(season, overview, one entry per country, forward-looking opportunities, and an "
+            "updated running summary), written for a general audience watching the game unfold. "
+            f"Use '{recap_season}' as the season field.\n\n"
+        )
     return (
-        "A phase has just resolved. Call narrate with a short (2-4 sentence) news-bulletin "
-        "summary of what happened this phase, written for a general audience watching the game "
-        "unfold, and an updated running summary of the whole game so far that incorporates this "
-        "phase's events.\n\n"
-        f"Previous summary of the game so far:\n{previous_summary}\n\n"
-        "This phase's resolution:\n" + json.dumps(event["resolution"], sort_keys=True) + "\n\n"
-        "Current board state:\n" + json.dumps(event["gameState"], sort_keys=True)
+        intro
+        + "Ground every claim only in the board state and the running summary below. Never "
+        "reveal information a viewer could not infer from the board state itself, such as "
+        "private messages, negotiations, or a power's hidden plans.\n\n"
+        f"Running summary of the game so far:\n{previous_summary}\n\n"
+        "Current board state (authoritative - reflects every change from the season that just "
+        "ended):\n" + json.dumps(event["gameState"], sort_keys=True)
     )
+
+
+def _render_narration_recap(payload: Mapping[str, Any]) -> str:
+    """Render a NARRATION payload as compact readable text for injection into negotiation context.
+
+    This is what each power sees at the start of a season before negotiating - the same picture
+    a viewer just read, used only as context for planning. It is derived entirely from public
+    board state, so surfacing it to every power leaks nothing private.
+    """
+    season = payload.get("season")
+    parts: list[str] = []
+    if season:
+        parts.append(f"Season: {season}")
+    if payload.get("overview"):
+        parts.append(f"Overview: {payload['overview']}")
+    countries = payload.get("countries") or []
+    if countries:
+        lines = "\n".join(
+            f"  {entry.get('power')}: {entry.get('note')}"
+            for entry in countries
+            if isinstance(entry, Mapping)
+        )
+        if lines:
+            parts.append("Per power:\n" + lines)
+    opportunities = payload.get("opportunities") or []
+    if opportunities:
+        bullets = "\n".join(f"  - {opportunity}" for opportunity in opportunities)
+        parts.append("Opportunities to watch:\n" + bullets)
+    if payload.get("summary"):
+        parts.append(f"Running summary: {payload['summary']}")
+    return "\n\n".join(part for part in parts if part)
 
 
 def _collect_tool_calls(

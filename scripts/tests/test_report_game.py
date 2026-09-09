@@ -79,13 +79,21 @@ def test_build_report_renders_narration() -> None:
         _INITIAL_BOARD,
         {
             "type": "NARRATION",
-            "payload": {"bulletin": "All seven powers opened without contact."},
+            "payload": {
+                "season": "Spring 1901",
+                "overview": "All seven powers opened without contact.",
+                "countries": [{"power": "ITALY", "note": "Squeezed on the Adriatic."}],
+                "opportunities": ["Grab the Channel supply centers"],
+                "summary": "A tense opening.",
+            },
         },
     ]
 
     report = build_report(frames)
 
-    assert "[narrator] All seven powers opened without contact." in report
+    assert "[narrator] Spring 1901 — All seven powers opened without contact." in report
+    assert "ITALY: Squeezed on the Adriatic." in report
+    assert "watch: Grab the Channel supply centers" in report
 
 
 def test_build_report_renders_elimination_and_game_end() -> None:

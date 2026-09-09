@@ -36,8 +36,9 @@ interface ModelCatalogEntry {
   readonly additionalModelRequestFields?: Record<string, unknown>;
 }
 
-// Fixed, cheap model for the narrator role; not part of the per-game model comparison.
-const NARRATOR_MODEL_ID = "eu.amazon.nova-pro-v1:0";
+// Fixed, cheap non-Anthropic model for the narrator role; not part of the per-game model
+// comparison. Already in the model catalog and proven with the Harness as a power model.
+const NARRATOR_MODEL_ID = "openai.gpt-oss-120b";
 
 export class AgentStack extends StageStack {
   public readonly harnessArns: Record<string, string> = {};

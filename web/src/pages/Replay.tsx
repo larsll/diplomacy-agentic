@@ -508,6 +508,68 @@ function strArray(payload: Record<string, unknown>, key: string): string[] {
   return Array.isArray(payload[key]) ? (payload[key] as string[]) : [];
 }
 
+function NarrationCard({
+  payload,
+}: {
+  payload: Record<string, unknown>;
+}) {
+  const season = str(payload, "season");
+  const overview = str(payload, "overview");
+  const countries = (Array.isArray(payload["countries"])
+    ? (payload["countries"] as Record<string, unknown>[])
+    : []
+  ).filter((entry) => entry != null && typeof entry === "object");
+  const opportunities = strArray(payload, "opportunities");
+  const summary = str(payload, "summary");
+
+  if (!season && !overview && countries.length === 0 && !summary) {
+    return <Box>(no narration)</Box>;
+  }
+
+  return (
+    <Container
+      header={
+        <Header variant="h3">
+          {season ? `Narration — ${season}` : "Narration"}
+        </Header>
+      }
+    >
+      <SpaceBetween size="m">
+        {overview ? (
+          <Box>
+            <i>{overview}</i>
+          </Box>
+        ) : null}
+        {countries.length > 0 ? (
+          <SpaceBetween size="xs">
+            {countries.map((entry, index) => (
+              <Box key={index}>
+                <PowerBadge power={String(entry["power"] ?? "")} />{" "}
+                <i>{String(entry["note"] ?? "")}</i>
+              </Box>
+            ))}
+          </SpaceBetween>
+        ) : null}
+        {opportunities.length > 0 ? (
+          <Box>
+            <b>Watch next:</b>
+            <ul style={{ margin: "4px 0 0 16px" }}>
+              {opportunities.map((opportunity, index) => (
+                <li key={index}>{opportunity}</li>
+              ))}
+            </ul>
+          </Box>
+        ) : null}
+        {summary ? (
+          <Box color="text-body-secondary">
+            <small>{summary}</small>
+          </Box>
+        ) : null}
+      </SpaceBetween>
+    </Container>
+  );
+}
+
 function PowerBadge({ power }: { power: string }) {
   const palette = POWER_COLORS[power];
   return (
@@ -585,11 +647,7 @@ function FrameLine({ frame }: { frame: Frame }) {
       );
     }
     case "NARRATION":
-      return (
-        <Box>
-          <i>{str(payload, "bulletin")}</i>
-        </Box>
-      );
+      return <NarrationCard payload={payload} />;
     case "DIARY_ENTRY":
       return (
         <Box color="text-body-secondary">

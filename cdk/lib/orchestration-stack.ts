@@ -250,6 +250,29 @@ export class OrchestrationStack extends StageStack {
       result: sfn.Result.fromString(""),
       resultPath: "$.narrativeSummary",
     });
+    // The narrator fires once at each season boundary, right before negotiation begins, and
+    // recaps the season that just ended (or gives the Spring 1901 welcome at game start). isWelcome
+    // tells the narrator which mode it is in.
+    const markWelcomeNarrator = new sfn.Pass(this, "MarkWelcomeNarrator", {
+      result: sfn.Result.fromBoolean(true),
+      resultPath: "$.isWelcome",
+    });
+    const markSeasonNarrator = new sfn.Pass(this, "MarkSeasonNarrator", {
+      result: sfn.Result.fromBoolean(false),
+      resultPath: "$.isWelcome",
+    });
+    // The narrator handler returns { narrativeSummary, narration }; these two Pass states copy the
+    // fresh values into the execution state so negotiation can read them.
+    const updateNarration = new sfn.Pass(this, "UpdateNarration", {
+      inputPath: "$.narratorTurn.narration",
+      resultPath: "$.narration",
+    });
+    // Infra-level narrator failure: keep the previous summary, clear the season narration so the
+    // new season's negotiation still proceeds.
+    const clearNarration = new sfn.Pass(this, "ClearNarration", {
+      result: sfn.Result.fromString(""),
+      resultPath: "$.narration",
+    });
     const initializeNegotiationRound = new sfn.Pass(this, "InitializeNegotiationRound", {
       result: sfn.Result.fromObject({ round: 1 }),
       resultPath: "$.negotiation",
@@ -262,6 +285,7 @@ export class OrchestrationStack extends StageStack {
         "modelId.$": "$$.Map.Item.Value.modelId",
         "gameId.$": "$.gameId",
         "gameState.$": "$.gameState",
+        "narration.$": "$.narration",
         "config.$": "$.config",
         "round.$": "$.negotiation.round",
       },
@@ -283,6 +307,7 @@ export class OrchestrationStack extends StageStack {
         "modelId.$": "$.modelId",
         "gameState.$": "$.gameState",
         "round.$": "$.round",
+        "narration.$": "$.narration",
         "config.$": "$.config",
       }),
       payloadResponseOnly: true,
@@ -360,6 +385,9 @@ export class OrchestrationStack extends StageStack {
       .otherwise(incrementNegotiationRound);
     negotiationTurns.next(evaluateNegotiation);
     incrementNegotiationRound.next(negotiationTurns);
+    // All three season boundaries (welcome / mid-year / year-end) funnel into the narrator and
+    // then re-enter negotiation through here.
+    initializeNegotiationRound.next(negotiationTurns);
 
     const ordersPhase = new sfn.Map(this, "OrdersPhase", {
       itemsPath: "$.harnesses",
@@ -467,7 +495,7 @@ export class OrchestrationStack extends StageStack {
         harnessArn: props.narratorHarnessArn,
         "gameId.$": "$.gameId",
         "gameState.$": "$.gameState",
-        "resolution.$": "$.gameState.orderOutcomes",
+        "isWelcome.$": "$.isWelcome",
         "previousSummary.$": "$.narrativeSummary",
         "config.$": "$.config",
       }),
@@ -509,7 +537,14 @@ export class OrchestrationStack extends StageStack {
       inputPath: "$.narratorTurn.narrativeSummary",
       resultPath: "$.narrativeSummary",
     });
-    invokeNarratorTurn.next(updateNarrativeSummary);
+    // All three season boundaries funnel into invokeNarratorTurn; on success the fresh narration
+    // and summary are persisted and negotiation begins, and on infra failure the narration is
+    // cleared and negotiation still begins.
+    invokeNarratorTurn
+      .next(updateNarrativeSummary)
+      .next(updateNarration)
+      .next(initializeNegotiationRound);
+    writeNarratorInfraFailure.next(clearNarration).next(initializeNegotiationRound);
     const diaryPhase = new sfn.Map(this, "DiaryPhase", {
       itemsPath: "$.harnesses",
       itemSelector: {
@@ -912,28 +947,31 @@ export class OrchestrationStack extends StageStack {
       parameters: { "turn.$": "States.MathAdd($.turnState.turn, 1)" },
       resultPath: "$.turnState",
     });
-    incrementTurn.next(initializeNegotiationRound);
+    incrementTurn.next(markSeasonNarrator);
     const checkWinCondition = new sfn.Choice(this, "CheckWinCondition")
       .when(soloVictory, markSoloVictory)
       .when(lastPowerStanding, markLastPowerStanding)
       .when(turnLimitReached, markTurnLimit)
       .otherwise(incrementTurn);
     // Only the year-end (post-Winter-Adjustments) DiaryPhase visit checks win conditions and
-    // advances the turn counter; mid-year visits (after Spring/Fall movement or retreats) go
-    // straight back into the next negotiation round.
+    // advances the turn counter; mid-year visits (after Spring/Fall movement or retreats) go back
+    // into the next negotiation round. Both boundaries fire the season narrator (recapping the
+    // season that just ended) right before negotiation begins.
     const afterDiaryPhase = new sfn.Choice(this, "AfterDiaryPhase")
       .when(sfn.Condition.booleanEquals("$.isYearEnd", true), checkWinCondition)
-      .otherwise(initializeNegotiationRound);
+      .otherwise(markSeasonNarrator);
     diaryPhase.next(afterDiaryPhase);
+    markSeasonNarrator.next(invokeNarratorTurn);
 
-    updateNarrativeSummary.next(checkNeedsRetreats);
-    writeNarratorInfraFailure.next(checkNeedsRetreats);
-
+    // The narrator no longer fires after movement. It now fires once per season, right before
+    // negotiation (see the three .next(initializeNegotiationRound) fan-ins below: welcome at game
+    // start, mid-year after the Spring/Fall diary, and year-end after the Winter diary), recapping
+    // the season that just ended.
     finishNegotiation
       .next(ordersPhase)
       .next(adjudicateOrders)
       .next(writeResolutionFrames)
-      .next(invokeNarratorTurn);
+      .next(checkNeedsRetreats);
 
     const executionLogGroup = new logs.LogGroup(this, "GameStateMachineLogs", {
       // Explicit, name-pattern-matching name so the developer IAM policy can scope
@@ -951,8 +989,8 @@ export class OrchestrationStack extends StageStack {
           .next(prepareNegotiation)
           .next(initializeTurnState)
           .next(initializeNarrative)
-          .next(initializeNegotiationRound)
-          .next(negotiationTurns),
+          .next(markWelcomeNarrator)
+          .next(invokeNarratorTurn),
       ),
       tracingEnabled: true,
       logs: {
