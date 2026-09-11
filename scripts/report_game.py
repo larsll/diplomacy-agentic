@@ -5,7 +5,9 @@ position, the negotiation messages exchanged, the orders submitted (and any
 degraded/fallback events), then the resolved outcome of each order once the next
 board state is known.
 
-Usage: python -m scripts.report_game --stage dev --game-id smoke-20260827T195035Z
+Usage: PYTHONPATH=lib python -m scripts.report_game --stage dev --game-id <game-id>
+
+(`PYTHONPATH=lib` is needed because agents/api/config live under `lib/` — see pyproject.toml.)
 """
 
 from __future__ import annotations

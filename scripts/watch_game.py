@@ -1,6 +1,8 @@
 """Continuously poll a running (or finished) game's frames and print new events as they land.
 
-Usage: python -m scripts.watch_game --stage dev --game-id smoke-20260828T175228Z
+Usage: PYTHONPATH=lib python -m scripts.watch_game --stage dev --game-id <game-id>
+
+(`PYTHONPATH=lib` is needed because agents/api/config live under `lib/` — see pyproject.toml.)
 """
 
 from __future__ import annotations
