@@ -80,7 +80,6 @@ def test_build_report_renders_narration() -> None:
         {
             "type": "NARRATION",
             "payload": {
-                "season": "Spring 1901",
                 "overview": "All seven powers opened without contact.",
                 "countries": [{"power": "ITALY", "note": "Squeezed on the Adriatic."}],
                 "opportunities": ["Grab the Channel supply centers"],
@@ -91,7 +90,7 @@ def test_build_report_renders_narration() -> None:
 
     report = build_report(frames)
 
-    assert "[narrator] Spring 1901 — All seven powers opened without contact." in report
+    assert "[narrator] All seven powers opened without contact." in report
     assert "ITALY: Squeezed on the Adriatic." in report
     assert "watch: Grab the Channel supply centers" in report
 

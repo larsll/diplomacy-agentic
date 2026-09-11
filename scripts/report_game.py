@@ -175,8 +175,7 @@ def build_report(frames: Sequence[Mapping[str, Any]]) -> str:
         elif frame_type == "RESOLUTION":
             lines.append("-- Orders finalized, adjudicating --")
         elif frame_type == "NARRATION":
-            season = payload.get("season")
-            lines.append(f"  [narrator] {season} — {payload.get('overview', '')}")
+            lines.append(f"  [narrator] {payload.get('overview', '')}")
             for entry in payload.get("countries", []):
                 lines.append(f"    {entry.get('power', '')}: {entry.get('note', '')}")
             for opportunity in payload.get("opportunities", []):

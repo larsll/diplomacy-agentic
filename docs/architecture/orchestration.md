@@ -89,7 +89,7 @@ part of the per-game model comparison) is invoked once per season, at the start 
 before negotiation, to recap the season that just ended. It reads the authoritative
 `$.gameState` and a running `$.narrativeSummary` string threaded through Step Functions state
 (seeded empty at game start; the empty value is what triggers the short Spring 1901 welcome note).
-Its forced `narrate` tool returns `{season, overview, countries, opportunities, summary}`: the
+Its forced `narrate` tool returns `{overview, countries, opportunities, summary}`: the
 structured recap is rendered into the `NARRATION` frame payload and also threaded forward as
 `$.narration` so the first negotiation round of the season can reference it, while `summary`
 replaces `$.narrativeSummary` for the next call — a rolling recap without relying on AgentCore
