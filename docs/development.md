@@ -36,6 +36,30 @@ and `gh auth login` state. Known gap — re-run both after each rebuild.
 **CI (`.github/workflows/ci.yml`):** Level 0–2 tests, lint, `cdk synth`, on every push — no deploy
 credentials needed for the base checks.
 
+### Running live game scripts
+
+`scripts/` contains tools that talk to a **deployed stage** (real Step Functions execution, real
+Bedrock/AgentCore calls — they incur real spend):
+
+- `run_smoke_game.py` — starts a state-machine execution directly (bypasses the API/Cognito),
+  waits for a terminal status, and prints a frame-count summary. `--max-game-turns 1` runs a single
+  year (3 seasons). Keep `--max-negotiation-rounds` / `--max-messages-per-round` low unless a fuller
+  run is intended.
+- `watch_game.py` — polls a game's frames and prints them as they land (handy while a run is in
+  flight).
+- `report_game.py` — one-shot human-readable report of a finished game.
+
+**`PYTHONPATH=lib` is required** when invoking these directly, because the agent/API/config
+packages live under `lib/` while `scripts/` and `engine/` stay at the repo root (see `pyproject.toml`).
+Running without it fails with `ModuleNotFoundError: No module named 'config'`.
+
+- `PYTHONPATH=lib .venv/bin/python -m scripts.run_smoke_game --stage dev --max-game-turns 1`
+- `PYTHONPATH=lib .venv/bin/python -m scripts.watch_game --stage dev --game-id <id>`
+
+`make` targets don't hit this — the Makefile already does `export PYTHONPATH := lib` — but any
+`python -m scripts.*` you run by hand (including from an agent terminal) must set it explicitly.
+All `aws` calls in these scripts and in manual inspection should pass `--no-cli-pager`.
+
 **There is no CDK deploy pipeline yet** (`cdk/lib/pipeline-stack.ts` referenced in earlier planning
 does not exist) — deploys are manual, human-triggered `make deploy`/`make deploy.web` runs against
 a chosen `namespace`. See [deferred-work.md](deferred-work.md).

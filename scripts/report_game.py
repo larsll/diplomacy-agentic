@@ -5,7 +5,9 @@ position, the negotiation messages exchanged, the orders submitted (and any
 degraded/fallback events), then the resolved outcome of each order once the next
 board state is known.
 
-Usage: python -m scripts.report_game --stage dev --game-id smoke-20260827T195035Z
+Usage: PYTHONPATH=lib python -m scripts.report_game --stage dev --game-id <game-id>
+
+(`PYTHONPATH=lib` is needed because agents/api/config live under `lib/` — see pyproject.toml.)
 """
 
 from __future__ import annotations
@@ -173,7 +175,14 @@ def build_report(frames: Sequence[Mapping[str, Any]]) -> str:
         elif frame_type == "RESOLUTION":
             lines.append("-- Orders finalized, adjudicating --")
         elif frame_type == "NARRATION":
-            lines.append(f"  [narrator] {payload.get('bulletin', '')}")
+            season = payload.get("season")
+            lines.append(f"  [narrator] {season} — {payload.get('overview', '')}")
+            for entry in payload.get("countries", []):
+                lines.append(f"    {entry.get('power', '')}: {entry.get('note', '')}")
+            for opportunity in payload.get("opportunities", []):
+                lines.append(f"    watch: {opportunity}")
+            if payload.get("summary"):
+                lines.append(f"    summary: {payload['summary']}")
         elif frame_type == "DIARY_ENTRY":
             lines.append(f"  [{payload['power']} diary] {payload.get('summary', '')}")
             lines.append(f"    plan: {payload.get('plan', '')}")

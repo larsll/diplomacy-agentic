@@ -279,9 +279,10 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (namespace) =
     template.hasResourceProperties("AWS::BedrockAgentCore::Harness", {
       HarnessName: Match.stringLikeRegexp("NARRATOR$"),
       Model: {
-        BedrockModelConfig: {
-          ModelId: "eu.amazon.nova-pro-v1:0",
-        },
+        BedrockModelConfig: Match.objectLike({
+          ModelId: "openai.gpt-oss-120b",
+          ApiFormat: "responses",
+        }),
       },
       Tools: [
         {
@@ -289,7 +290,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (namespace) =
           Name: "narrate",
           Config: {
             InlineFunction: Match.objectLike({
-              Description: Match.stringLikeRegexp("news-bulletin"),
+              Description: Match.stringLikeRegexp("sportscaster"),
             }),
           },
         },
@@ -426,7 +427,20 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
               Match.stringLikeRegexp(`.*"power":"${power}".*`),
             ),
             Match.stringLikeRegexp(
-              ".*InitializeTurnState.*InitializeNegotiationRound.*NegotiationTurns.*IncrementTurn.*States\\.MathAdd\\(\\$\\.turnState\\.turn, 1\\).*InitializeNegotiationRound.*NegotiationTurns.*InvokeNegotiationTurn.*BedrockThrottlingError.*MaxAttempts.*States.ALL.*WriteNegotiationInfraFailure.*",
+              ".*InitializeTurnState.*InitializeNarrative.*MarkWelcomeNarrator.*InvokeNarratorTurn.*" +
+                "BedrockThrottlingError.*States.ALL.*WriteNarratorInfraFailure.*",
+            ),
+            Match.stringLikeRegexp(".*harnessArn.*"),
+            Match.stringLikeRegexp(
+              ".*gameId.*gameState.*isWelcome.*previousSummary.*narrativeSummary.*config.*" +
+                "MarkSeasonNarrator.*IncrementTurn.*States\\.MathAdd\\(\\$\\.turnState\\.turn, 1\\).*" +
+                "MarkSeasonNarrator.*UpdateNarrativeSummary.*narratorTurn\\.narrativeSummary.*" +
+                "UpdateNarration.*narratorTurn\\.narration.*InitializeNegotiationRound.*" +
+                "ClearNarration.*WriteNarratorInfraFailure.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*NARRATOR.*TIMEOUT.*SKIP.*NARRATION.*" +
+                "NegotiationTurns.*InvokeNegotiationTurn.*BedrockThrottlingError.*States.ALL.*WriteNegotiationInfraFailure.*",
             ),
             Match.stringLikeRegexp(
               ".*harnessArn.*gameId.*power.*modelId.*gameState.*round.*config.*WriteNegotiationInfraFailure.*",
@@ -441,22 +455,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
               ".*TIMEOUT.*HOLD.*ORDERS.*MarkOrdersInfraFailureFallback.*MaxConcurrency.*AdjudicateOrders.*",
             ),
             Match.stringLikeRegexp(
-              ".*adjudicate_movement.*orderResults.*WriteResolutionFrames.*InvokeNarratorTurn.*",
-            ),
-            Match.stringLikeRegexp(
-              ".*RESOLUTION.*gameState\\.orderOutcomes.*BOARD_STATE.*InvokeNarratorTurn.*UpdateNarrativeSummary.*" +
-                "BedrockThrottlingError.*States.ALL.*WriteNarratorInfraFailure.*",
-            ),
-            Match.stringLikeRegexp(".*harnessArn.*"),
-            Match.stringLikeRegexp(
-              ".*gameId.*gameState.*resolution.*previousSummary.*config.*UpdateNarrativeSummary.*" +
-                "narratorTurn\\.narrativeSummary.*CheckNeedsRetreats.*" +
-                "RETREAT.*SelectRetreatHarnesses.*CheckNeedsAdjustments.*WriteNarratorInfraFailure.*",
-            ),
-            Match.stringLikeRegexp(
-              ".*NARRATOR.*TIMEOUT.*SKIP.*NARRATION.*" +
-                "CheckNeedsAdjustments.*WINTER-ADJUSTMENT.*" +
-                "SelectAdjustmentHarnesses.*MarkMidYear.*WriteRetreatsResolutionFrames.*CheckNeedsAdjustments.*",
+              ".*adjudicate_movement.*orderResults.*WriteResolutionFrames.*CheckNeedsRetreats.*",
             ),
             Match.stringLikeRegexp(
               ".*RESOLUTION.*gameState\\.orderOutcomes.*BOARD_STATE.*AdjudicateRetreats.*",

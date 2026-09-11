@@ -463,7 +463,10 @@ def test_harness_bridge_surfaces_narrate_call(monkeypatch: pytest.MonkeyPatch) -
                     "delta": {
                         "toolUse": {
                             "input": (
-                                '{"bulletin":"France advances.",'
+                                '{"season":"Spring 1901",'
+                                '"overview":"France advances.",'
+                                '"countries":[{"power":"FRANCE","note":"Bold."}],'
+                                '"opportunities":["Watch the Channel"],'
                                 '"summary":"France and Germany remain at peace."}'
                             )
                         }
@@ -480,7 +483,6 @@ def test_harness_bridge_surfaces_narrate_call(monkeypatch: pytest.MonkeyPatch) -
             "gameId": "game-123",
             "power": "NARRATOR",
             "phase": "narrate",
-            "resolution": [{"power": "FRANCE", "orders": []}],
             "previousSummary": "The game has just begun.",
             "gameState": {"map": "standard", "phase": "1901-FALL-MOVEMENT"},
         },
@@ -491,25 +493,62 @@ def test_harness_bridge_surfaces_narrate_call(monkeypatch: pytest.MonkeyPatch) -
         "id": "tool-1",
         "name": "narrate",
         "input": {
-            "bulletin": "France advances.",
+            "season": "Spring 1901",
+            "overview": "France advances.",
+            "countries": [{"power": "FRANCE", "note": "Bold."}],
+            "opportunities": ["Watch the Channel"],
             "summary": "France and Germany remain at peace.",
         },
     }
     prompt = harness_client.invoke_harness.call_args.kwargs["messages"][0]["content"][0]["text"]
     assert "The game has just begun." in prompt
-    assert "Call narrate with a short" in prompt
+    assert "Call narrate" in prompt
 
 
-def test_narrate_context_falls_back_when_no_previous_summary() -> None:
+def test_narrate_context_welcome_when_no_previous_summary() -> None:
     prompt = _render_turn_context(
         {
             "phase": "narrate",
             "resolution": [],
+            "isWelcome": True,
             "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
         }
     )
 
+    assert "short welcome" in prompt
     assert "(the game has just begun)" in prompt
+
+
+def test_narrate_context_recaps_previous_season() -> None:
+    prompt = _render_turn_context(
+        {
+            "phase": "narrate",
+            "isWelcome": False,
+            "previousSummary": "The powers have been at peace.",
+            "gameState": {"map": "standard", "phase": "1901-FALL-MOVEMENT"},
+        }
+    )
+
+    assert "The season that just ended is Spring 1901." in prompt
+    assert "The powers have been at peace." in prompt
+
+
+def test_narration_is_injected_into_first_negotiation_round() -> None:
+    event = {
+        "phase": "negotiate",
+        "round": 1,
+        "inbox": [],
+        "gameState": {"phase": "1901-FALL-MOVEMENT", "orderOutcomes": None},
+        "narration": "Season: Spring 1901\nOverview: Fleets clash in the Channel.",
+    }
+    prompt = _render_turn_context(event)
+
+    assert "The announcer's recap of the season that just ended" in prompt
+    assert "Fleets clash in the Channel." in prompt
+
+    # Round 2 must not re-inject the narration.
+    prompt2 = _render_turn_context({**event, "round": 2})
+    assert "The announcer's recap of the season that just ended" not in prompt2
 
 
 def test_harness_bridge_translates_throttling(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1174,7 +1213,13 @@ def test_narrator_turn_handler_writes_narration_frame_on_success(
     harness_client = Mock()
     harness_client.invoke_harness.return_value = {
         "stream": _tool_use_stream(
-            "tool-1", "narrate", '{"bulletin":"Fleets clash in the Channel.","summary":"Turmoil."}'
+            "tool-1",
+            "narrate",
+            '{"season":"Spring 1901",'
+            '"overview":"Fleets clash in the Channel.",'
+            '"countries":[{"power":"FRANCE","note":"Bold push into Belgium."}],'
+            '"opportunities":["Grab the Channel supply centers"],'
+            '"summary":"Turmoil."}',
         )
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
@@ -1185,18 +1230,28 @@ def test_narrator_turn_handler_writes_narration_frame_on_success(
         {
             "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/narrator",
             "gameId": "game-123",
-            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
-            "resolution": {},
+            "gameState": {"map": "standard", "phase": "1901-FALL-MOVEMENT"},
+            "isWelcome": False,
             "previousSummary": "Peace reigned.",
             "config": {"timing": {"modelCallTimeoutSeconds": 90}},
         },
         None,
     )
 
-    assert result == {"narrativeSummary": "Turmoil."}
+    assert result["narrativeSummary"] == "Turmoil."
+    assert "Season: Spring 1901" in result["narration"]
+    assert "Fleets clash in the Channel." in result["narration"]
+    assert "FRANCE: Bold push into Belgium." in result["narration"]
+    assert "Grab the Channel supply centers" in result["narration"]
     frame = write_frames_mock.call_args.args[1][0]
     assert frame["type"] == "NARRATION"
-    assert frame["payload"]["bulletin"] == "Fleets clash in the Channel."
+    assert frame["payload"]["season"] == "Spring 1901"
+    assert frame["payload"]["overview"] == "Fleets clash in the Channel."
+    assert frame["payload"]["countries"] == [
+        {"power": "FRANCE", "note": "Bold push into Belgium."}
+    ]
+    assert frame["payload"]["opportunities"] == ["Grab the Channel supply centers"]
+    assert frame["payload"]["summary"] == "Turmoil."
 
 
 def test_narrator_turn_handler_keeps_previous_summary_when_no_narrate_call(
@@ -1222,7 +1277,7 @@ def test_narrator_turn_handler_keeps_previous_summary_when_no_narrate_call(
         None,
     )
 
-    assert result == {"narrativeSummary": "Peace reigned."}
+    assert result == {"narrativeSummary": "Peace reigned.", "narration": ""}
     write_frames_mock.assert_not_called()
 
 
@@ -1247,7 +1302,7 @@ def test_narrator_turn_handler_degrades_on_timeout(monkeypatch: pytest.MonkeyPat
         None,
     )
 
-    assert result == {"narrativeSummary": "Peace reigned."}
+    assert result == {"narrativeSummary": "Peace reigned.", "narration": ""}
     frame = write_frames_mock.call_args.args[1][0]
     assert frame["type"] == "DEGRADED_EVENT"
     assert frame["payload"]["power"] == "NARRATOR"
@@ -1281,7 +1336,7 @@ def test_narrator_turn_handler_degrades_on_malformed_output(
         None,
     )
 
-    assert result == {"narrativeSummary": "Peace reigned."}
+    assert result == {"narrativeSummary": "Peace reigned.", "narration": ""}
     frame = write_frames_mock.call_args.args[1][0]
     assert frame["type"] == "DEGRADED_EVENT"
     assert frame["payload"]["reason"] == "MALFORMED_OUTPUT"

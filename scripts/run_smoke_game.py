@@ -1,5 +1,10 @@
 """Start a real, low-cost Diplomacy game execution against a deployed stage and report the result.
 
+Usage: PYTHONPATH=lib python -m scripts.run_smoke_game --stage dev --max-game-turns 1
+
+(`PYTHONPATH=lib` is needed because agents/api/config live under `lib/` — see pyproject.toml;
+running without it fails with ``ModuleNotFoundError: No module named 'config'``.)
+
 Bypasses the API (no Cognito token needed) by starting the Step Functions execution directly,
 using the deployed default game config with negotiation shortened for speed and cost. This makes
 real Bedrock/AgentCore calls and incurs real spend; keep --max-negotiation-rounds and

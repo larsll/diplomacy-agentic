@@ -1,6 +1,8 @@
 """Continuously poll a running (or finished) game's frames and print new events as they land.
 
-Usage: python -m scripts.watch_game --stage dev --game-id smoke-20260828T175228Z
+Usage: PYTHONPATH=lib python -m scripts.watch_game --stage dev --game-id <game-id>
+
+(`PYTHONPATH=lib` is needed because agents/api/config live under `lib/` — see pyproject.toml.)
 """
 
 from __future__ import annotations
@@ -60,7 +62,10 @@ def _describe_line(frame: dict[str, Any]) -> str:
     if frame_type == "RESOLUTION":
         return "  -- adjudicating --"
     if frame_type == "NARRATION":
-        return f"  [narrator] {payload_map.get('bulletin', '')}"
+        parts = [f"  [narrator] {payload_map.get('season', '')} — {payload_map.get('overview', '')}"]
+        for entry in payload_map.get("countries", []):
+            parts.append(f"{entry.get('power', '')}: {entry.get('note', '')}")
+        return " | ".join(parts)
     if frame_type == "DIARY_ENTRY":
         return f"  [{payload_map['power']} diary] {payload_map.get('summary', '')}"
     if frame_type == "ELIMINATION":
