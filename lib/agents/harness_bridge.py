@@ -576,7 +576,6 @@ def narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any
         return {"narrativeSummary": previous_summary, "narration": ""}
     narrate_input = narrate_call["input"]
     payload = {
-        "season": narrate_input.get("season"),
         "overview": narrate_input.get("overview"),
         "countries": narrate_input.get("countries", []),
         "opportunities": narrate_input.get("opportunities", []),
@@ -1434,18 +1433,15 @@ def _render_narrate_context(event: Mapping[str, Any]) -> str:
         intro = (
             "The game is about to begin. This is the opening season, so there is no previous "
             "season to recap yet - write a short welcome to the game instead. Introduce the "
-            "board, the seven powers, and the openings that look most promising. Call narrate "
-            f"with a season field of '{phase.split('-')[1] if '-' in phase else phase} 1901' "
-            "(the season the game is opening on).\n\n"
+            "board, the seven powers, and the openings that look most promising.\n\n"
         )
     else:
         recap_season = _previous_season_label(phase)
         intro = (
             f"The season that just ended is {recap_season}. A new season is about to begin. "
             "Call narrate with a sportscaster-style recap of the season that just ended "
-            "(season, overview, one entry per country, forward-looking opportunities, and an "
-            "updated running summary), written for a general audience watching the game unfold. "
-            f"Use '{recap_season}' as the season field.\n\n"
+            "(an overview, one entry per country, forward-looking opportunities, and an "
+            "updated running summary), written for a general audience watching the game unfold.\n\n"
         )
     return (
         intro
@@ -1465,10 +1461,7 @@ def _render_narration_recap(payload: Mapping[str, Any]) -> str:
     a viewer just read, used only as context for planning. It is derived entirely from public
     board state, so surfacing it to every power leaks nothing private.
     """
-    season = payload.get("season")
     parts: list[str] = []
-    if season:
-        parts.append(f"Season: {season}")
     if payload.get("overview"):
         parts.append(f"Overview: {payload['overview']}")
     countries = payload.get("countries") or []

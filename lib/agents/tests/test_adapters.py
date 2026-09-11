@@ -463,8 +463,7 @@ def test_harness_bridge_surfaces_narrate_call(monkeypatch: pytest.MonkeyPatch) -
                     "delta": {
                         "toolUse": {
                             "input": (
-                                '{"season":"Spring 1901",'
-                                '"overview":"France advances.",'
+                                '{"overview":"France advances.",'
                                 '"countries":[{"power":"FRANCE","note":"Bold."}],'
                                 '"opportunities":["Watch the Channel"],'
                                 '"summary":"France and Germany remain at peace."}'
@@ -493,7 +492,6 @@ def test_harness_bridge_surfaces_narrate_call(monkeypatch: pytest.MonkeyPatch) -
         "id": "tool-1",
         "name": "narrate",
         "input": {
-            "season": "Spring 1901",
             "overview": "France advances.",
             "countries": [{"power": "FRANCE", "note": "Bold."}],
             "opportunities": ["Watch the Channel"],
@@ -539,7 +537,7 @@ def test_narration_is_injected_into_first_negotiation_round() -> None:
         "round": 1,
         "inbox": [],
         "gameState": {"phase": "1901-FALL-MOVEMENT", "orderOutcomes": None},
-        "narration": "Season: Spring 1901\nOverview: Fleets clash in the Channel.",
+        "narration": "Overview: Fleets clash in the Channel.",
     }
     prompt = _render_turn_context(event)
 
@@ -1215,8 +1213,7 @@ def test_narrator_turn_handler_writes_narration_frame_on_success(
         "stream": _tool_use_stream(
             "tool-1",
             "narrate",
-            '{"season":"Spring 1901",'
-            '"overview":"Fleets clash in the Channel.",'
+            '{"overview":"Fleets clash in the Channel.",'
             '"countries":[{"power":"FRANCE","note":"Bold push into Belgium."}],'
             '"opportunities":["Grab the Channel supply centers"],'
             '"summary":"Turmoil."}',
@@ -1239,13 +1236,11 @@ def test_narrator_turn_handler_writes_narration_frame_on_success(
     )
 
     assert result["narrativeSummary"] == "Turmoil."
-    assert "Season: Spring 1901" in result["narration"]
     assert "Fleets clash in the Channel." in result["narration"]
     assert "FRANCE: Bold push into Belgium." in result["narration"]
     assert "Grab the Channel supply centers" in result["narration"]
     frame = write_frames_mock.call_args.args[1][0]
     assert frame["type"] == "NARRATION"
-    assert frame["payload"]["season"] == "Spring 1901"
     assert frame["payload"]["overview"] == "Fleets clash in the Channel."
     assert frame["payload"]["countries"] == [
         {"power": "FRANCE", "note": "Bold push into Belgium."}

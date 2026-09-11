@@ -80,7 +80,7 @@ Example payloads:
 // NARRATION
 // Written once per season, before negotiation, as a recap of the season that just ended
 // (the phase here is the season about to begin). Spring 1901 is a short welcome note.
-{ "season": "Spring 1901", "overview": "...", "countries": [{ "power": "FRANCE", "note": "..." }], "opportunities": ["..."], "summary": "..." }
+{ "overview": "...", "countries": [{ "power": "FRANCE", "note": "..." }], "opportunities": ["..."], "summary": "..." }
 
 // GUARDRAIL_INTERVENTION
 { "power": "TURKEY", "reason": "INSULTS" | "VIOLENCE" | "SEXUAL" | "HATE" | "CUSTOM_WORD_FILTER", "action": "BLOCKED" | "MASKED" }

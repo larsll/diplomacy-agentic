@@ -62,7 +62,7 @@ def _describe_line(frame: dict[str, Any]) -> str:
     if frame_type == "RESOLUTION":
         return "  -- adjudicating --"
     if frame_type == "NARRATION":
-        parts = [f"  [narrator] {payload_map.get('season', '')} — {payload_map.get('overview', '')}"]
+        parts = [f"  [narrator] {payload_map.get('overview', '')}"]
         for entry in payload_map.get("countries", []):
             parts.append(f"{entry.get('power', '')}: {entry.get('note', '')}")
         return " | ".join(parts)

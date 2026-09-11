@@ -513,7 +513,6 @@ function NarrationCard({
 }: {
   payload: Record<string, unknown>;
 }) {
-  const season = str(payload, "season");
   const overview = str(payload, "overview");
   const countries = (Array.isArray(payload["countries"])
     ? (payload["countries"] as Record<string, unknown>[])
@@ -522,18 +521,12 @@ function NarrationCard({
   const opportunities = strArray(payload, "opportunities");
   const summary = str(payload, "summary");
 
-  if (!season && !overview && countries.length === 0 && !summary) {
+  if (!overview && countries.length === 0 && !summary) {
     return <Box>(no narration)</Box>;
   }
 
   return (
-    <Container
-      header={
-        <Header variant="h3">
-          {season ? `Narration — ${season}` : "Narration"}
-        </Header>
-      }
-    >
+    <Container header={<Header variant="h3">Narration</Header>}>
       <SpaceBetween size="m">
         {overview ? (
           <Box>

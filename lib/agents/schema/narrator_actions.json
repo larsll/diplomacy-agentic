@@ -4,12 +4,8 @@
     "description": "Write a sportscaster-style recap of the season that just ended (or a welcome to the game for the very first turn), plus forward-looking opportunities for the season about to begin, and update the running story summary of the whole game.",
     "inputSchema": {
       "type": "object",
-      "required": ["season", "overview", "countries", "opportunities", "summary"],
+      "required": ["overview", "countries", "opportunities", "summary"],
       "properties": {
-        "season": {
-          "type": "string",
-          "description": "The season this narration is for, e.g. 'Spring 1901' (for the welcome) or the season that just ended (e.g. 'Fall 1901') when recapping. Use the season string exactly as provided in the context."
-        },
         "overview": {
           "type": "string",
           "description": "A short (2-5 sentence) overall sportscaster recap of the season: the biggest moves, who took the risk, who played it safe, and the overall shape of where the game stands. Critical, punchy, and vivid."
