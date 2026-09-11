@@ -176,7 +176,48 @@ def negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, 
     raise AssertionError("negotiation_turn_handler loop exited without returning")
 
 
-def orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+def _safety_net(
+    core: Callable[[dict[str, Any], Any], dict[str, Any]],
+    degrade: Callable[..., dict[str, Any]],
+) -> Callable[[dict[str, Any], Any], dict[str, Any]]:
+    """Wrap a turn handler so an uncaught exception degrades the turn instead of 500-ing.
+
+    Step Functions' ``States.ALL`` catch currently hardcodes ``reason: "TIMEOUT"`` for *any*
+    Lambda failure, which conflates a real timeout with, e.g., a stray ``KeyError`` (issue #32).
+    This closes that gap at the source: ``BedrockThrottlingError`` and ``AgentTimeoutError`` are
+    re-raised untouched (preserving the SFN ``addRetry`` on throttling and the handler's own
+    TIMEOUT degrade), while any other unexpected exception is logged and degraded with a distinct
+    ``UNEXPECTED_ERROR`` reason so it is never again mislabelled as a timeout.
+    """
+
+    def wrapper(event: dict[str, Any], context: Any) -> dict[str, Any]:
+        try:
+            return core(event, context)
+        except (BedrockThrottlingError, AgentTimeoutError):
+            raise
+        except Exception as error:
+            game_id = event.get("gameId")
+            power = event.get("power")
+            phase = event.get("gameState", {}).get("phase")
+            if None in (game_id, power, phase):
+                # Cannot write a meaningful frame without these - let the existing SFN catch
+                # handle it rather than raising a second, confusing error here.
+                raise
+            _log_event(
+                logging.ERROR,
+                "Unexpected error degrading turn to fallback",
+                gameId=game_id,
+                power=power,
+                phase=phase,
+                error=repr(error),
+            )
+            detail = f"Unexpected error: {error!r}"
+            return degrade(game_id, power, phase, "UNEXPECTED_ERROR", detail)
+
+    return wrapper
+
+
+def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Run one power's orders turn end-to-end: invoke, validate via the engine, persist.
 
     Consolidates what was previously a Step Functions Map itemProcessor chain (invoke Harness,
@@ -217,7 +258,7 @@ def orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         submit_orders_call = next(
             (call for call in tool_calls if call["name"] == "submit_orders"), None
         )
-        if submit_orders_call is None:
+        if submit_orders_call is None or "orders" not in submit_orders_call["input"]:
             detail = (
                 "You did not call submit_orders this turn. Call submit_orders with exactly one "
                 "order for every unit you control."
@@ -304,7 +345,7 @@ def orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     raise AssertionError("orders_turn_handler loop exited without returning")
 
 
-def retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Run one power's retreats turn end-to-end: invoke, validate via the engine, persist.
 
     Consolidates what was previously a Step Functions Map itemProcessor chain
@@ -350,7 +391,7 @@ def retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any
         submit_orders_call = next(
             (call for call in tool_calls if call["name"] == "submit_orders"), None
         )
-        if submit_orders_call is None:
+        if submit_orders_call is None or "orders" not in submit_orders_call["input"]:
             detail = (
                 "You did not call submit_orders this turn. Call submit_orders with exactly one "
                 "RETREAT or DISBAND order for every unit you control."
@@ -422,7 +463,7 @@ def retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any
     raise AssertionError("retreats_turn_handler loop exited without returning")
 
 
-def builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Run one power's builds turn end-to-end: invoke, validate, persist."""
     game_id = event["gameId"]
     power = event["power"]
@@ -456,7 +497,7 @@ def builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         submit_orders_call = next(
             (call for call in tool_calls if call["name"] == "submit_orders"), None
         )
-        if submit_orders_call is None:
+        if submit_orders_call is None or "orders" not in submit_orders_call["input"]:
             detail = (
                 "You did not call submit_orders this turn. Call submit_orders with exactly one "
                 "BUILD or DISBAND order for every unit you control."
@@ -1516,3 +1557,19 @@ def _collect_tool_calls(
         }
         for _, tool_call in sorted(tool_calls.items())
     ], text_output
+
+
+# Public Lambda entry points (referenced by name in cdk/lib/orchestration-stack.ts). Each is the
+# underscore-prefixed core above wrapped in the safety net, so an unexpected error degrades the
+# turn instead of 500-ing and being mislabelled TIMEOUT by the Step Functions States.ALL catch.
+# Placed here - after the _write_*_degraded helpers they reference - so the assignments resolve
+# at import time.
+orders_turn_handler: Callable[[dict[str, Any], Any], dict[str, Any]] = _safety_net(
+    _orders_turn_handler, _write_orders_degraded
+)
+retreats_turn_handler: Callable[[dict[str, Any], Any], dict[str, Any]] = _safety_net(
+    _retreats_turn_handler, _write_retreats_degraded
+)
+builds_turn_handler: Callable[[dict[str, Any], Any], dict[str, Any]] = _safety_net(
+    _builds_turn_handler, _write_builds_degraded
+)

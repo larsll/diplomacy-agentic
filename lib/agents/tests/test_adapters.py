@@ -1554,3 +1554,194 @@ def test_orders_turn_handler_degrades_to_hold_after_missing_submit_orders(
     assert frames[0]["payload"]["reason"] == "MALFORMED_OUTPUT"
     assert frames[0]["payload"]["fallback"] == "HOLD"
     assert frames[0]["payload"]["stage"] == "ORDERS"
+
+
+# --- issue #32: a submit_orders call whose input is missing the "orders" key -----------------
+# Previously this raised a raw KeyError that escaped to Step Functions and was mislabelled
+# TIMEOUT by the States.ALL catch. It is now treated like a missing submit_orders call:
+# an in-session toolResult correction, degrading to MALFORMED_OUTPUT at the retry limit.
+
+
+def test_orders_turn_handler_degrades_when_orders_key_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    # submit_orders is present but its input carries no "orders" key (the order text went to the
+    # free-text body) - the exact shape that used to raise KeyError: 'orders'.
+    harness_client.invoke_harness.return_value = {
+        "stream": _tool_use_stream("tool-1", "submit_orders", "{}")
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = orders_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"orderRetryLimit": 0, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"power": "FRANCE", "orders": []}
+    frames = write_frames_mock.call_args.args[1]
+    assert frames[0]["type"] == "DEGRADED_EVENT"
+    assert frames[0]["payload"]["reason"] == "MALFORMED_OUTPUT"
+    assert frames[0]["payload"]["fallback"] == "HOLD"
+    assert frames[0]["payload"]["stage"] == "ORDERS"
+
+
+def test_orders_turn_handler_corrects_then_succeeds_when_orders_key_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {"stream": _tool_use_stream("tool-1", "submit_orders", "{}")},
+        {
+            "stream": _tool_use_stream(
+                "tool-2", "submit_orders", '{"orders":[{"type":"HOLD","location":"PAR"}]}'
+            )
+        },
+    ]
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    monkeypatch.setattr("agents.harness_bridge._validate_orders", Mock(return_value=None))
+    monkeypatch.setattr("agents.harness_bridge._send_confirmation", Mock())
+    monkeypatch.setattr("agents.harness_bridge.write_frames", Mock())
+
+    result = orders_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"orderRetryLimit": 1, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"power": "FRANCE", "orders": [{"type": "HOLD", "location": "PAR"}]}
+    # First attempt was corrected in-session (toolResult), second attempt succeeded - no degrade.
+    assert harness_client.invoke_harness.call_count == 2
+    retry_messages = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
+    assert retry_messages[0]["role"] == "assistant"
+    assert retry_messages[1]["content"][0]["toolResult"]["status"] == "error"
+
+
+def test_retreats_turn_handler_degrades_when_orders_key_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": _tool_use_stream("tool-1", "submit_orders", "{}")
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = retreats_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-RETREAT"},
+            "config": {"timing": {"orderRetryLimit": 0, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"power": "FRANCE", "orders": []}
+    frames = write_frames_mock.call_args.args[1]
+    assert frames[0]["payload"]["reason"] == "MALFORMED_OUTPUT"
+    assert frames[0]["payload"]["fallback"] == "DISBAND"
+    assert frames[0]["payload"]["stage"] == "RETREATS"
+
+
+def test_builds_turn_handler_degrades_when_orders_key_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": _tool_use_stream("tool-1", "submit_orders", "{}")
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = builds_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-WINTER-ADJUSTMENT"},
+            "config": {"timing": {"orderRetryLimit": 0, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"power": "FRANCE", "orders": []}
+    frames = write_frames_mock.call_args.args[1]
+    assert frames[0]["payload"]["reason"] == "MALFORMED_OUTPUT"
+    assert frames[0]["payload"]["fallback"] == "DISBAND"
+    assert frames[0]["payload"]["stage"] == "BUILDS"
+
+
+# --- issue #32 safety net: an uncaught exception degrades, never mislabels as TIMEOUT --------
+
+
+def test_orders_safety_net_degrades_unexpected_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Simulate an unexpected exception escaping the core handler (e.g. a stray KeyError from some
+    # future code path). The safety net must degrade with a distinct reason, not TIMEOUT.
+    monkeypatch.setattr(
+        "agents.harness_bridge._invoke_once",
+        Mock(side_effect=KeyError("orders")),
+    )
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = orders_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"orderRetryLimit": 0, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"power": "FRANCE", "orders": []}
+    frames = write_frames_mock.call_args.args[1]
+    assert frames[0]["type"] == "DEGRADED_EVENT"
+    assert frames[0]["payload"]["reason"] == "UNEXPECTED_ERROR"
+    assert frames[0]["payload"]["fallback"] == "HOLD"
+    assert "KeyError" in frames[0]["payload"]["detail"]
+
+
+def test_orders_safety_net_reraises_bedrock_throttling_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # BedrockThrottlingError must propagate to Step Functions so the addRetry policy can kick in -
+    # the safety net must NOT swallow it into a degraded frame.
+    monkeypatch.setattr(
+        "agents.harness_bridge._invoke_once",
+        Mock(side_effect=BedrockThrottlingError("ThrottlingException")),
+    )
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    with pytest.raises(BedrockThrottlingError):
+        orders_turn_handler(
+            {
+                "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+                "gameId": "game-123",
+                "power": "FRANCE",
+                "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+                "config": {"timing": {"orderRetryLimit": 0, "modelCallTimeoutSeconds": 90}},
+            },
+            None,
+        )
+
+    write_frames_mock.assert_not_called()
