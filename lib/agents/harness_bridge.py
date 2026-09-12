@@ -326,7 +326,12 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             return {"power": power, "orders": orders}
         if attempt == retry_limit:
             salvaged = _salvage_valid_orders(
-                game_id, power, phase, "ORDERS", orders, "validate_orders_partial", game_state
+                game_id, power, phase, "ORDERS", orders, "validate_orders_partial", game_state,
+                harness_arn=event["harnessArn"],
+                model_id=event.get("modelId"),
+                timeout_s=timeout_s,
+                tool_calls=tool_calls,
+                submit_orders_tool_id=submit_orders_call["id"],
             )
             if salvaged is not None:
                 return salvaged
@@ -456,6 +461,11 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
                 orders,
                 "validate_retreat_orders_partial",
                 game_state,
+                harness_arn=event["harnessArn"],
+                model_id=event.get("modelId"),
+                timeout_s=timeout_s,
+                tool_calls=tool_calls,
+                submit_orders_tool_id=submit_orders_call["id"],
             )
             if salvaged is not None:
                 return salvaged
@@ -477,6 +487,20 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
         )
     # Unreachable: the loop above always returns on or before the final attempt.
     raise AssertionError("retreats_turn_handler loop exited without returning")
+
+
+def _maybe_confirm_build_forfeiture(
+    event: dict[str, Any], game_id: str, power: str, phase: str
+) -> dict[str, Any] | None:
+    """Issue #33: gate the build-forfeit re-ask on a non-empty quota before delegating.
+
+    Returns ``None`` (no re-ask) when the quota is zero or unspecified, so a power with
+    nothing to build can forfeit an empty sheet without an extra confirmation round-trip.
+    """
+    required_count = event.get("requiredCount")
+    if not (isinstance(required_count, int) and required_count > 0):
+        return None
+    return _confirm_build_forfeiture(event, game_id, power, phase)
 
 
 def _confirm_build_forfeiture(
@@ -562,6 +586,11 @@ def _confirm_build_forfeiture(
         orders,
         "validate_adjustment_orders_partial",
         event["gameState"],
+        harness_arn=event["harnessArn"],
+        model_id=event.get("modelId"),
+        timeout_s=event["config"]["timing"]["modelCallTimeoutSeconds"],
+        tool_calls=tool_calls,
+        submit_orders_tool_id=submit_orders_call["id"],
     )
     if salvaged is not None:
         return salvaged
@@ -591,9 +620,17 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 timeout_s=timeout_s,
             )
         except AgentTimeoutError:
+            # Issue #33: a timeout forfeits the build quota; make one confirmation ask first.
+            confirmed = _maybe_confirm_build_forfeiture(event, game_id, power, phase)
+            if confirmed is not None:
+                return confirmed
             return _write_builds_degraded(game_id, power, phase, "TIMEOUT")
         except AgentMalformedOutputError as error:
             if attempt == retry_limit:
+                # Issue #33: a final malformed output forfeits the build quota.
+                confirmed = _maybe_confirm_build_forfeiture(event, game_id, power, phase)
+                if confirmed is not None:
+                    return confirmed
                 return _write_builds_degraded(game_id, power, phase, "MALFORMED_OUTPUT", str(error))
             messages = _no_tool_use_correction_message(str(error))
             continue
@@ -608,6 +645,10 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 "BUILD or DISBAND order for every unit you control."
             )
             if attempt == retry_limit:
+                # Issue #33: a final no-tool sheet forfeits the build quota.
+                confirmed = _maybe_confirm_build_forfeiture(event, game_id, power, phase)
+                if confirmed is not None:
+                    return confirmed
                 return _write_builds_degraded(game_id, power, phase, "MALFORMED_OUTPUT", detail)
             messages = _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail))
             continue
@@ -633,6 +674,12 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                     orders=orders,
                 )
         if error_detail is None:
+            # Issue #33: an empty build sheet is a silent forfeiture of the quota;
+            # make one confirmation ask before accepting it.
+            if not orders:
+                confirmed = _maybe_confirm_build_forfeiture(event, game_id, power, phase)
+                if confirmed is not None:
+                    return confirmed
             payload: dict[str, Any] = {"power": power, "orders": orders}
             if order_warnings:
                 payload["warnings"] = order_warnings
@@ -668,16 +715,19 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 orders,
                 "validate_adjustment_orders_partial",
                 game_state,
+                harness_arn=event["harnessArn"],
+                model_id=event.get("modelId"),
+                timeout_s=timeout_s,
+                tool_calls=tool_calls,
+                submit_orders_tool_id=submit_orders_call["id"],
             )
             if salvaged is not None:
                 return salvaged
             # Issue #33: before silently forfeiting a non-empty build quota, make one
             # confirmation ask so the agent can re-submit a legal subset or confirm.
-            required_count = event.get("requiredCount")
-            if isinstance(required_count, int) and required_count > 0:
-                confirmed = _confirm_build_forfeiture(event, game_id, power, phase)
-                if confirmed is not None:
-                    return confirmed
+            confirmed = _maybe_confirm_build_forfeiture(event, game_id, power, phase)
+            if confirmed is not None:
+                return confirmed
             return _write_builds_degraded(game_id, power, phase, "ILLEGAL_ORDER", error_detail)
         messages = _tool_result_message(
             tool_calls,
@@ -1134,6 +1184,12 @@ def _salvage_valid_orders(
     orders: list[Any],
     action: str,
     game_state: Mapping[str, Any],
+    *,
+    harness_arn: str,
+    model_id: str | None,
+    timeout_s: int,
+    tool_calls: list[dict[str, Any]],
+    submit_orders_tool_id: str,
 ) -> dict[str, Any] | None:
     """Split a rejected order sheet into valid/rejected and, if anything survives, return a
     salvage result (writing a SALVAGED_ORDERS frame) for the caller to adjudicate.
@@ -1141,6 +1197,10 @@ def _salvage_valid_orders(
     Returns ``None`` when nothing survives (so the caller keeps its existing degrade) or when
     partial validation was unavailable. Only invoked on the final illegal-order attempt, after
     the normal correction retries have already failed to fix the sheet.
+
+    When a subset is salvaged, the Harness session's pending ``submit_orders`` tool use is
+    resolved with a success result describing what was salvaged and what was rejected, so
+    the agent's in-session tool use is left in a coherent state.
     """
     results = _validate_partial(game_state, power, orders, action)
     salvaged = [entry["order"] for entry in results if entry.get("error") is None]
@@ -1175,6 +1235,21 @@ def _salvage_valid_orders(
                 },
             }
         ],
+    )
+    confirmation_text = (
+        f"Partial sheet accepted: {len(salvaged)} order(s) salvaged, "
+        f"{len(rejected)} rejected."
+    )
+    _send_confirmation(
+        harness_arn=harness_arn,
+        game_id=game_id,
+        power=power,
+        model_id=model_id,
+        timeout_s=timeout_s,
+        tool_calls=tool_calls,
+        tool_results=_uniform_success_results(
+            tool_calls, submit_orders_tool_id, confirmation_text
+        ),
     )
     return {"power": power, "orders": salvaged, "rejected": rejected}
 

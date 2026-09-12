@@ -479,6 +479,10 @@ def validate_adjustment_orders_partial(
     The build/disband quota is enforced over the *valid* subset: once the number of
     valid orders reaches ``abs(requiredCount)``, any further order for the same type is
     rejected with a "Too many adjustment orders" error (keep-first policy).
+    Duplicate targets are also rejected keep-first: at most one legal BUILD per supply
+    center and at most one legal DISBAND per unit, mirroring the movement/retreat
+    validators. (pydip itself keeps only the first command per unit, so both being
+    reported legal here would overstate what adjudication will apply.)
     """
     _, players = _reconstruct_position(state)
     ownership_map = _reconstruct_ownership(state)
@@ -488,6 +492,8 @@ def validate_adjustment_orders_partial(
     required_count = adjustment_counts[player.name]
     limit = abs(required_count)
     valid_so_far = 0
+    built_locations: set[str] = set()
+    disbanded_units: set[Unit] = set()
     results: list[dict[str, Any]] = []
     for order in orders:
         def check(single: Mapping[str, Any], quota: int) -> Any:
@@ -511,12 +517,24 @@ def validate_adjustment_orders_partial(
                         f"Your BUILD order for {power} at '{location}' has an invalid "
                         f"'unitType' ({unit_type!r}); it must be exactly 'ARMY' or 'FLEET'."
                     )
+                if location in built_locations:
+                    raise IllegalOrderError(
+                        f"Multiple BUILD orders submitted for {power} at '{location}'. "
+                        "Submit at most one build per supply center."
+                    )
+                built_locations.add(location)
                 unit = Unit(_UNIT_TO_PYDIP[unit_type], location)
                 AdjustmentCreateCommand(updated_ownership, player, unit)
             elif single["type"] == "DISBAND":
                 if required_count >= 0:
                     raise IllegalOrderError(f"{power} is not required to disband this phase.")
                 unit = _find_own_unit(player, power, single["location"])
+                if unit in disbanded_units:
+                    raise IllegalOrderError(
+                        f"Multiple DISBAND orders submitted for {power} targeting the unit "
+                        f"at '{unit.position}'. Submit at most one disband per unit."
+                    )
+                disbanded_units.add(unit)
                 AdjustmentDisbandCommand(player, unit)
             else:
                 raise IllegalOrderError(f"Unknown adjustment order type: {single['type']}")

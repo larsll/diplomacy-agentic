@@ -912,6 +912,59 @@ def test_validate_adjustment_orders_partial_keeps_first_drops_illegal_location()
     assert "Vienna" in results[1]["error"]
 
 
+def test_validate_adjustment_orders_partial_rejects_duplicate_build_location() -> None:
+    state = _state_requiring_two_german_builds()
+
+    # Two builds at the *same* supply center: pydip keeps only one, so the second
+    # is flagged as a duplicate rather than reported legal (keep-first).
+    results = validate_adjustment_orders_partial(
+        state,
+        "GERMANY",
+        [
+            {"type": "BUILD", "unitType": "ARMY", "location": "Berlin"},
+            {"type": "BUILD", "unitType": "FLEET", "location": "Berlin"},
+        ],
+    )
+
+    assert results[0]["error"] is None
+    assert results[1]["error"] is not None
+    assert "Multiple BUILD orders" in results[1]["error"]
+
+
+def test_validate_adjustment_orders_partial_rejects_duplicate_disband_unit() -> None:
+    state = {
+        **initialize_standard_game(),
+        "phase": "1901-WINTER-ADJUSTMENT",
+        # 4 units for 2 centers -> France must disband 2, so a *second* disband is
+        # still within quota and is judged on the duplicate-unit rule (keep-first).
+        "units": [
+            {"power": "FRANCE", "type": "FLEET", "location": "Mid-Atlantic Ocean"},
+            {"power": "FRANCE", "type": "ARMY", "location": "Burgundy"},
+            {"power": "FRANCE", "type": "ARMY", "location": "Paris"},
+            {"power": "FRANCE", "type": "ARMY", "location": "Marseilles"},
+        ],
+        "supplyCenters": {
+            **initialize_standard_game()["supplyCenters"],
+            "FRANCE": ["Marseilles", "Paris"],
+        },
+    }
+
+    # Disbanding the *same* unit twice is a duplicate; the second is flagged rather
+    # than reported legal (keep-first).
+    results = validate_adjustment_orders_partial(
+        state,
+        "FRANCE",
+        [
+            {"type": "DISBAND", "location": "Paris"},
+            {"type": "DISBAND", "location": "Paris"},
+        ],
+    )
+
+    assert results[0]["error"] is None
+    assert results[1]["error"] is not None
+    assert "Multiple DISBAND orders" in results[1]["error"]
+
+
 def test_lambda_handler_dispatches_partial_validators() -> None:
     state = initialize_standard_game()
 
