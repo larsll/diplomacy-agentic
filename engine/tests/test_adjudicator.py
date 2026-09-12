@@ -965,6 +965,65 @@ def test_validate_adjustment_orders_partial_rejects_duplicate_disband_unit() -> 
     assert "Multiple DISBAND orders" in results[1]["error"]
 
 
+def test_validate_adjustment_orders_partial_illegal_build_does_not_block_a_later_legal_one() -> (
+    None
+):
+    # An illegal FLEET build at landlocked Berlin must not reserve "Berlin" before pydip's
+    # command constructor rejects it, or a later legal ARMY build there would be wrongly
+    # flagged as a duplicate too.
+    state = _state_requiring_two_german_builds()
+
+    results = validate_adjustment_orders_partial(
+        state,
+        "GERMANY",
+        [
+            {"type": "BUILD", "unitType": "FLEET", "location": "Berlin"},
+            {"type": "BUILD", "unitType": "ARMY", "location": "Berlin"},
+        ],
+    )
+
+    assert results[0]["error"] is not None
+    assert results[1]["error"] is None
+
+
+def _state_requiring_two_russian_builds() -> dict[str, object]:
+    base = initialize_standard_game()
+    return {
+        **base,
+        "phase": "1901-WINTER-ADJUSTMENT",
+        "units": [
+            unit
+            for unit in base["units"]
+            if not (
+                unit["power"] == "RUSSIA"
+                and unit["location"] in ("St. Petersburg South Coast", "Moscow")
+            )
+        ],
+    }
+
+
+def test_validate_adjustment_orders_partial_rejects_duplicate_build_across_divided_coasts() -> (
+    None
+):
+    # "St. Petersburg North Coast" and "South Coast" are different strings but share one
+    # supply center; pydip's adjustment resolution keeps only one build for it, so the
+    # second coast must be flagged as a duplicate rather than reported legal.
+    state = _state_requiring_two_russian_builds()
+
+    results = validate_adjustment_orders_partial(
+        state,
+        "RUSSIA",
+        [
+            {"type": "BUILD", "unitType": "FLEET", "location": "St. Petersburg North Coast"},
+            {"type": "BUILD", "unitType": "FLEET", "location": "St. Petersburg South Coast"},
+        ],
+    )
+
+    assert results[0]["error"] is None
+    assert results[1]["error"] is not None
+    assert "Multiple BUILD orders" in results[1]["error"]
+
+
 def test_lambda_handler_dispatches_partial_validators() -> None:
     state = initialize_standard_game()
 

@@ -1824,12 +1824,12 @@ def test_orders_turn_handler_salvages_valid_subset_on_final_attempt(
         "rejected": [{"order": invalid_order, "reason": "'XXX' is not a legal destination."}],
     }
     frames = write_frames_mock.call_args.args[1]
-    assert frames[0]["type"] == "SALVAGED_ORDERS"
+    assert frames[0]["type"] == "DEGRADED_EVENT"
+    assert frames[0]["payload"]["reason"] == "ILLEGAL_ORDER"
+    assert frames[0]["payload"]["fallback"] == "SALVAGE"
     assert frames[0]["payload"]["stage"] == "ORDERS"
-    assert frames[0]["payload"]["salvaged"] == [valid_order]
+    assert frames[0]["payload"]["orders"] == [valid_order]
     assert len(frames[0]["payload"]["rejected"]) == 1
-    all_frames = [f for call in write_frames_mock.call_args_list for f in call.args[1]]
-    assert not any(f["type"] == "DEGRADED_EVENT" for f in all_frames)
 
 
 def test_orders_turn_handler_degrades_when_nothing_salvageable(
@@ -1916,7 +1916,8 @@ def test_retreats_turn_handler_salvages_valid_subset(
         "rejected": [{"order": invalid_order, "reason": "'Paris' is not a legal retreat."}],
     }
     frames = write_frames_mock.call_args.args[1]
-    assert frames[0]["type"] == "SALVAGED_ORDERS"
+    assert frames[0]["type"] == "DEGRADED_EVENT"
+    assert frames[0]["payload"]["fallback"] == "SALVAGE"
     assert frames[0]["payload"]["stage"] == "RETREATS"
 
 
@@ -1969,7 +1970,8 @@ def test_builds_turn_handler_salvages_valid_subset_without_reask(
         ],
     }
     frames = write_frames_mock.call_args.args[1]
-    assert frames[0]["type"] == "SALVAGED_ORDERS"
+    assert frames[0]["type"] == "DEGRADED_EVENT"
+    assert frames[0]["payload"]["fallback"] == "SALVAGE"
     assert frames[0]["payload"]["stage"] == "BUILDS"
     # Two invokes: the (partially salvageable) loop attempt, then a confirmation to
     # resolve the pending submit_orders tool use with the salvage outcome. No forfeit
@@ -2057,6 +2059,8 @@ def test_builds_reask_confirmed_empty_forfeits(monkeypatch: pytest.MonkeyPatch) 
             )
         },
         {"stream": _tool_use_stream("tool-2", "submit_orders", json.dumps({"orders": []}))},
+        # Explicit-empty confirmation resolves its own tool use before the turn degrades.
+        {"stream": _tool_use_stream("tool-3", "diary_entry", "{}")},
     ]
     _patch_boto3(
         harness_client,
@@ -2084,7 +2088,7 @@ def test_builds_reask_confirmed_empty_forfeits(monkeypatch: pytest.MonkeyPatch) 
     )
 
     assert result == {"power": "FRANCE", "orders": []}
-    assert harness_client.invoke_harness.call_count == 2
+    assert harness_client.invoke_harness.call_count == 3
     reask_msgs = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
     reask_text = reask_msgs[0]["content"][0]["text"]
     assert "Are you sure you want to forfeit" in reask_text
@@ -2241,6 +2245,49 @@ def test_builds_empty_sheet_triggers_reask_and_rebuilds(monkeypatch: pytest.Monk
     reask_text = reask_msgs[0]["content"][0]["text"]
     assert "Are you sure you want to forfeit" in reask_text
     assert any(f["type"] == "ORDER_SUBMITTED" for f in write_frames_mock.call_args.args[1])
+
+
+def test_builds_empty_sheet_reask_failure_degrades_instead_of_silent_forfeit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Issue #33 (review follow-up): when the ORIGINAL sheet was already empty, a re-ask that
+    # itself fails (here: times out) is not an explicit confirmation. The handler must degrade
+    # with a DEGRADED_EVENT rather than silently accepting the empty sheet as ORDER_SUBMITTED.
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {"stream": _tool_use_stream("tool-1", "submit_orders", json.dumps({"orders": []}))},
+        ReadTimeoutError(endpoint_url="https://example.test"),
+    ]
+    _patch_boto3(
+        harness_client,
+        _lambda_partial_client([{"order": _BLD_XXX, "error": _ERR_TERR}]),
+        monkeypatch,
+    )
+    monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine")
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = builds_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "requiredCount": 1,
+            "availableBuildLocations": [{"territory": "PAR", "army": "PAR"}],
+            "gameState": {"map": "standard", "phase": "1901-WINTER-ADJUSTMENT"},
+            "config": {"timing": {"orderRetryLimit": 0, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"power": "FRANCE", "orders": []}
+    assert harness_client.invoke_harness.call_count == 2
+    assert not any(
+        f["type"] == "ORDER_SUBMITTED" for f in write_frames_mock.call_args.args[1]
+    )
+    frames = write_frames_mock.call_args.args[1]
+    assert frames[0]["type"] == "DEGRADED_EVENT"
+    assert frames[0]["payload"]["stage"] == "BUILDS"
 
 
 def test_builds_final_timeout_triggers_reask(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -6,7 +6,7 @@ from typing import Any
 
 from pydip.map.map import OwnershipMap
 from pydip.map.predefined import vanilla_dip
-from pydip.map.territory import LandTerritory
+from pydip.map.territory import CoastTerritory, LandTerritory
 from pydip.player.command.adjustment_command import (
     AdjustmentCreateCommand,
     AdjustmentDisbandCommand,
@@ -482,7 +482,10 @@ def validate_adjustment_orders_partial(
     Duplicate targets are also rejected keep-first: at most one legal BUILD per supply
     center and at most one legal DISBAND per unit, mirroring the movement/retreat
     validators. (pydip itself keeps only the first command per unit, so both being
-    reported legal here would overstate what adjudication will apply.)
+    reported legal here would overstate what adjudication will apply.) A build target
+    is reserved by its canonical supply-center name (so "St. Petersburg North Coast"
+    and "St. Petersburg South Coast" collide) only *after* pydip's command constructor
+    accepts it, so an illegal build for a location does not block a later legal one.
     """
     _, players = _reconstruct_position(state)
     ownership_map = _reconstruct_ownership(state)
@@ -517,14 +520,15 @@ def validate_adjustment_orders_partial(
                         f"Your BUILD order for {power} at '{location}' has an invalid "
                         f"'unitType' ({unit_type!r}); it must be exactly 'ARMY' or 'FLEET'."
                     )
-                if location in built_locations:
+                supply_center = _supply_center_name(updated_ownership, location)
+                if supply_center in built_locations:
                     raise IllegalOrderError(
                         f"Multiple BUILD orders submitted for {power} at '{location}'. "
                         "Submit at most one build per supply center."
                     )
-                built_locations.add(location)
                 unit = Unit(_UNIT_TO_PYDIP[unit_type], location)
                 AdjustmentCreateCommand(updated_ownership, player, unit)
+                built_locations.add(supply_center)
             elif single["type"] == "DISBAND":
                 if required_count >= 0:
                     raise IllegalOrderError(f"{power} is not required to disband this phase.")
@@ -534,8 +538,8 @@ def validate_adjustment_orders_partial(
                         f"Multiple DISBAND orders submitted for {power} targeting the unit "
                         f"at '{unit.position}'. Submit at most one disband per unit."
                     )
-                disbanded_units.add(unit)
                 AdjustmentDisbandCommand(player, unit)
+                disbanded_units.add(unit)
             else:
                 raise IllegalOrderError(f"Unknown adjustment order type: {single['type']}")
 
@@ -544,6 +548,18 @@ def validate_adjustment_orders_partial(
         if result["error"] is None:
             valid_so_far += 1
     return results
+
+
+def _supply_center_name(ownership_map: OwnershipMap, location: str) -> str:
+    """Canonicalize a build/territory name to its supply-center (parent land) name.
+
+    Divided-coast build targets (e.g. "St. Petersburg North Coast") share one supply
+    center with their siblings, so they must collide for build-duplicate detection.
+    """
+    territory = ownership_map.supply_map.game_map.name_map[location]
+    if isinstance(territory, CoastTerritory):
+        return str(territory.parent.name)
+    return str(territory.name)
 
 
 def _check_build_location(

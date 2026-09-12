@@ -478,7 +478,6 @@ function tabForFrame(frame: Frame): TurnTabId {
     case "NEGOTIATION_READY":
       return "negotiations";
     case "ORDER_SUBMITTED":
-    case "SALVAGED_ORDERS":
       return "orders";
     case "DEGRADED_EVENT": {
       const stage = (frame.payload as Record<string, unknown>).stage;
@@ -603,7 +602,44 @@ function formatOrder(order: {
 function FrameLine({ frame }: { frame: Frame }) {
   const payload = frame.payload as Record<string, unknown>;
   switch (frame.type) {
-    case "DEGRADED_EVENT":
+    case "DEGRADED_EVENT": {
+      if (str(payload, "fallback") === "SALVAGE") {
+        const salvaged =
+          (payload.orders as {
+            type: string;
+            location: string;
+            destination?: string;
+            unitType?: string;
+          }[]) ?? [];
+        const rejected =
+          (payload.rejected as {
+            order: {
+              type: string;
+              location: string;
+              destination?: string;
+              unitType?: string;
+            };
+            reason: string;
+          }[]) ?? [];
+        return (
+          <SpaceBetween size="xxs">
+            <Box>
+              <PowerBadge power={str(payload, "power")} /> salvaged{" "}
+              {salvaged.length} order(s):{" "}
+              {salvaged.map((order) => formatOrder(order)).join("; ")}
+            </Box>
+            {rejected.length > 0 && (
+              <Alert type="warning">
+                {rejected.map(({ order, reason }, i) => (
+                  <div key={i}>
+                    {formatOrder(order)} — {reason}
+                  </div>
+                ))}
+              </Alert>
+            )}
+          </SpaceBetween>
+        );
+      }
       return (
         <Alert type="warning">
           {str(payload, "power")} degraded ({str(payload, "reason")}) —
@@ -611,6 +647,7 @@ function FrameLine({ frame }: { frame: Frame }) {
           {payload.detail ? `: ${str(payload, "detail")}` : ""}
         </Alert>
       );
+    }
     case "MESSAGE":
       return (
         <Box>
@@ -638,43 +675,6 @@ function FrameLine({ frame }: { frame: Frame }) {
           <PowerBadge power={str(payload, "power")} />{" "}
           {orders.map((order) => formatOrder(order)).join("; ")}
         </Box>
-      );
-    }
-    case "SALVAGED_ORDERS": {
-      const salvaged =
-        (payload.salvaged as {
-          type: string;
-          location: string;
-          destination?: string;
-          unitType?: string;
-        }[]) ?? [];
-      const rejected =
-        (payload.rejected as {
-          order: {
-            type: string;
-            location: string;
-            destination?: string;
-            unitType?: string;
-          };
-          reason: string;
-        }[]) ?? [];
-      return (
-        <SpaceBetween size="xxs">
-          <Box>
-            <PowerBadge power={str(payload, "power")} /> salvaged{" "}
-            {salvaged.length} order(s):{" "}
-            {salvaged.map((order) => formatOrder(order)).join("; ")}
-          </Box>
-          {rejected.length > 0 && (
-            <Alert type="warning">
-              {rejected.map(({ order, reason }, i) => (
-                <div key={i}>
-                  {formatOrder(order)} — {reason}
-                </div>
-              ))}
-            </Alert>
-          )}
-        </SpaceBetween>
       );
     }
     case "NARRATION":

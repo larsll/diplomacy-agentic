@@ -168,10 +168,25 @@ def build_report(frames: Sequence[Mapping[str, Any]]) -> str:
             for warning in payload.get("warnings", []):
                 lines.append(f"  !! {warning}")
         elif frame_type == "DEGRADED_EVENT":
-            lines.append(
-                f"  !! {payload['power']} degraded ({payload['reason']}), "
-                f"fallback={payload['fallback']}: {payload.get('detail', '')}"
-            )
+            if payload.get("fallback") == "SALVAGE":
+                pending_orders[payload["power"]] = payload.get("orders", [])
+                orders_text = "; ".join(
+                    _format_order(order) for order in payload.get("orders", [])
+                )
+                lines.append(
+                    f"  !! {payload['power']} salvaged orders ({payload.get('stage', '')}): "
+                    f"{orders_text}"
+                )
+                for rejected in payload.get("rejected", []):
+                    lines.append(
+                        f"    rejected: {_format_order(rejected['order'])} \u2014 "
+                        f"{rejected['reason']}"
+                    )
+            else:
+                lines.append(
+                    f"  !! {payload['power']} degraded ({payload['reason']}), "
+                    f"fallback={payload['fallback']}: {payload.get('detail', '')}"
+                )
         elif frame_type == "RESOLUTION":
             lines.append("-- Orders finalized, adjudicating --")
         elif frame_type == "NARRATION":
