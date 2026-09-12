@@ -85,7 +85,7 @@ export const FLEET_MARKERS: Record<string, string> = {
   "Clyde Coast": "F_CLY",
   "Constantinople Coast": "F_CON",
   "Denmark Coast": "F_DEN",
-  "Eastern Mediterranean": "F_EAS",
+  "Eastern Mediterranean Sea": "F_EAS",
   "Edinburgh Coast": "F_EDI",
   "English Channel": "F_ENG",
   "Finland Coast": "F_FIN",
@@ -130,7 +130,7 @@ export const FLEET_MARKERS: Record<string, string> = {
   "Tyrrhenian Sea": "F_TYS",
   "Venice Coast": "F_VEN",
   "Wales Coast": "F_WAL",
-  "Western Mediterranean": "F_WES",
+  "Western Mediterranean Sea": "F_WES",
   "Yorkshire Coast": "F_YOR",
 };
 
