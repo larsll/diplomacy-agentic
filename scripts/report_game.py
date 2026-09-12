@@ -92,6 +92,24 @@ def _order_outcome(
         return f"{power}: {_format_order(order)} (no unit found at {location}, skipped)"
 
     label = _UNIT_LABEL.get(unit_type, unit_type)
+
+    if order["type"] == "DISBAND":
+        still_present = (power, unit_type, location) in new_units
+        result = "failed, unit still on board" if still_present else "succeeded"
+        return f"{power}: {label} {location} DISBAND ({result})"
+
+    if order["type"] == "RETREAT":
+        destination = order["destination"]
+        if (power, unit_type, destination) in new_units or (
+            power,
+            unit_type,
+            f"{destination} Coast",
+        ) in new_units:
+            result = "succeeded"
+        else:
+            result = "failed, unit destroyed (retreat contested)"
+        return f"{power}: {label} {location} -> {destination} RETREAT ({result})"
+
     detail = dislodged.get((power, location))
     if order["type"] in ("MOVE", "CONVOY_MOVE"):
         destination = order["destination"]
@@ -129,6 +147,11 @@ def build_report(frames: Sequence[Mapping[str, Any]]) -> str:
         if prev_board is None or not pending_orders:
             return
         prev_units = {(u["power"], u["type"], u["location"]) for u in prev_board["units"]}
+        # RETREAT/DISBAND orders target a dislodged unit's location, which was removed
+        # from prev_board["units"] and only recorded in its "dislodged" list.
+        prev_units |= {
+            (d["power"], d["type"], d["location"]) for d in prev_board.get("dislodged", [])
+        }
         new_units = {(u["power"], u["type"], u["location"]) for u in new_board["units"]}
         dislodged = {(d["power"], d["location"]): d for d in new_board.get("dislodged", [])}
         lines.append("-- Adjudication result --")
