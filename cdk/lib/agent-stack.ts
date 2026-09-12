@@ -33,7 +33,7 @@ interface DeploymentGameConfig {
 interface ModelCatalogEntry {
   readonly modelId: string;
   readonly apiFormat?: string;
-  readonly additionalModelRequestFields?: Record<string, unknown>;
+  readonly additionalParams?: Record<string, unknown>;
 }
 
 // Fixed, cheap non-Anthropic model for the narrator role; not part of the per-game model
@@ -67,13 +67,11 @@ export class AgentStack extends StageStack {
       if (catalogEntry?.apiFormat) {
         config.ApiFormat = catalogEntry.apiFormat;
       }
-      if (
-        catalogEntry?.additionalModelRequestFields &&
-        Object.keys(catalogEntry.additionalModelRequestFields).length > 0
-      ) {
-        config.AdditionalParams = {
-          additionalModelRequestFields: catalogEntry.additionalModelRequestFields,
-        };
+      // The catalog stores the exact object that belongs at bedrockModelConfig.additionalParams,
+      // already shaped per model's apiFormat; forward it with no re-wrapping (mirrors
+      // harness_bridge.py's _invoke_once).
+      if (catalogEntry?.additionalParams && Object.keys(catalogEntry.additionalParams).length > 0) {
+        config.AdditionalParams = catalogEntry.additionalParams;
       }
       return config;
     };

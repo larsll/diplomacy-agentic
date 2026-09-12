@@ -1516,14 +1516,13 @@ def _invoke_once(
     )
     if model_id:
         bedrock_model_config: dict[str, Any] = {"modelId": model_id}
-        # Additional inference fields (e.g. Claude's "thinking") vary per model family; look them
-        # up from the catalog rather than hardcoding one model's fields for every model.
         catalog_entry = _model_catalog_by_id().get(model_id, {})
-        additional_model_request_fields = catalog_entry.get("additionalModelRequestFields") or {}
-        if additional_model_request_fields:
-            bedrock_model_config["additionalParams"] = {
-                "additionalModelRequestFields": additional_model_request_fields,
-            }
+        # The catalog stores the exact object that belongs at bedrockModelConfig.additionalParams,
+        # already shaped per model's apiFormat (nested additionalModelRequestFields for
+        # Claude/converse_stream, flat reasoning for responses). Forward it with no re-wrapping.
+        additional_params = catalog_entry.get("additionalParams")
+        if additional_params:
+            bedrock_model_config["additionalParams"] = additional_params
         # Non-Anthropic models (e.g. NVIDIA Nemotron) aren't served over the Converse API and
         # need the catalog to say so explicitly; omit the field to keep the harness's default.
         api_format = catalog_entry.get("apiFormat")
