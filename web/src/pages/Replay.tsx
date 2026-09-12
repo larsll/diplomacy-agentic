@@ -602,7 +602,44 @@ function formatOrder(order: {
 function FrameLine({ frame }: { frame: Frame }) {
   const payload = frame.payload as Record<string, unknown>;
   switch (frame.type) {
-    case "DEGRADED_EVENT":
+    case "DEGRADED_EVENT": {
+      if (str(payload, "fallback") === "SALVAGE") {
+        const salvaged =
+          (payload.orders as {
+            type: string;
+            location: string;
+            destination?: string;
+            unitType?: string;
+          }[]) ?? [];
+        const rejected =
+          (payload.rejected as {
+            order: {
+              type: string;
+              location: string;
+              destination?: string;
+              unitType?: string;
+            };
+            reason: string;
+          }[]) ?? [];
+        return (
+          <SpaceBetween size="xxs">
+            <Box>
+              <PowerBadge power={str(payload, "power")} /> salvaged{" "}
+              {salvaged.length} order(s):{" "}
+              {salvaged.map((order) => formatOrder(order)).join("; ")}
+            </Box>
+            {rejected.length > 0 && (
+              <Alert type="warning">
+                {rejected.map(({ order, reason }, i) => (
+                  <div key={i}>
+                    {formatOrder(order)} — {reason}
+                  </div>
+                ))}
+              </Alert>
+            )}
+          </SpaceBetween>
+        );
+      }
       return (
         <Alert type="warning">
           {str(payload, "power")} degraded ({str(payload, "reason")}) —
@@ -610,6 +647,7 @@ function FrameLine({ frame }: { frame: Frame }) {
           {payload.detail ? `: ${str(payload, "detail")}` : ""}
         </Alert>
       );
+    }
     case "MESSAGE":
       return (
         <Box>

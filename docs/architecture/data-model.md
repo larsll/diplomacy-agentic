@@ -70,6 +70,13 @@ Example payloads:
 { "power": "FRANCE", "reason": "ILLEGAL_ORDER" | "MALFORMED_OUTPUT" | "TIMEOUT", "fallback": "HOLD", "stage": "NEGOTIATION" | "ORDERS" | "NARRATION" | "DIARY" | "RETREATS" | "BUILDS", "detail": "..." }
 // `stage` identifies which state-machine phase produced the failure, so the Replay UI can route
 // the event to the tab it belongs with instead of always showing it under adjudication.
+// `fallback` is `HOLD` (orders), `DISBAND` (retreats/builds), or `SKIP` (negotiation/narration/
+// diary) for an all-or-nothing degrade. It is `SALVAGE` (orders/retreats/builds only) when a
+// rejected sheet still had a legal subset applied instead of the all-or-nothing fallback; the
+// frame then also carries `orders` (the salvaged subset) and `rejected` (each dropped order with
+// its reason) alongside the normal `reason`/`detail` fields. Per ADR 0009, this stays one
+// reason-coded frame type rather than a separate frame, so the Replay UI and the compliance
+// metric both key off the same `DEGRADED_EVENT` count.
 
 // RESOLUTION
 { "phase": "1901-SPRING", "unitResults": [...], "dislodged": [...] }

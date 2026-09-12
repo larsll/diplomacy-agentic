@@ -14,9 +14,12 @@ from engine.adjudicator import (
     select_adjustment_powers,
     select_retreat_powers,
     validate_adjustment_orders,
+    validate_adjustment_orders_partial,
     validate_order,
     validate_orders,
+    validate_orders_partial,
     validate_retreat_orders,
+    validate_retreat_orders_partial,
 )
 
 
@@ -797,3 +800,247 @@ def test_lambda_handler_dispatches_select_active_powers_and_compute_standings() 
 
     standings = lambda_handler({"action": "compute_standings", "state": state}, None)
     assert standings["winners"] == ["FRANCE"]
+
+
+# --- Issue #34: per-order partial validators (salvage the legal subset) ---------------------
+
+
+def test_validate_orders_partial_splits_a_mixed_sheet() -> None:
+    state = initialize_standard_game()
+
+    results = validate_orders_partial(
+        state,
+        "ENGLAND",
+        [
+            {"type": "HOLD", "location": "London Coast"},
+            {"type": "MOVE", "location": "Liverpool", "destination": "Paris"},
+        ],
+    )
+
+    assert len(results) == 2
+    # Input order preserved; the legal order survives, the illegal one is flagged.
+    assert results[0]["order"] == {"type": "HOLD", "location": "London Coast"}
+    assert results[0]["error"] is None
+    assert results[1]["order"]["type"] == "MOVE"
+    assert results[1]["error"]
+    assert "Paris" in results[1]["error"]
+
+
+def test_validate_orders_partial_drops_duplicate_units_keep_first() -> None:
+    state = initialize_standard_game()
+
+    results = validate_orders_partial(
+        state, "ENGLAND", [{"type": "HOLD", "location": "Liverpool"}] * 2
+    )
+
+    assert results[0]["error"] is None
+    assert results[1]["error"] is not None
+    assert "Multiple orders submitted" in results[1]["error"]
+
+
+def test_validate_retreat_orders_partial_splits_a_mixed_sheet() -> None:
+    state = _state_with_dislodged_french_army()
+
+    # Gascony is a legal retreat for the dislodged French army; the second order for the same
+    # unit is a duplicate, so it is rejected with a "Multiple retreat orders" error.
+    results = validate_retreat_orders_partial(
+        state,
+        "FRANCE",
+        [
+            {"type": "RETREAT", "location": "Burgundy", "destination": "Gascony"},
+            {"type": "RETREAT", "location": "Burgundy", "destination": "Paris"},
+        ],
+    )
+
+    assert len(results) == 2
+    assert results[0]["error"] is None
+    assert results[1]["error"] is not None
+    assert "Multiple retreat orders" in results[1]["error"]
+
+
+def test_validate_adjustment_orders_partial_enforces_quota_over_valid_subset() -> None:
+    state = _state_requiring_one_german_build()
+
+    # GERMANY may build exactly one unit; the second BUILD is over quota.
+    results = validate_adjustment_orders_partial(
+        state,
+        "GERMANY",
+        [
+            {"type": "BUILD", "unitType": "ARMY", "location": "Berlin"},
+            {"type": "BUILD", "unitType": "ARMY", "location": "Berlin"},
+        ],
+    )
+
+    assert len(results) == 2
+    assert results[0]["error"] is None
+    assert results[1]["error"] is not None
+    assert "Too many adjustment orders" in results[1]["error"]
+
+
+def _state_requiring_two_german_builds() -> dict[str, object]:
+    # Two of GERMANY's three home centers are unoccupied -> permitted builds = 2,
+    # so a second (illegal-location) build is judged on location, not on the quota.
+    base = initialize_standard_game()
+    return {
+        **base,
+        "phase": "1901-WINTER-ADJUSTMENT",
+        "units": [
+            unit
+            for unit in base["units"]
+            if not (
+                unit["power"] == "GERMANY" and unit["location"] in ("Berlin", "Munich")
+            )
+        ],
+    }
+
+
+def test_validate_adjustment_orders_partial_keeps_first_drops_illegal_location() -> None:
+    state = _state_requiring_two_german_builds()
+
+    # Berlin is a legal build; Vienna is not owned by GERMANY, so it is flagged.
+    results = validate_adjustment_orders_partial(
+        state,
+        "GERMANY",
+        [
+            {"type": "BUILD", "unitType": "ARMY", "location": "Berlin"},
+            {"type": "BUILD", "unitType": "ARMY", "location": "Vienna"},
+        ],
+    )
+
+    assert results[0]["error"] is None
+    assert results[1]["error"] is not None
+    assert "Vienna" in results[1]["error"]
+
+
+def test_validate_adjustment_orders_partial_rejects_duplicate_build_location() -> None:
+    state = _state_requiring_two_german_builds()
+
+    # Two builds at the *same* supply center: pydip keeps only one, so the second
+    # is flagged as a duplicate rather than reported legal (keep-first).
+    results = validate_adjustment_orders_partial(
+        state,
+        "GERMANY",
+        [
+            {"type": "BUILD", "unitType": "ARMY", "location": "Berlin"},
+            {"type": "BUILD", "unitType": "FLEET", "location": "Berlin"},
+        ],
+    )
+
+    assert results[0]["error"] is None
+    assert results[1]["error"] is not None
+    assert "Multiple BUILD orders" in results[1]["error"]
+
+
+def test_validate_adjustment_orders_partial_rejects_duplicate_disband_unit() -> None:
+    state = {
+        **initialize_standard_game(),
+        "phase": "1901-WINTER-ADJUSTMENT",
+        # 4 units for 2 centers -> France must disband 2, so a *second* disband is
+        # still within quota and is judged on the duplicate-unit rule (keep-first).
+        "units": [
+            {"power": "FRANCE", "type": "FLEET", "location": "Mid-Atlantic Ocean"},
+            {"power": "FRANCE", "type": "ARMY", "location": "Burgundy"},
+            {"power": "FRANCE", "type": "ARMY", "location": "Paris"},
+            {"power": "FRANCE", "type": "ARMY", "location": "Marseilles"},
+        ],
+        "supplyCenters": {
+            **initialize_standard_game()["supplyCenters"],
+            "FRANCE": ["Marseilles", "Paris"],
+        },
+    }
+
+    # Disbanding the *same* unit twice is a duplicate; the second is flagged rather
+    # than reported legal (keep-first).
+    results = validate_adjustment_orders_partial(
+        state,
+        "FRANCE",
+        [
+            {"type": "DISBAND", "location": "Paris"},
+            {"type": "DISBAND", "location": "Paris"},
+        ],
+    )
+
+    assert results[0]["error"] is None
+    assert results[1]["error"] is not None
+    assert "Multiple DISBAND orders" in results[1]["error"]
+
+
+def test_validate_adjustment_orders_partial_illegal_build_does_not_block_a_later_legal_one() -> (
+    None
+):
+    # An illegal FLEET build at landlocked Berlin must not reserve "Berlin" before pydip's
+    # command constructor rejects it, or a later legal ARMY build there would be wrongly
+    # flagged as a duplicate too.
+    state = _state_requiring_two_german_builds()
+
+    results = validate_adjustment_orders_partial(
+        state,
+        "GERMANY",
+        [
+            {"type": "BUILD", "unitType": "FLEET", "location": "Berlin"},
+            {"type": "BUILD", "unitType": "ARMY", "location": "Berlin"},
+        ],
+    )
+
+    assert results[0]["error"] is not None
+    assert results[1]["error"] is None
+
+
+def _state_requiring_two_russian_builds() -> dict[str, object]:
+    base = initialize_standard_game()
+    return {
+        **base,
+        "phase": "1901-WINTER-ADJUSTMENT",
+        "units": [
+            unit
+            for unit in base["units"]
+            if not (
+                unit["power"] == "RUSSIA"
+                and unit["location"] in ("St. Petersburg South Coast", "Moscow")
+            )
+        ],
+    }
+
+
+def test_validate_adjustment_orders_partial_rejects_duplicate_build_across_divided_coasts() -> (
+    None
+):
+    # "St. Petersburg North Coast" and "South Coast" are different strings but share one
+    # supply center; pydip's adjustment resolution keeps only one build for it, so the
+    # second coast must be flagged as a duplicate rather than reported legal.
+    state = _state_requiring_two_russian_builds()
+
+    results = validate_adjustment_orders_partial(
+        state,
+        "RUSSIA",
+        [
+            {"type": "BUILD", "unitType": "FLEET", "location": "St. Petersburg North Coast"},
+            {"type": "BUILD", "unitType": "FLEET", "location": "St. Petersburg South Coast"},
+        ],
+    )
+
+    assert results[0]["error"] is None
+    assert results[1]["error"] is not None
+    assert "Multiple BUILD orders" in results[1]["error"]
+
+
+def test_lambda_handler_dispatches_partial_validators() -> None:
+    state = initialize_standard_game()
+
+    result = lambda_handler(
+        {
+            "action": "validate_orders_partial",
+            "state": state,
+            "power": "ENGLAND",
+            "orders": [
+                {"type": "HOLD", "location": "London Coast"},
+                {"type": "MOVE", "location": "Liverpool", "destination": "Paris"},
+            ],
+        },
+        None,
+    )
+
+    assert len(result["results"]) == 2
+    assert all(set(entry) == {"order", "error"} for entry in result["results"])
+    assert result["results"][0]["error"] is None
+    assert result["results"][1]["error"] is not None
