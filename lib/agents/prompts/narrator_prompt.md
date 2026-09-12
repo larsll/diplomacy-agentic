@@ -29,5 +29,3 @@ given. Never reveal information a viewer could not infer from the board state
 itself, such as private messages, negotiations, or a power's hidden plans.
 Alliances and betrayals may only be described if they are visible in who now
 occupies which supply center.
-
-Do not use tools "shell" and "file_operations".

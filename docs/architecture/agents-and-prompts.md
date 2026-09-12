@@ -153,6 +153,7 @@ deploy-time error.
   `json.loads(tool_call["input"] or "{}")`.
 
 See [../adr/0006-no-allowed-tools-restriction.md](../adr/0006-no-allowed-tools-restriction.md) for
-why per-call tool restriction (`allowedTools`) is not used, and
+why `allowedTools` belongs in the static model definition (not per-call), and how the 2026-08-29
+"no tool use" regression turned out to be a now-fixed AWS-side bug, and
 [../adr/0007-distinct-tool-names-per-phase.md](../adr/0007-distinct-tool-names-per-phase.md) for
 why phase-specific signals get their own tool name instead of overloading `submit_orders`.
