@@ -1,5 +1,6 @@
 """JSON-facing wrapper around the vendored pydip adjudication engine."""
 
+import functools
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
@@ -64,6 +65,22 @@ def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, Any]:
     if action == "validate_orders":
         validate_orders(event["state"], event["power"], event["orders"])
         return {"valid": True}
+    if action == "validate_orders_partial":
+        return {
+            "results": validate_orders_partial(event["state"], event["power"], event["orders"])
+        }
+    if action == "validate_retreat_orders_partial":
+        return {
+            "results": validate_retreat_orders_partial(
+                event["state"], event["power"], event["orders"]
+            )
+        }
+    if action == "validate_adjustment_orders_partial":
+        return {
+            "results": validate_adjustment_orders_partial(
+                event["state"], event["power"], event["orders"]
+            )
+        }
     if action == "adjudicate_movement":
         return adjudicate_movement(event["state"], event["orders"])
     if action == "adjudicate_retreats":
@@ -352,6 +369,163 @@ def validate_adjustment_orders(
                 f"Too many adjustment orders submitted for {power}: permitted "
                 f"{abs(required_count)}, received {submitted}."
             )
+
+
+# Errors from pydip command construction that indicate one specific order is illegal.
+_ORDER_ERROR_EXCEPTIONS = (IllegalOrderError, AssertionError, KeyError, StopIteration, TypeError)
+
+
+def _per_order_result(order: Mapping[str, Any], check: Any) -> dict[str, Any]:
+    """Run ``check`` (returning the resolved command or raising) and record the outcome.
+
+    ``check`` raises one of ``_ORDER_ERROR_EXCEPTIONS`` when the single order is illegal;
+    the message is captured so the caller can salvage the remaining valid orders. A
+    duplicate-unit / over-quota rejection also arrives as an ``IllegalOrderError``.
+    """
+    try:
+        check(order)
+        return {"order": dict(order), "error": None}
+    except _ORDER_ERROR_EXCEPTIONS as error:
+        return {"order": dict(order), "error": str(error)}
+
+
+def validate_orders_partial(
+    state: Mapping[str, Any], power: str, orders: Iterable[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """Validate movement orders one at a time, returning a per-order outcome.
+
+    Returns a list (same order as input) of ``{"order": ..., "error": <str | None>}``;
+    ``error`` is ``None`` for a legal, non-duplicate order. Duplicate-unit policy is
+    keep-first-drop-second: the first order for a unit is legal, any later order for the
+    same unit is rejected with a "Multiple orders submitted" error.
+    """
+    game_map, players = _reconstruct_position(state)
+    seen_units: set[Unit] = set()
+    results: list[dict[str, Any]] = []
+    for order in orders:
+        def check(single: Mapping[str, Any]) -> Any:
+            command = _build_command(game_map, players, power, single)
+            if command.unit in seen_units:
+                raise IllegalOrderError(
+                    f"Multiple orders submitted for {power} unit at {command.unit.position}. "
+                    "Submit exactly one order per unit you control."
+                )
+            seen_units.add(command.unit)
+            return command
+
+        results.append(_per_order_result(order, check))
+    return results
+
+
+def validate_retreat_orders_partial(
+    state: Mapping[str, Any], power: str, orders: Iterable[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """Validate retreat orders one at a time, returning a per-order outcome.
+
+    See ``validate_orders_partial`` for the return shape and the keep-first-drop-second
+    duplicate-unit policy (one retreat order per dislodged unit).
+    """
+    retreat_map, players = _reconstruct_retreat_position(state)
+    player = players[power]
+    seen_units: set[Unit] = set()
+    results: list[dict[str, Any]] = []
+    for order in orders:
+        def check(single: Mapping[str, Any]) -> Any:
+            location = single.get("location")
+            if not isinstance(location, str):
+                raise IllegalOrderError(
+                    f"Your retreat order for {power} is missing a valid 'location'."
+                )
+            unit = _find_own_unit(player, power, location)
+            retreat_options = retreat_map[player.name].get(unit)
+            if retreat_options is None:
+                raise IllegalOrderError(
+                    f"The unit at '{location}' was not dislodged this phase; it cannot "
+                    "retreat or disband."
+                )
+            if single["type"] == "RETREAT":
+                destination = single["destination"]
+                if destination not in retreat_options:
+                    options = ", ".join(sorted(retreat_options)) if retreat_options else "none"
+                    raise IllegalOrderError(
+                        f"'{destination}' is not a legal retreat for the unit at '{location}'. "
+                        f"Its retreat options are: {options}."
+                    )
+                command = RetreatMoveCommand(retreat_map, player, unit, destination)
+            elif single["type"] == "DISBAND":
+                command = RetreatDisbandCommand(retreat_map, player, unit)
+            else:
+                raise IllegalOrderError(f"Unknown retreat order type: {single['type']}")
+            if command.unit in seen_units:
+                raise IllegalOrderError(
+                    f"Multiple retreat orders submitted for {power} unit at "
+                    f"{command.unit.position}. Submit exactly one retreat order per "
+                    "dislodged unit."
+                )
+            seen_units.add(command.unit)
+            return command
+
+        results.append(_per_order_result(order, check))
+    return results
+
+
+def validate_adjustment_orders_partial(
+    state: Mapping[str, Any], power: str, orders: Iterable[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """Validate winter build/disband orders one at a time, returning a per-order outcome.
+
+    Each per-order check runs against the *current* game state (pydip's command
+    constructors do not mutate it), so later orders are not shadowed by earlier builds.
+    The build/disband quota is enforced over the *valid* subset: once the number of
+    valid orders reaches ``abs(requiredCount)``, any further order for the same type is
+    rejected with a "Too many adjustment orders" error (keep-first policy).
+    """
+    _, players = _reconstruct_position(state)
+    ownership_map = _reconstruct_ownership(state)
+    units_by_player = {player.name: set(player.units) for player in players.values()}
+    updated_ownership, adjustment_counts = calculate_adjustments(ownership_map, units_by_player)
+    player = players[power]
+    required_count = adjustment_counts[player.name]
+    limit = abs(required_count)
+    valid_so_far = 0
+    results: list[dict[str, Any]] = []
+    for order in orders:
+        def check(single: Mapping[str, Any], quota: int) -> Any:
+            if quota >= limit:
+                raise IllegalOrderError(
+                    f"Too many adjustment orders submitted for {power}: permitted "
+                    f"{limit}."
+                )
+            if single["type"] == "BUILD":
+                if required_count <= 0:
+                    raise IllegalOrderError(f"{power} is not permitted to build this phase.")
+                location = single.get("location")
+                if not isinstance(location, str):
+                    raise IllegalOrderError(
+                        f"Your build order for {power} is missing a valid 'location'."
+                    )
+                _check_build_location(updated_ownership, player, power, location)
+                unit_type = single.get("unitType")
+                if unit_type not in _UNIT_TO_PYDIP:
+                    raise IllegalOrderError(
+                        f"Your BUILD order for {power} at '{location}' has an invalid "
+                        f"'unitType' ({unit_type!r}); it must be exactly 'ARMY' or 'FLEET'."
+                    )
+                unit = Unit(_UNIT_TO_PYDIP[unit_type], location)
+                AdjustmentCreateCommand(updated_ownership, player, unit)
+            elif single["type"] == "DISBAND":
+                if required_count >= 0:
+                    raise IllegalOrderError(f"{power} is not required to disband this phase.")
+                unit = _find_own_unit(player, power, single["location"])
+                AdjustmentDisbandCommand(player, unit)
+            else:
+                raise IllegalOrderError(f"Unknown adjustment order type: {single['type']}")
+
+        result = _per_order_result(order, functools.partial(check, quota=valid_so_far))
+        results.append(result)
+        if result["error"] is None:
+            valid_so_far += 1
+    return results
 
 
 def _check_build_location(

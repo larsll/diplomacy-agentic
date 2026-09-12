@@ -325,6 +325,11 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             )
             return {"power": power, "orders": orders}
         if attempt == retry_limit:
+            salvaged = _salvage_valid_orders(
+                game_id, power, phase, "ORDERS", orders, "validate_orders_partial", game_state
+            )
+            if salvaged is not None:
+                return salvaged
             return _write_orders_degraded(game_id, power, phase, "ILLEGAL_ORDER", error_detail)
         messages = _tool_result_message(
             tool_calls,
@@ -443,6 +448,17 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
             )
             return {"power": power, "orders": orders}
         if attempt == retry_limit:
+            salvaged = _salvage_valid_orders(
+                game_id,
+                power,
+                phase,
+                "RETREATS",
+                orders,
+                "validate_retreat_orders_partial",
+                game_state,
+            )
+            if salvaged is not None:
+                return salvaged
             return _write_retreats_degraded(game_id, power, phase, "ILLEGAL_ORDER", error_detail)
         messages = _tool_result_message(
             tool_calls,
@@ -461,6 +477,95 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
         )
     # Unreachable: the loop above always returns on or before the final attempt.
     raise AssertionError("retreats_turn_handler loop exited without returning")
+
+
+def _confirm_build_forfeiture(
+    event: dict[str, Any], game_id: str, power: str, phase: str
+) -> dict[str, Any] | None:
+    """Issue #33: make one confirmation ask before silently forfeiting a build quota.
+
+    Returns a normal ``{"power", "orders"}`` result when the agent re-submits a
+    legal non-empty subset of builds on this final confirmation call, or ``None``
+    when the agent confirms the empty list (forfeit) so the caller degrades as it
+    did before. The call is best-effort: a timeout or malformed output simply
+    means the agent does not confirm, and the forfeit proceeds.
+    """
+    retry_reason = (
+        "Are you sure you want to forfeit your build(s)? Re-submit your BUILD "
+        "orders, or submit an empty list to confirm the forfeiture."
+    )
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "text": _render_turn_context(
+                        {
+                            **event,
+                            "phase": "builds",
+                            "retryReason": retry_reason,
+                            "retryErrorType": "ConfirmBuildForfeiture",
+                        }
+                    )
+                }
+            ],
+        }
+    ]
+    try:
+        tool_calls = _invoke_once(
+            harness_arn=event["harnessArn"],
+            game_id=game_id,
+            power=power,
+            model_id=event.get("modelId"),
+            messages=messages,
+            timeout_s=event["config"]["timing"]["modelCallTimeoutSeconds"],
+        )
+    except (AgentTimeoutError, AgentMalformedOutputError):
+        return None
+    submit_orders_call = next((c for c in tool_calls if c["name"] == "submit_orders"), None)
+    if submit_orders_call is None or "orders" not in submit_orders_call["input"]:
+        return None
+    orders = submit_orders_call["input"]["orders"]
+    orders, _ = _recover_missing_build_type(power, orders)
+    orders, _ = _recover_build_unit_type(power, orders)
+    if not orders:
+        return None  # Agent confirms the forfeiture.
+    if _validate_builds_orders(event["gameState"], power, orders) is None:
+        write_frames(
+            game_id,
+            [
+                {
+                    "type": "ORDER_SUBMITTED",
+                    "phase": phase,
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    "payload": {"power": power, "orders": orders},
+                }
+            ],
+        )
+        _send_confirmation(
+            harness_arn=event["harnessArn"],
+            game_id=game_id,
+            power=power,
+            model_id=event.get("modelId"),
+            timeout_s=event["config"]["timing"]["modelCallTimeoutSeconds"],
+            tool_calls=tool_calls,
+            tool_results=_uniform_success_results(
+                tool_calls, submit_orders_call["id"], "Build orders accepted and applied."
+            ),
+        )
+        return {"power": power, "orders": orders}
+    salvaged = _salvage_valid_orders(
+        game_id,
+        power,
+        phase,
+        "BUILDS",
+        orders,
+        "validate_adjustment_orders_partial",
+        event["gameState"],
+    )
+    if salvaged is not None:
+        return salvaged
+    return None
 
 
 def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -555,6 +660,24 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             )
             return {"power": power, "orders": orders}
         if attempt == retry_limit:
+            salvaged = _salvage_valid_orders(
+                game_id,
+                power,
+                phase,
+                "BUILDS",
+                orders,
+                "validate_adjustment_orders_partial",
+                game_state,
+            )
+            if salvaged is not None:
+                return salvaged
+            # Issue #33: before silently forfeiting a non-empty build quota, make one
+            # confirmation ask so the agent can re-submit a legal subset or confirm.
+            required_count = event.get("requiredCount")
+            if isinstance(required_count, int) and required_count > 0:
+                confirmed = _confirm_build_forfeiture(event, game_id, power, phase)
+                if confirmed is not None:
+                    return confirmed
             return _write_builds_degraded(game_id, power, phase, "ILLEGAL_ORDER", error_detail)
         messages = _tool_result_message(
             tool_calls,
@@ -970,6 +1093,90 @@ def _validate_builds_orders(game_state: Mapping[str, Any], power: str, orders: A
         return None
     payload = json.loads(response["Payload"].read())
     return str(payload.get("errorMessage") or "Submitted build orders are illegal.")
+
+
+def _validate_partial(
+    game_state: Mapping[str, Any], power: str, orders: list[Any], action: str
+) -> list[dict[str, Any]]:
+    """Ask the engine to validate each order independently and return per-order outcomes.
+
+    Returns ``[{"order": <order>, "error": <str | None>}]`` (one entry per input order, same
+    order). An engine/Lambda failure is treated as "no salvage possible" by returning an
+    empty list, so the caller falls back to the normal degrade path.
+    """
+    try:
+        response = boto3.client("lambda").invoke(
+            FunctionName=os.environ["ENGINE_FUNCTION_NAME"],
+            Payload=json.dumps(
+                {"action": action, "state": game_state, "power": power, "orders": orders}
+            ).encode("utf-8"),
+        )
+        if response.get("FunctionError"):
+            return []
+        results = json.loads(response["Payload"].read()).get("results")
+        return results if isinstance(results, list) else []
+    except Exception as error:  # noqa: BLE001 - salvage is best-effort; never break the turn
+        _log_event(
+            logging.WARNING,
+            "Partial validation unavailable; falling back to full degrade",
+            power=power,
+            action=action,
+            error=repr(error),
+        )
+        return []
+
+
+def _salvage_valid_orders(
+    game_id: str,
+    power: str,
+    phase: str,
+    stage: str,
+    orders: list[Any],
+    action: str,
+    game_state: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """Split a rejected order sheet into valid/rejected and, if anything survives, return a
+    salvage result (writing a SALVAGED_ORDERS frame) for the caller to adjudicate.
+
+    Returns ``None`` when nothing survives (so the caller keeps its existing degrade) or when
+    partial validation was unavailable. Only invoked on the final illegal-order attempt, after
+    the normal correction retries have already failed to fix the sheet.
+    """
+    results = _validate_partial(game_state, power, orders, action)
+    salvaged = [entry["order"] for entry in results if entry.get("error") is None]
+    rejected = [
+        {"order": entry["order"], "reason": entry.get("error") or "Illegal order."}
+        for entry in results
+        if entry.get("error") is not None
+    ]
+    if not salvaged:
+        return None
+    _log_event(
+        logging.INFO,
+        "Salvaged legal orders from an otherwise-illegal sheet",
+        gameId=game_id,
+        power=power,
+        stage=stage,
+        salvagedCount=len(salvaged),
+        rejectedCount=len(rejected),
+    )
+    write_frames(
+        game_id,
+        [
+            {
+                "type": "SALVAGED_ORDERS",
+                "phase": phase,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "payload": {
+                    "power": power,
+                    "stage": stage,
+                    "salvaged": salvaged,
+                    "rejected": rejected,
+                },
+            }
+        ],
+    )
+    return {"power": power, "orders": salvaged, "rejected": rejected}
 
 
 def _write_orders_degraded(
