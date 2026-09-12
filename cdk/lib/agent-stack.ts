@@ -256,7 +256,15 @@ export class AgentStack extends StageStack {
               },
             },
           })),
-          AllowedTools: ["*"],
+          // ADR 0006: allowedTools in the static Harness definition is the sanctioned home for a
+          // tool allow-list. List each tool explicitly with the @*/ prefix (never bare names, and
+          // never pass allowedTools per-call in InvokeHarness — lib/agents/harness_bridge.py).
+          AllowedTools: [
+            "@*/submit_orders",
+            "@*/send_messages",
+            "@*/end_negotiation",
+            "@*/diary_entry",
+          ],
         },
       });
       harness.addResourceDependency(memory);
@@ -360,7 +368,10 @@ export class AgentStack extends StageStack {
             },
           },
         })),
-        AllowedTools: ["*"],
+        // ADR 0006: the static allowedTools list is the sanctioned home for a tool allow-list.
+        // List each tool explicitly with the @*/ prefix (never bare names, and never per-call in
+        // InvokeHarness — lib/agents/harness_bridge.py).
+        AllowedTools: ["@*/narrate"],
       },
     });
     narratorHarness.addResourceDependency(memory);

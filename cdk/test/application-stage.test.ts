@@ -238,6 +238,12 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (namespace) =
           },
         },
       ]),
+      AllowedTools: [
+        "@*/submit_orders",
+        "@*/send_messages",
+        "@*/end_negotiation",
+        "@*/diary_entry",
+      ],
       SystemPrompt: [
         {
           Text: Match.stringLikeRegexp("Map adjacency:\\nAdriatic Sea:"),
@@ -295,6 +301,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (namespace) =
           },
         },
       ],
+      AllowedTools: ["@*/narrate"],
     });
   });
 });
