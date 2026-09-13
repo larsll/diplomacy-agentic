@@ -32,6 +32,12 @@ _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS = 2
 # near-empty answer (e.g. gemma returning summary="." / plan=":") - rejected and re-asked rather
 # than persisted, so "empty" diaries are not written to the frame log (issue #43 follow-up).
 _MIN_DIARY_SUMMARY_LENGTH = 10
+# A narrator overview/summary shorter than this (after stripping whitespace) is treated as a
+# degenerate near-empty answer (e.g. narrate(overview="", summary=".")) - rejected and re-asked
+# rather than persisted, since narrativeSummary carries forward as the game's running summary and
+# narration is injected into every power's next negotiation-round prompt (issue #52). Lower than
+# _MIN_DIARY_SUMMARY_LENGTH because real narration text is legitimately allowed to be terse.
+_MIN_NARRATION_FIELD_LENGTH = 3
 # Falls back to this when a handler has no config.timing.modelCallTimeoutSeconds to thread
 # through (e.g. the generic lambda_handler path, only exercised directly by tests today) -
 # matches the config default.

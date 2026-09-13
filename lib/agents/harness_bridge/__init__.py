@@ -19,12 +19,15 @@ from .context import _render_turn_context
 from .degrade import (
     _safety_net,
     _write_builds_degraded,
+    _write_diary_degraded,
+    _write_narrator_degraded,
+    _write_negotiation_degraded,
     _write_orders_degraded,
     _write_retreats_degraded,
 )
-from .diary import diary_turn_handler
-from .narrator import narrator_turn_handler
-from .negotiation import negotiation_turn_handler
+from .diary import _diary_turn_handler
+from .narrator import _narrator_turn_handler
+from .negotiation import _negotiation_turn_handler
 from .orders import _orders_turn_handler
 from .recovery import _recover_build_unit_type
 from .retreats import _retreats_turn_handler
@@ -69,6 +72,12 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
 # Public Lambda entry points (referenced by name in cdk/lib/orchestration-stack.ts). Each is the
 # underscore-prefixed core above wrapped in the safety net, so an unexpected error degrades the
 # turn instead of 500-ing and being mislabelled TIMEOUT by the Step Functions States.ALL catch.
+negotiation_turn_handler = _safety_net(_negotiation_turn_handler, _write_negotiation_degraded)
 orders_turn_handler = _safety_net(_orders_turn_handler, _write_orders_degraded)
 retreats_turn_handler = _safety_net(_retreats_turn_handler, _write_retreats_degraded)
 builds_turn_handler = _safety_net(_builds_turn_handler, _write_builds_degraded)
+# narrator_turn_handler has no `power` and its degrade helper takes previousSummary instead.
+narrator_turn_handler = _safety_net(
+    _narrator_turn_handler, _write_narrator_degraded, requires_power=False
+)
+diary_turn_handler = _safety_net(_diary_turn_handler, _write_diary_degraded)

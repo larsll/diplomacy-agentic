@@ -31,6 +31,24 @@ def _agentcore_client(read_timeout_s: int) -> Any:
     )
 
 
+def _extract_prompt_text(messages: list[dict[str, Any]]) -> str:
+    """Pull the plain instruction text out of a request's user-role content blocks.
+
+    `requestMessages` in the "Invoking harness" log already carries this, but buried inside
+    nested content-block JSON (and, for a toolUse/toolResult turn, alongside those blocks) - a
+    flat, human-readable field lets you read "what we actually told the model to do" directly
+    from a CloudWatch Logs Insights result without hand-parsing the raw structure.
+    """
+    texts = [
+        block["text"]
+        for message in messages
+        if message.get("role") == "user"
+        for block in message.get("content", [])
+        if "text" in block
+    ]
+    return "\n---\n".join(texts)
+
+
 def _invoke_once(
     *,
     harness_arn: str,
@@ -55,6 +73,7 @@ def _invoke_once(
         modelId=model_id,
         actorId=invoke_kwargs["actorId"],
         runtimeSessionId=invoke_kwargs["runtimeSessionId"],
+        promptText=_extract_prompt_text(messages),
         requestMessages=messages,
     )
     if model_id:

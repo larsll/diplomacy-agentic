@@ -6,14 +6,14 @@ from typing import Any
 from agents.adapter_types import AgentMalformedOutputError, AgentTimeoutError
 from orchestration.frame_writer import write_frames
 
-from ._common import _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS
+from ._common import _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS, _MIN_NARRATION_FIELD_LENGTH
 from .client import _invoke_once
 from .context import _render_narration_recap, _render_turn_context
 from .degrade import _write_narrator_degraded
 from .messages import _no_tool_use_correction_message, _tool_result_message, _uniform_error_results
 
 
-def narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+def _narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Run the narrator's turn end-to-end: invoke, write a NARRATION frame, persist.
 
     Mirrors the other *_turn_handlers: a timeout is resolved immediately into a DEGRADED_EVENT
@@ -69,6 +69,27 @@ def narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any
             continue
 
         narrate_input = narrate_call["input"]
+        # Reject a degenerate near-empty overview/summary (e.g. "." / "") the same way
+        # diary_turn_handler does - it would otherwise carry forward as the running
+        # narrativeSummary and be injected into every power's next negotiation-round prompt.
+        overview = str(narrate_input.get("overview", "")).strip()
+        summary = str(narrate_input.get("summary", "")).strip()
+        if (
+            len(overview) < _MIN_NARRATION_FIELD_LENGTH
+            or len(summary) < _MIN_NARRATION_FIELD_LENGTH
+        ):
+            detail = (
+                "Your narration was too brief. Call narrate again with a substantive overview "
+                f"and summary (each at least {_MIN_NARRATION_FIELD_LENGTH} characters) of the "
+                "season that just ended."
+            )
+            if attempt == _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS:
+                return _write_narrator_degraded(
+                    game_id, phase, "MALFORMED_OUTPUT", previous_summary, detail
+                )
+            messages = _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail))
+            continue
+
         payload = {
             "overview": narrate_input.get("overview"),
             "countries": narrate_input.get("countries", []),

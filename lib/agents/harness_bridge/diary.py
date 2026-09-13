@@ -13,7 +13,7 @@ from .degrade import _write_diary_degraded
 from .messages import _no_tool_use_correction_message, _tool_result_message, _uniform_error_results
 
 
-def diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+def _diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Run one power's diary turn end-to-end: invoke, write a DIARY_ENTRY frame, persist.
 
     Best-effort like narrator_turn_handler: a timeout degrades immediately to SKIP, while a

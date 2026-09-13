@@ -14,6 +14,8 @@ from ._common import _log_event
 def _safety_net(
     core: Callable[[dict[str, Any], Any], dict[str, Any]],
     degrade: Callable[..., dict[str, Any]],
+    *,
+    requires_power: bool = True,
 ) -> Callable[[dict[str, Any], Any], dict[str, Any]]:
     """Wrap a turn handler so an uncaught exception degrades the turn instead of 500-ing.
 
@@ -23,6 +25,10 @@ def _safety_net(
     re-raised untouched (preserving the SFN ``addRetry`` on throttling and the handler's own
     TIMEOUT degrade), while any other unexpected exception is logged and degraded with a distinct
     ``UNEXPECTED_ERROR`` reason so it is never again mislabelled as a timeout.
+
+    ``narrator_turn_handler`` has no ``power`` (it runs once per season, not per power) and its
+    degrade helper takes ``previousSummary`` instead - set ``requires_power=False`` to call
+    ``degrade(game_id, phase, reason, previous_summary, detail)`` for that shape.
     """
 
     def wrapper(event: dict[str, Any], context: Any) -> dict[str, Any]:
@@ -32,9 +38,9 @@ def _safety_net(
             raise
         except Exception as error:
             game_id = event.get("gameId")
-            power = event.get("power")
             phase = event.get("gameState", {}).get("phase")
-            if None in (game_id, power, phase):
+            power = event.get("power")
+            if game_id is None or phase is None or (requires_power and power is None):
                 # Cannot write a meaningful frame without these - let the existing SFN catch
                 # handle it rather than raising a second, confusing error here.
                 raise
@@ -47,7 +53,10 @@ def _safety_net(
                 error=repr(error),
             )
             detail = f"Unexpected error: {error!r}"
-            return degrade(game_id, power, phase, "UNEXPECTED_ERROR", detail)
+            if requires_power:
+                return degrade(game_id, power, phase, "UNEXPECTED_ERROR", detail)
+            previous_summary = event.get("previousSummary") or ""
+            return degrade(game_id, phase, "UNEXPECTED_ERROR", previous_summary, detail)
 
     return wrapper
 

@@ -1251,6 +1251,26 @@ def test_recover_build_unit_type_leaves_multi_element_lists_untouched() -> None:
     assert warnings == []
 
 
+def test_extract_prompt_text_pulls_user_role_text_for_logging() -> None:
+    """The "Invoking harness" log's flat `promptText` field must surface the actual instruction
+    text sent to the model, so it can be read directly from a log entry without hand-parsing the
+    nested `requestMessages` content-block JSON."""
+    from agents.harness_bridge.client import _extract_prompt_text
+
+    messages = [
+        {"role": "user", "content": [{"text": "It is your winter adjustment phase."}]},
+        {
+            "role": "assistant",
+            "content": [{"toolUse": {"toolUseId": "call-1", "name": "submit_orders", "input": {}}}],
+        },
+        {
+            "role": "user",
+            "content": [{"toolResult": {"toolUseId": "call-1", "status": "error", "content": []}}],
+        },
+    ]
+    assert _extract_prompt_text(messages) == "It is your winter adjustment phase."
+
+
 def test_builds_turn_handler_recovers_build_order_missing_type(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1551,6 +1571,77 @@ def test_narrator_turn_handler_degrades_on_malformed_output(
     assert frame["type"] == "DEGRADED_EVENT"
     assert frame["payload"]["reason"] == "MALFORMED_OUTPUT"
     assert "no tool call" in frame["payload"]["detail"]
+
+
+def test_narrator_turn_handler_rejects_degenerate_output_then_succeeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Issue #52: a degenerate near-empty overview/summary must be re-asked, not persisted as-is,
+    # since narrativeSummary/narration propagate into every subsequent negotiation prompt.
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {"stream": _tool_use_stream("tool-1", "narrate", '{"overview":"","summary":""}')},
+        {
+            "stream": _tool_use_stream(
+                "tool-2",
+                "narrate",
+                '{"overview":"Fleets clash in the Channel.","summary":"Turmoil."}',
+            )
+        },
+    ]
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.narrator.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
+
+    result = narrator_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/narrator",
+            "gameId": "game-123",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "previousSummary": "Peace reigned.",
+            "config": {"timing": {"modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result["narrativeSummary"] == "Turmoil."
+    assert harness_client.invoke_harness.call_count == 2
+    retry_msgs = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
+    tool_result = retry_msgs[1]["content"][0]["toolResult"]
+    assert tool_result["status"] == "error"
+    assert "too brief" in tool_result["content"][0]["text"]
+
+
+def test_narrator_turn_handler_degrades_after_repeated_degenerate_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": _tool_use_stream("tool-1", "narrate", '{"overview":".","summary":"."}')
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.narrator.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
+
+    result = narrator_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/narrator",
+            "gameId": "game-123",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "previousSummary": "Peace reigned.",
+            "config": {"timing": {"modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"narrativeSummary": "Peace reigned.", "narration": ""}
+    assert harness_client.invoke_harness.call_count == 3
+    frame = write_frames_mock.call_args.args[1][0]
+    assert frame["type"] == "DEGRADED_EVENT"
+    assert frame["payload"]["reason"] == "MALFORMED_OUTPUT"
+    assert "too brief" in frame["payload"]["detail"]
 
 
 def test_diary_turn_handler_writes_diary_entry_frame_on_success(
@@ -2107,6 +2198,93 @@ def test_orders_safety_net_reraises_bedrock_throttling_error(
     write_frames_mock.assert_not_called()
 
 
+def test_negotiation_safety_net_degrades_unexpected_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Issue #51: negotiation_turn_handler was previously exported unwrapped by _safety_net, so an
+    # unexpected exception would surface as a misleading TIMEOUT via the SFN States.ALL catch.
+    monkeypatch.setattr(
+        "agents.harness_bridge.negotiation.load_inbox",
+        Mock(side_effect=KeyError("inbox")),
+    )
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.negotiation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
+
+    result = negotiation_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"written": 0, "ready": False}
+    frame = write_frames_mock.call_args.args[1][0]
+    assert frame["type"] == "DEGRADED_EVENT"
+    assert frame["payload"]["reason"] == "UNEXPECTED_ERROR"
+    assert frame["payload"]["fallback"] == "SKIP"
+
+
+def test_narrator_safety_net_degrades_unexpected_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Issue #51: narrator_turn_handler has no `power`, so its safety net must call the
+    # previousSummary-shaped _write_narrator_degraded rather than the standard signature.
+    monkeypatch.setattr(
+        "agents.harness_bridge.narrator._invoke_once",
+        Mock(side_effect=KeyError("narrate")),
+    )
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.narrator.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
+
+    result = narrator_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/narrator",
+            "gameId": "game-123",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "previousSummary": "Peace reigned.",
+            "config": {"timing": {"modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"narrativeSummary": "Peace reigned.", "narration": ""}
+    frame = write_frames_mock.call_args.args[1][0]
+    assert frame["type"] == "DEGRADED_EVENT"
+    assert frame["payload"]["reason"] == "UNEXPECTED_ERROR"
+    assert frame["payload"]["fallback"] == "SKIP"
+    assert frame["payload"]["power"] == "NARRATOR"
+
+
+def test_diary_safety_net_degrades_unexpected_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Issue #51: diary_turn_handler was previously exported unwrapped by _safety_net.
+    monkeypatch.setattr(
+        "agents.harness_bridge.diary._invoke_once",
+        Mock(side_effect=KeyError("diary")),
+    )
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.diary.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
+
+    result = diary_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"written": False}
+    frame = write_frames_mock.call_args.args[1][0]
+    assert frame["type"] == "DEGRADED_EVENT"
+    assert frame["payload"]["reason"] == "UNEXPECTED_ERROR"
+    assert frame["payload"]["fallback"] == "SKIP"
+
+
 # --- issue #34 salvage + issue #33 build-forfeit re-ask -------------------------------------
 
 
@@ -2581,6 +2759,72 @@ def test_builds_reask_confirmed_empty_forfeits(monkeypatch: pytest.MonkeyPatch) 
     assert frames[0]["payload"]["stage"] == "BUILDS"
 
 
+def test_builds_reask_illegal_resubmission_degrades_with_its_own_detail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Issue #53 follow-up: the confirmation re-ask resubmits a DIFFERENT illegal build than the
+    # one that prompted it. The final DEGRADED_EVENT must carry the re-ask's own detail, not the
+    # stale detail/warnings from the pre-confirmation attempt.
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {
+            "stream": _tool_use_stream(
+                "tool-1",
+                "submit_orders",
+                json.dumps({"orders": [{"type": "BUILD", "unitType": "ARMY", "location": "XXX"}]}),
+            )
+        },
+        {
+            "stream": _tool_use_stream(
+                "tool-2",
+                "submit_orders",
+                json.dumps({"orders": [{"type": "BUILD", "unitType": "FLEET", "location": "YYY"}]}),
+            )
+        },
+    ]
+    _patch_boto3(
+        harness_client,
+        _lambda_partial_client(
+            [
+                {"order": _BLD_XXX, "error": _ERR_TERR},
+                {
+                    "order": {"type": "BUILD", "unitType": "FLEET", "location": "YYY"},
+                    "error": "FLEET must be built at a coastal location.",
+                },
+            ]
+        ),
+        monkeypatch,
+    )
+    monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine")
+    monkeypatch.setattr(
+        "agents.harness_bridge.builds._validate_builds_orders",
+        Mock(side_effect=["…first sheet illegal…", "…re-ask sheet also illegal…"]),
+    )
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.builds.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
+
+    result = builds_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "requiredCount": 1,
+            "availableBuildLocations": [{"territory": "PAR", "army": "PAR"}],
+            "gameState": {"map": "standard", "phase": "1901-WINTER-ADJUSTMENT"},
+            "config": {"timing": {"orderRetryLimit": 0, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"power": "FRANCE", "orders": []}
+    frames = write_frames_mock.call_args.args[1]
+    assert frames[0]["type"] == "DEGRADED_EVENT"
+    assert frames[0]["payload"]["reason"] == "ILLEGAL_ORDER"
+    assert frames[0]["payload"]["detail"] == "…re-ask sheet also illegal…"
+
+
 def test_builds_reask_best_effort_on_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     # First sheet is all-illegal and requiredCount > 0, so the handler asks to confirm; that ask
     # times out, so the turn degrades cleanly instead of crashing.
@@ -2778,6 +3022,60 @@ def test_builds_empty_sheet_reask_failure_degrades_instead_of_silent_forfeit(
     frames = write_frames_mock.call_args.args[1]
     assert frames[0]["type"] == "DEGRADED_EVENT"
     assert frames[0]["payload"]["stage"] == "BUILDS"
+
+
+def test_builds_empty_sheet_reask_confirms_forfeit_without_stale_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Issue #53: the original sheet is already legal-and-empty, so the confirmation re-ask fires
+    # from the main loop's `if not orders:` branch (not the final-illegal-attempt salvage path).
+    # The agent confirms the forfeiture by re-submitting an empty list; `_confirm_build_forfeiture`
+    # already resolves that re-ask's own tool use, so the handler must NOT send a second, stale
+    # confirmation replaying the original (superseded) tool_calls.
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {"stream": _tool_use_stream("tool-1", "submit_orders", json.dumps({"orders": []}))},
+        # Confirmation re-ask: the agent confirms the forfeiture with another empty list.
+        {"stream": _tool_use_stream("tool-2", "submit_orders", json.dumps({"orders": []}))},
+        # Resolves that re-ask's own tool use (fire-and-forget from `_send_confirmation`).
+        {"stream": _tool_use_stream("tool-3", "diary_entry", "{}")},
+    ]
+    _patch_boto3(
+        harness_client,
+        _lambda_partial_client([{"order": _BLD_XXX, "error": _ERR_TERR}]),
+        monkeypatch,
+    )
+    monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine")
+    monkeypatch.setattr(
+        "agents.harness_bridge.builds._validate_builds_orders", Mock(return_value=None)
+    )
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.builds.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
+
+    result = builds_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "requiredCount": 1,
+            "availableBuildLocations": [{"territory": "PAR", "army": "PAR"}],
+            "gameState": {"map": "standard", "phase": "1901-WINTER-ADJUSTMENT"},
+            "config": {"timing": {"orderRetryLimit": 0, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"power": "FRANCE", "orders": []}
+    # Three invokes: the empty-sheet attempt, the confirmation re-ask, and that re-ask's own
+    # confirmation (resolved inline by `_confirm_build_forfeiture`) - no fourth, stale
+    # confirmation replaying the original (superseded) tool_calls.
+    assert harness_client.invoke_harness.call_count == 3
+    last_msgs = harness_client.invoke_harness.call_args_list[2].kwargs["messages"]
+    tool_result_text = last_msgs[1]["content"][0]["toolResult"]["content"][0]["text"]
+    assert tool_result_text == "Forfeiture confirmed; no builds submitted."
+    assert any(f["type"] == "ORDER_SUBMITTED" for f in write_frames_mock.call_args.args[1])
 
 
 def test_builds_final_timeout_triggers_reask(monkeypatch: pytest.MonkeyPatch) -> None:

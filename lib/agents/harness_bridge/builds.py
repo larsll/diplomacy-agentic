@@ -27,12 +27,24 @@ class _ForfeitOutcome(enum.Enum):
     """Distinguishes why `_confirm_build_forfeiture` returned no override orders."""
 
     CONFIRMED = "confirmed"  # the agent explicitly re-submitted an empty sheet
-    FAILED = "failed"  # the re-ask itself timed out, was malformed, or had no legal salvage
+
+
+class _ForfeitFailure:
+    """The re-ask itself timed out, was malformed, or had no legal salvage.
+
+    Carries the re-ask's *own* detail/warnings so a caller's final DEGRADED_EVENT reflects what
+    actually happened on this confirmation call, not a stale error from the pre-confirmation
+    attempt that prompted the re-ask in the first place.
+    """
+
+    def __init__(self, detail: str, warnings: list[str] | None = None) -> None:
+        self.detail = detail
+        self.warnings = warnings or []
 
 
 def _maybe_confirm_build_forfeiture(
     event: dict[str, Any], game_id: str, power: str, phase: str
-) -> dict[str, Any] | _ForfeitOutcome | None:
+) -> dict[str, Any] | _ForfeitOutcome | _ForfeitFailure | None:
     """Issue #33: gate the build-forfeit re-ask on a non-empty quota before delegating.
 
     Returns ``None`` (no re-ask) when the quota is zero or unspecified, so a power with
@@ -46,16 +58,17 @@ def _maybe_confirm_build_forfeiture(
 
 def _confirm_build_forfeiture(
     event: dict[str, Any], game_id: str, power: str, phase: str
-) -> dict[str, Any] | _ForfeitOutcome:
+) -> dict[str, Any] | _ForfeitOutcome | _ForfeitFailure:
     """Issue #33: make one confirmation ask before silently forfeiting a build quota.
 
     Returns a normal ``{"power", "orders"}`` result when the agent re-submits a legal
     non-empty subset of builds on this final confirmation call; ``_ForfeitOutcome.CONFIRMED``
     when the agent explicitly re-submits an empty list (that re-ask's own tool use is
-    resolved here before returning); or ``_ForfeitOutcome.FAILED`` when the re-ask itself
-    times out, returns malformed or no ``submit_orders`` output, or replaces the sheet with
-    an all-invalid one. Nothing is explicitly confirmed in the ``FAILED`` case, so callers
-    must not treat it the same as a silent forfeit.
+    resolved here before returning); or a ``_ForfeitFailure`` (carrying this re-ask's own
+    detail/warnings) when the re-ask itself times out, returns malformed or no
+    ``submit_orders`` output, or replaces the sheet with an all-invalid one. Nothing is
+    explicitly confirmed in the ``_ForfeitFailure`` case, so callers must not treat it the
+    same as a silent forfeit.
     """
     retry_reason = (
         "Are you sure you want to forfeit your build(s)? Re-submit your BUILD "
@@ -88,13 +101,16 @@ def _confirm_build_forfeiture(
             timeout_s=event["config"]["timing"]["modelCallTimeoutSeconds"],
         )
     except (AgentTimeoutError, AgentMalformedOutputError):
-        return _ForfeitOutcome.FAILED
+        return _ForfeitFailure("Build forfeiture could not be confirmed; the re-ask failed.")
     submit_orders_call = next((c for c in tool_calls if c["name"] == "submit_orders"), None)
     if submit_orders_call is None or "orders" not in submit_orders_call["input"]:
-        return _ForfeitOutcome.FAILED
+        return _ForfeitFailure(
+            "Build forfeiture could not be confirmed; the re-ask did not call submit_orders."
+        )
     orders = submit_orders_call["input"]["orders"]
-    orders, _ = _recover_missing_build_type(power, orders)
-    orders, _ = _recover_build_unit_type(power, orders)
+    orders, type_warnings = _recover_missing_build_type(power, orders)
+    orders, unit_type_warnings = _recover_build_unit_type(power, orders)
+    order_warnings = type_warnings + unit_type_warnings
     if not orders:
         # Agent explicitly confirms the forfeiture; resolve this re-ask's own tool use.
         _send_confirmation(
@@ -109,7 +125,8 @@ def _confirm_build_forfeiture(
             ),
         )
         return _ForfeitOutcome.CONFIRMED
-    if _validate_builds_orders(event["gameState"], power, orders) is None:
+    error_detail = _validate_builds_orders(event["gameState"], power, orders)
+    if error_detail is None:
         write_frames(
             game_id,
             [
@@ -146,10 +163,11 @@ def _confirm_build_forfeiture(
         timeout_s=event["config"]["timing"]["modelCallTimeoutSeconds"],
         tool_calls=tool_calls,
         submit_orders_tool_id=submit_orders_call["id"],
+        warnings=order_warnings,
     )
     if salvaged is not None:
         return salvaged
-    return _ForfeitOutcome.FAILED
+    return _ForfeitFailure(error_detail, order_warnings)
 
 
 def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -234,18 +252,23 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             # re-confirmation falls through to the silent-forfeit write below; a re-ask
             # that itself fails (timeout/malformed/no-tool/all-invalid) must not be
             # mistaken for an explicit confirmation.
+            forfeiture_already_confirmed = False
             if not orders:
                 confirmed = _maybe_confirm_build_forfeiture(event, game_id, power, phase)
                 if isinstance(confirmed, dict):
                     return confirmed
-                if confirmed is _ForfeitOutcome.FAILED:
+                if isinstance(confirmed, _ForfeitFailure):
                     return _write_builds_degraded(
                         game_id,
                         power,
                         phase,
                         "MALFORMED_OUTPUT",
-                        "Build forfeiture could not be confirmed; the re-ask failed.",
+                        confirmed.detail,
+                        warnings=confirmed.warnings,
                     )
+                # _confirm_build_forfeiture already resolved the re-ask's own toolUse; do not
+                # send a second, stale confirmation replaying the original tool_calls below.
+                forfeiture_already_confirmed = confirmed is _ForfeitOutcome.CONFIRMED
             payload: dict[str, Any] = {"power": power, "orders": orders}
             if order_warnings:
                 payload["warnings"] = order_warnings
@@ -260,17 +283,18 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                     }
                 ],
             )
-            _send_confirmation(
-                harness_arn=event["harnessArn"],
-                game_id=game_id,
-                power=power,
-                model_id=event.get("modelId"),
-                timeout_s=timeout_s,
-                tool_calls=tool_calls,
-                tool_results=_uniform_success_results(
-                    tool_calls, submit_orders_call["id"], "Build orders accepted and applied."
-                ),
-            )
+            if not forfeiture_already_confirmed:
+                _send_confirmation(
+                    harness_arn=event["harnessArn"],
+                    game_id=game_id,
+                    power=power,
+                    model_id=event.get("modelId"),
+                    timeout_s=timeout_s,
+                    tool_calls=tool_calls,
+                    tool_results=_uniform_success_results(
+                        tool_calls, submit_orders_call["id"], "Build orders accepted and applied."
+                    ),
+                )
             return {"power": power, "orders": orders}
         if attempt == retry_limit:
             salvaged = _salvage_valid_orders(
@@ -295,6 +319,18 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             confirmed = _maybe_confirm_build_forfeiture(event, game_id, power, phase)
             if isinstance(confirmed, dict):
                 return confirmed
+            # Issue #53 follow-up: a re-ask's own illegal resubmission must degrade with its own
+            # detail/warnings, not the stale ones from the pre-confirmation attempt that
+            # prompted the re-ask.
+            if isinstance(confirmed, _ForfeitFailure):
+                return _write_builds_degraded(
+                    game_id,
+                    power,
+                    phase,
+                    "ILLEGAL_ORDER",
+                    confirmed.detail,
+                    warnings=confirmed.warnings,
+                )
             return _write_builds_degraded(
                 game_id, power, phase, "ILLEGAL_ORDER", error_detail, warnings=order_warnings
             )
