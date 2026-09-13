@@ -46,6 +46,10 @@ _MAX_TOOL_CORRECTION_ATTEMPTS = 2
 # produce an empty diary or blank narration. 2 retries (3 total attempts) matches the negotiation
 # handler's correction budget and keeps latency bounded for a non-critical phase.
 _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS = 2
+# A diary summary shorter than this (after stripping whitespace) is treated as a degenerate
+# near-empty answer (e.g. gemma returning summary="." / plan=":") - rejected and re-asked rather
+# than persisted, so "empty" diaries are not written to the frame log (issue #43 follow-up).
+_MIN_DIARY_SUMMARY_LENGTH = 10
 # Falls back to this when a handler has no config.timing.modelCallTimeoutSeconds to thread
 # through (e.g. the generic lambda_handler path, only exercised directly by tests today) -
 # matches the config default.
@@ -870,9 +874,9 @@ def diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Run one power's diary turn end-to-end: invoke, write a DIARY_ENTRY frame, persist.
 
     Best-effort like narrator_turn_handler: a timeout degrades immediately to SKIP, while a
-    malformed reply or a missing diary_entry call is re-asked up to
-    _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS times before degrading. A missed diary entry never
-    blocks the game.
+    malformed reply, a missing diary_entry call, or a degenerate near-empty summary (shorter
+    than _MIN_DIARY_SUMMARY_LENGTH) is re-asked up to _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS times
+    before degrading. A missed diary entry never blocks the game.
     """
     game_id = event["gameId"]
     power = event["power"]
@@ -907,6 +911,21 @@ def diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             detail = (
                 "You did not call diary_entry this turn. Call diary_entry with a brief "
                 "summary of what happened this turn and your plan for the next turn."
+            )
+            if attempt == _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS:
+                return _write_diary_degraded(game_id, power, phase, "MALFORMED_OUTPUT", detail)
+            messages = _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail))
+            continue
+
+        # Reject a degenerate near-empty summary (e.g. "." / ":") so it is not persisted as an
+        # "empty" diary - the model is re-asked to produce a real sentence.
+        summary = str(diary_call["input"].get("summary", "")).strip()
+        if len(summary) < _MIN_DIARY_SUMMARY_LENGTH:
+            detail = (
+                f"Your diary summary was too brief ({len(summary)} characters). Call "
+                "diary_entry again with a summary of at least "
+                f"{_MIN_DIARY_SUMMARY_LENGTH} characters: what happened this turn and your "
+                "plan for the next turn."
             )
             if attempt == _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS:
                 return _write_diary_degraded(game_id, power, phase, "MALFORMED_OUTPUT", detail)

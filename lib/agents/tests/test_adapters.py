@@ -1655,6 +1655,83 @@ def test_diary_turn_handler_degrades_on_malformed_output(
     assert "no tool call" in frame["payload"]["detail"]
 
 
+def test_diary_turn_handler_rejects_degenerate_summary_then_succeeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {
+            "stream": _tool_use_stream(
+                "tool-1", "diary_entry", '{"summary":".","plan":"."}'
+            )
+        },
+        {
+            "stream": _tool_use_stream(
+                "tool-2",
+                "diary_entry",
+                '{"summary":"Held the line all spring.","plan":"Push east next turn."}',
+            )
+        },
+    ]
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = diary_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"written": True}
+    assert harness_client.invoke_harness.call_count == 2
+    retry_messages = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
+    tool_result = retry_messages[1]["content"][0]["toolResult"]
+    assert tool_result["status"] == "error"
+    assert "too brief" in tool_result["content"][0]["text"]
+    assert "diary_entry" in tool_result["content"][0]["text"]
+    (frame,) = write_frames_mock.call_args.args[1]
+    assert frame["type"] == "DIARY_ENTRY"
+    assert frame["payload"]["summary"] == "Held the line all spring."
+    assert frame["payload"]["plan"] == "Push east next turn."
+
+
+def test_diary_turn_handler_degrades_after_repeated_degenerate_summaries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": _tool_use_stream("tool-1", "diary_entry", '{"summary":".","plan":"."}')
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = diary_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"written": False}
+    assert harness_client.invoke_harness.call_count == 3
+    frame = write_frames_mock.call_args.args[1][0]
+    assert frame["type"] == "DEGRADED_EVENT"
+    assert frame["payload"]["reason"] == "MALFORMED_OUTPUT"
+    assert "too brief" in frame["payload"]["detail"]
+    assert frame["payload"]["fallback"] == "SKIP"
+
+
 def test_orders_turn_handler_replays_last_toolUse_turn_on_illegal_order_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
