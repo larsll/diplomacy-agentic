@@ -1251,6 +1251,26 @@ def test_recover_build_unit_type_leaves_multi_element_lists_untouched() -> None:
     assert warnings == []
 
 
+def test_extract_prompt_text_pulls_user_role_text_for_logging() -> None:
+    """The "Invoking harness" log's flat `promptText` field must surface the actual instruction
+    text sent to the model, so it can be read directly from a log entry without hand-parsing the
+    nested `requestMessages` content-block JSON."""
+    from agents.harness_bridge.client import _extract_prompt_text
+
+    messages = [
+        {"role": "user", "content": [{"text": "It is your winter adjustment phase."}]},
+        {
+            "role": "assistant",
+            "content": [{"toolUse": {"toolUseId": "call-1", "name": "submit_orders", "input": {}}}],
+        },
+        {
+            "role": "user",
+            "content": [{"toolResult": {"toolUseId": "call-1", "status": "error", "content": []}}],
+        },
+    ]
+    assert _extract_prompt_text(messages) == "It is your winter adjustment phase."
+
+
 def test_builds_turn_handler_recovers_build_order_missing_type(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2737,6 +2757,72 @@ def test_builds_reask_confirmed_empty_forfeits(monkeypatch: pytest.MonkeyPatch) 
     assert frames[0]["type"] == "DEGRADED_EVENT"
     assert frames[0]["payload"]["reason"] == "ILLEGAL_ORDER"
     assert frames[0]["payload"]["stage"] == "BUILDS"
+
+
+def test_builds_reask_illegal_resubmission_degrades_with_its_own_detail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Issue #53 follow-up: the confirmation re-ask resubmits a DIFFERENT illegal build than the
+    # one that prompted it. The final DEGRADED_EVENT must carry the re-ask's own detail, not the
+    # stale detail/warnings from the pre-confirmation attempt.
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {
+            "stream": _tool_use_stream(
+                "tool-1",
+                "submit_orders",
+                json.dumps({"orders": [{"type": "BUILD", "unitType": "ARMY", "location": "XXX"}]}),
+            )
+        },
+        {
+            "stream": _tool_use_stream(
+                "tool-2",
+                "submit_orders",
+                json.dumps({"orders": [{"type": "BUILD", "unitType": "FLEET", "location": "YYY"}]}),
+            )
+        },
+    ]
+    _patch_boto3(
+        harness_client,
+        _lambda_partial_client(
+            [
+                {"order": _BLD_XXX, "error": _ERR_TERR},
+                {
+                    "order": {"type": "BUILD", "unitType": "FLEET", "location": "YYY"},
+                    "error": "FLEET must be built at a coastal location.",
+                },
+            ]
+        ),
+        monkeypatch,
+    )
+    monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine")
+    monkeypatch.setattr(
+        "agents.harness_bridge.builds._validate_builds_orders",
+        Mock(side_effect=["…first sheet illegal…", "…re-ask sheet also illegal…"]),
+    )
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.builds.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
+
+    result = builds_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "requiredCount": 1,
+            "availableBuildLocations": [{"territory": "PAR", "army": "PAR"}],
+            "gameState": {"map": "standard", "phase": "1901-WINTER-ADJUSTMENT"},
+            "config": {"timing": {"orderRetryLimit": 0, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"power": "FRANCE", "orders": []}
+    frames = write_frames_mock.call_args.args[1]
+    assert frames[0]["type"] == "DEGRADED_EVENT"
+    assert frames[0]["payload"]["reason"] == "ILLEGAL_ORDER"
+    assert frames[0]["payload"]["detail"] == "…re-ask sheet also illegal…"
 
 
 def test_builds_reask_best_effort_on_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
