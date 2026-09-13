@@ -1021,6 +1021,56 @@ def test_orders_turn_handler_sends_success_toolresult_confirmation(
     assert tool_result["content"][0]["text"] == "Orders accepted and applied."
 
 
+def test_orders_turn_survives_confirmation_call_client_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Regression: the confirmation call (second invoke) raising a ClientError - e.g. the
+    # harness's streaming "maximum token limit" EventStreamError - must not degrade the turn,
+    # because the orders were already validated and persisted before it ran. (Game
+    # 0a477edd, GERMANY nova-pro: valid orders were clobbered by a HOLD fallback for exactly
+    # this reason.)
+    def _confirmation_failure(*_args: Any, **_kwargs: Any) -> None:
+        raise ClientError(
+            {"Error": {"Code": "runtimeClientError", "Message": "maximum token limit"}},
+            "InvokeHarness",
+        )
+
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {
+            "stream": _tool_use_stream(
+                "tool-1", "submit_orders", '{"orders":[{"type":"HOLD","location":"Berlin"}]}'
+            )
+        },
+        _confirmation_failure,
+    ]
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    monkeypatch.setattr("agents.harness_bridge._validate_orders", Mock(return_value=None))
+    write_frames = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames)
+
+    result = orders_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/germany",
+            "gameId": "game-123",
+            "power": "GERMANY",
+            "gameState": {"map": "standard", "phase": "1901-FALL-MOVEMENT"},
+            "config": {"timing": {"orderRetryLimit": 2, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"power": "GERMANY", "orders": [{"type": "HOLD", "location": "Berlin"}]}
+    # The valid ORDER_SUBMITTED frame was written and NOT followed by a degraded fallback.
+    frames = [
+        call.args[1][0]
+        for call in write_frames.call_args_list
+        if len(call.args) > 1
+    ]
+    assert any(f["type"] == "ORDER_SUBMITTED" for f in frames)
+    assert not any(f["type"] == "DEGRADED_EVENT" for f in frames)
+
+
 def test_retreats_turn_handler_sends_success_toolresult_confirmation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

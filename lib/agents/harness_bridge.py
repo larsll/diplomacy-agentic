@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import enum
 import json
 import logging
@@ -936,7 +935,7 @@ def _send_confirmation(
     malformed reply here is not fatal to the caller - it would only leave the model's own
     session memory of "did this succeed?" incomplete for its next turn.
     """
-    with contextlib.suppress(AgentTimeoutError, AgentMalformedOutputError):
+    try:
         _invoke_once(
             harness_arn=harness_arn,
             game_id=game_id,
@@ -944,6 +943,18 @@ def _send_confirmation(
             model_id=model_id,
             messages=_tool_result_message(tool_calls, tool_results),
             timeout_s=timeout_s,
+        )
+    except (AgentTimeoutError, AgentMalformedOutputError, ClientError) as error:
+        # Any failure here (including the harness's streaming "maximum token limit"
+        # EventStreamError/ClientError) must never propagate: the caller has already
+        # written this turn's frames, so a confirmation-call failure degrading the turn
+        # would clobber work that was already valid and persisted.
+        _log_event(
+            logging.WARNING,
+            "Confirmation call failed (ignored; turn already persisted)",
+            gameId=game_id,
+            power=power,
+            error=repr(error),
         )
 
 
