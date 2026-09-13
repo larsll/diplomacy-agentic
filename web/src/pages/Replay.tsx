@@ -683,6 +683,11 @@ function FrameLine({ frame }: { frame: Frame }) {
       return (
         <Box color="text-body-secondary">
           <PowerBadge power={str(payload, "power")} /> {str(payload, "summary")}
+          {str(payload, "plan") ? (
+            <Box color="text-body-secondary" fontSize="body-s">
+              Plan: {str(payload, "plan")}
+            </Box>
+          ) : null}
         </Box>
       );
     case "ELIMINATION":
