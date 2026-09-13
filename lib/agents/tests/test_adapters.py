@@ -125,7 +125,7 @@ def test_harness_bridge_passes_thinking_config_when_model_id_given(
             "additionalParams": {
                 "additionalModelRequestFields": {
                     "thinking": {"type": "adaptive"},
-                    "output_config": {"effort": "low"},
+                    "output_config": {"effort": "medium"},
                 },
             },
         }
@@ -211,7 +211,7 @@ def test_harness_bridge_passes_flat_reasoning_for_responses_format_model(
         "bedrockModelConfig": {
             "modelId": "google.gemma-4-31b",
             "apiFormat": "responses",
-            "additionalParams": {"reasoning": {"effort": "high"}},
+            "additionalParams": {"reasoning": {"effort": "medium"}},
         }
     }
 
