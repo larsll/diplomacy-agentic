@@ -5,7 +5,8 @@ from typing import Any
 
 from pydip.player.command.command import HoldCommand
 from pydip.player.unit import Unit
-from pydip.turn import resolve_turn
+from pydip.turn.command_map import CommandMap
+from pydip.turn.resolve import _init_resolution, _resolve, compute_retreats
 
 from ._shared import _normalize_orders_by_power, _per_order_result
 from ._types import _POWER_FROM_PYDIP, IllegalOrderError
@@ -109,7 +110,9 @@ def adjudicate_movement(
         for unit in player.units:
             commands_by_unit.setdefault(unit, HoldCommand(player, unit))
 
-    retreat_map = resolve_turn(game_map, list(commands_by_unit.values()))
+    retreat_map, resolutions = _resolve_turn_with_resolutions(
+        game_map, list(commands_by_unit.values())
+    )
     active_units: dict[str, set[Unit]] = {player.name: set() for player in players.values()}
     dislodged: list[dict[str, Any]] = []
     for player_name, unit_results in retreat_map.items():
@@ -133,12 +136,29 @@ def adjudicate_movement(
         "units": serialized_units,
         "dislodged": sorted_dislodged,
         "orderOutcomes": _movement_order_outcomes(
-            state, orders_by_power, serialized_units, sorted_dislodged
+            state, orders_by_power, serialized_units, sorted_dislodged, resolutions
         ),
     }
     if new_phase.endswith("WINTER-ADJUSTMENT"):
         result["supplyCenters"] = _recompute_supply_centers(state, active_units)
     return result
+
+
+def _resolve_turn_with_resolutions(
+    game_map: Any, commands: Sequence[Any]
+) -> tuple[dict[str, dict[Unit, Any]], dict[str, bool]]:
+    """Resolve a turn like ``pydip.turn.resolve_turn``, but also return each command's raw
+    success/failure keyed by unit position - ``resolve_turn`` computes this internally but
+    only returns the derived retreat map, discarding whether a SUPPORT held or a
+    CONVOY_TRANSPORT got through, which movement outcomes need to report to models.
+    """
+    command_map = CommandMap(game_map, commands)
+    _init_resolution()
+    resolutions = {
+        command.unit.position: _resolve(game_map, command_map, command) for command in commands
+    }
+    retreat_map = compute_retreats(game_map, command_map, commands, resolutions)
+    return retreat_map, resolutions
 
 
 def _order_outcome_text(
@@ -147,6 +167,7 @@ def _order_outcome_text(
     prev_units: set[tuple[str, str, str]],
     new_units: set[tuple[str, str, str]],
     dislodged: Mapping[tuple[str, str], Mapping[str, Any]],
+    resolutions: Mapping[str, bool],
 ) -> str:
     """Describe whether one submitted movement-phase order succeeded, bounced, or was dislodged."""
     location = order["location"]
@@ -174,6 +195,10 @@ def _order_outcome_text(
         options = detail["retreatOptions"]
         retreat_text = ", ".join(options) if options else "none - must disband"
         return f"dislodged (retreat to: {retreat_text})"
+    if order["type"] == "SUPPORT":
+        return "support given" if resolutions[location] else "support cut"
+    if order["type"] == "CONVOY_TRANSPORT":
+        return "convoy succeeded" if resolutions[location] else "convoy disrupted"
     return "held"
 
 
@@ -182,6 +207,7 @@ def _movement_order_outcomes(
     orders_by_power: Mapping[str, Iterable[Mapping[str, Any]]],
     new_units: Sequence[Mapping[str, Any]],
     dislodged: Sequence[Mapping[str, Any]],
+    resolutions: Mapping[str, bool],
 ) -> list[dict[str, Any]]:
     """Summarize every submitted movement-phase order's outcome, for models and the replay UI."""
     prev_units = {(u["power"], u["type"], u["location"]) for u in state["units"]}
@@ -192,7 +218,7 @@ def _movement_order_outcomes(
             **order,
             "power": power,
             "result": _order_outcome_text(
-                power, order, prev_units, new_unit_keys, dislodged_by_key
+                power, order, prev_units, new_unit_keys, dislodged_by_key, resolutions
             ),
         }
         for power, orders in orders_by_power.items()
