@@ -8,10 +8,18 @@ import uuid
 import boto3
 
 parser = argparse.ArgumentParser(description="Smoke test a Bedrock AgentCore Harness invocation.")
-parser.add_argument("--thinking", action="store_true", help="Enable Claude thinking request fields.")
+parser.add_argument(
+    "--thinking", action="store_true", help="Enable Claude thinking request fields."
+)
 parser.add_argument("--model", default=os.environ.get("MODEL_ID"), help="Bedrock model ID to test.")
-parser.add_argument("--harness-arn", default=os.environ.get("HARNESS_ARN"), help="Harness ARN to invoke.")
-parser.add_argument("--session-id", default=os.environ.get("BEDROCK_RUNTIME_SESSION_ID"), help="Runtime session ID to reuse.")
+parser.add_argument(
+    "--harness-arn", default=os.environ.get("HARNESS_ARN"), help="Harness ARN to invoke."
+)
+parser.add_argument(
+    "--session-id",
+    default=os.environ.get("BEDROCK_RUNTIME_SESSION_ID"),
+    help="Runtime session ID to reuse.",
+)
 args = parser.parse_args()
 
 HARNESS_ARN = args.harness_arn or os.environ.get(
@@ -40,12 +48,17 @@ if ENABLE_THINKING:
     # "responses"-format models (Gemma, GPT-OSS, Nemotron, Mistral) take additionalParams fields
     # directly; converse-style models (Claude, GLM) nest them under additionalModelRequestFields.
     nest_under_additional_model_request_fields = True
+    additional_params: dict[str, object] | None = None
     if MODEL_ID.startswith("global.anthropic.claude") or MODEL_ID.startswith("eu.anthropic.claude"):
         additional_params = {
             "thinking": {"type": "adaptive"},
             "output_config": {"effort": "low"},
         }
-    elif MODEL_ID.startswith("zai.glm") or MODEL_ID.startswith("minimax.minimax") or MODEL_ID.startswith("qwen.qwen3"):
+    elif (
+        MODEL_ID.startswith("zai.glm")
+        or MODEL_ID.startswith("minimax.minimax")
+        or MODEL_ID.startswith("qwen.qwen3")
+    ):
         # Z.AI's native chat-completions schema, not Claude's; see docs.z.ai/guides/llm/glm-4.6.
         additional_params = {"thinking": {"type": "enabled"}}
         api_format = "converse_stream"  # per lib/config/model-catalog.json's entry for this model
@@ -55,7 +68,9 @@ if ENABLE_THINKING:
         nest_under_additional_model_request_fields = False
     else:
         additional_params = None
-        print(f"No known thinking configuration for model {MODEL_ID}; sending default request shape.")
+        print(
+            f"No known thinking configuration for model {MODEL_ID}; sending default request shape."
+        )
 
     if additional_params:
         bedrock_model_config = {
