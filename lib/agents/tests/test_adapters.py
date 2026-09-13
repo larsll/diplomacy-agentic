@@ -667,8 +667,9 @@ def test_negotiation_turn_handler_replays_last_toolUse_turn_on_correction_retry(
         {"stream": _tool_use_stream("tool-3", "end_negotiation", "{}")},
     ]
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
-    monkeypatch.setattr("agents.harness_bridge.load_inbox", Mock(return_value=[]))
-    monkeypatch.setattr("agents.harness_bridge.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.negotiation.load_inbox", Mock(return_value=[]))
+    monkeypatch.setattr("agents.harness_bridge.negotiation.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", Mock())
 
     result = negotiation_turn_handler(
         {
@@ -715,9 +716,10 @@ def test_negotiation_turn_handler_treats_submit_orders_as_readiness_with_error_r
         {"stream": _tool_use_stream("tool-2", "end_negotiation", "{}")},
     ]
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
-    monkeypatch.setattr("agents.harness_bridge.load_inbox", Mock(return_value=[]))
+    monkeypatch.setattr("agents.harness_bridge.negotiation.load_inbox", Mock(return_value=[]))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.negotiation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = negotiation_turn_handler(
         {
@@ -754,9 +756,11 @@ def test_orders_turn_handler_writes_order_submitted_frame_on_success(
         )
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
-    monkeypatch.setattr("agents.harness_bridge._validate_orders", Mock(return_value=None))
+    monkeypatch.setattr("agents.harness_bridge.orders._validate_orders", Mock(return_value=None))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = orders_turn_handler(
         {
@@ -786,9 +790,11 @@ def test_orders_turn_handler_recovers_move_destination_from_to_field(
         )
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
-    monkeypatch.setattr("agents.harness_bridge._validate_orders", Mock(return_value=None))
+    monkeypatch.setattr("agents.harness_bridge.orders._validate_orders", Mock(return_value=None))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = orders_turn_handler(
         {
@@ -824,9 +830,11 @@ def test_orders_turn_handler_recovers_move_destination_from_target_field(
         )
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
-    monkeypatch.setattr("agents.harness_bridge._validate_orders", Mock(return_value=None))
+    monkeypatch.setattr("agents.harness_bridge.orders._validate_orders", Mock(return_value=None))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = orders_turn_handler(
         {
@@ -865,9 +873,11 @@ def test_orders_turn_handler_recovers_move_destination_from_corrupted_key(
         )
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
-    monkeypatch.setattr("agents.harness_bridge._validate_orders", Mock(return_value=None))
+    monkeypatch.setattr("agents.harness_bridge.orders._validate_orders", Mock(return_value=None))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = orders_turn_handler(
         {
@@ -924,10 +934,12 @@ def test_orders_turn_handler_retries_move_with_no_recoverable_destination(
     ]
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     monkeypatch.setattr(
-        "agents.harness_bridge._validate_orders",
+        "agents.harness_bridge.orders._validate_orders",
         Mock(side_effect=["PAR's MOVE order has no destination.", None]),
     )
-    monkeypatch.setattr("agents.harness_bridge.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", Mock())
 
     result = orders_turn_handler(
         {
@@ -967,7 +979,9 @@ def test_orders_turn_handler_degrades_with_model_text_when_no_tool_use(
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = orders_turn_handler(
         {
@@ -999,8 +1013,10 @@ def test_orders_turn_handler_sends_success_toolresult_confirmation(
         {"stream": _tool_use_stream("tool-2", "diary_entry", "{}")},
     ]
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
-    monkeypatch.setattr("agents.harness_bridge._validate_orders", Mock(return_value=None))
-    monkeypatch.setattr("agents.harness_bridge.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.orders._validate_orders", Mock(return_value=None))
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", Mock())
 
     result = orders_turn_handler(
         {
@@ -1046,9 +1062,11 @@ def test_orders_turn_survives_confirmation_call_client_error(
         _confirmation_failure,
     ]
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
-    monkeypatch.setattr("agents.harness_bridge._validate_orders", Mock(return_value=None))
+    monkeypatch.setattr("agents.harness_bridge.orders._validate_orders", Mock(return_value=None))
     write_frames = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames)
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", write_frames)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames)
 
     result = orders_turn_handler(
         {
@@ -1063,11 +1081,7 @@ def test_orders_turn_survives_confirmation_call_client_error(
 
     assert result == {"power": "GERMANY", "orders": [{"type": "HOLD", "location": "Berlin"}]}
     # The valid ORDER_SUBMITTED frame was written and NOT followed by a degraded fallback.
-    frames = [
-        call.args[1][0]
-        for call in write_frames.call_args_list
-        if len(call.args) > 1
-    ]
+    frames = [call.args[1][0] for call in write_frames.call_args_list if len(call.args) > 1]
     assert any(f["type"] == "ORDER_SUBMITTED" for f in frames)
     assert not any(f["type"] == "DEGRADED_EVENT" for f in frames)
 
@@ -1085,8 +1099,13 @@ def test_retreats_turn_handler_sends_success_toolresult_confirmation(
         {"stream": _tool_use_stream("tool-2", "diary_entry", "{}")},
     ]
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
-    monkeypatch.setattr("agents.harness_bridge._validate_retreat_orders", Mock(return_value=None))
-    monkeypatch.setattr("agents.harness_bridge.write_frames", Mock())
+    monkeypatch.setattr(
+        "agents.harness_bridge.retreats._validate_retreat_orders",
+        Mock(return_value=None),
+    )
+    monkeypatch.setattr("agents.harness_bridge.retreats.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", Mock())
 
     result = retreats_turn_handler(
         {
@@ -1123,8 +1142,13 @@ def test_builds_turn_handler_sends_success_toolresult_confirmation(
         {"stream": _tool_use_stream("tool-2", "diary_entry", "{}")},
     ]
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
-    monkeypatch.setattr("agents.harness_bridge._validate_builds_orders", Mock(return_value=None))
-    monkeypatch.setattr("agents.harness_bridge.write_frames", Mock())
+    monkeypatch.setattr(
+        "agents.harness_bridge.builds._validate_builds_orders",
+        Mock(return_value=None),
+    )
+    monkeypatch.setattr("agents.harness_bridge.builds.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", Mock())
 
     result = builds_turn_handler(
         {
@@ -1169,9 +1193,14 @@ def test_builds_turn_handler_recovers_unit_type_from_corrupted_key(
         {"stream": _tool_use_stream("tool-2", "diary_entry", "{}")},
     ]
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
-    monkeypatch.setattr("agents.harness_bridge._validate_builds_orders", Mock(return_value=None))
+    monkeypatch.setattr(
+        "agents.harness_bridge.builds._validate_builds_orders",
+        Mock(return_value=None),
+    )
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.builds.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = builds_turn_handler(
         {
@@ -1240,9 +1269,14 @@ def test_builds_turn_handler_recovers_build_order_missing_type(
         {"stream": _tool_use_stream("tool-2", "diary_entry", "{}")},
     ]
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
-    monkeypatch.setattr("agents.harness_bridge._validate_builds_orders", Mock(return_value=None))
+    monkeypatch.setattr(
+        "agents.harness_bridge.builds._validate_builds_orders",
+        Mock(return_value=None),
+    )
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.builds.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = builds_turn_handler(
         {
@@ -1287,9 +1321,14 @@ def test_builds_turn_handler_retries_when_model_writes_tool_call_as_text(
         {"stream": _tool_use_stream("tool-2", "diary_entry", "{}")},
     ]
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
-    monkeypatch.setattr("agents.harness_bridge._validate_builds_orders", Mock(return_value=None))
+    monkeypatch.setattr(
+        "agents.harness_bridge.builds._validate_builds_orders",
+        Mock(return_value=None),
+    )
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.builds.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = builds_turn_handler(
         {
@@ -1344,7 +1383,8 @@ def test_narrator_turn_handler_writes_narration_frame_on_success(
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.narrator.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = narrator_turn_handler(
         {
@@ -1365,9 +1405,7 @@ def test_narrator_turn_handler_writes_narration_frame_on_success(
     frame = write_frames_mock.call_args.args[1][0]
     assert frame["type"] == "NARRATION"
     assert frame["payload"]["overview"] == "Fleets clash in the Channel."
-    assert frame["payload"]["countries"] == [
-        {"power": "FRANCE", "note": "Bold push into Belgium."}
-    ]
+    assert frame["payload"]["countries"] == [{"power": "FRANCE", "note": "Bold push into Belgium."}]
     assert frame["payload"]["opportunities"] == ["Grab the Channel supply centers"]
     assert frame["payload"]["summary"] == "Turmoil."
 
@@ -1381,7 +1419,8 @@ def test_narrator_turn_handler_degrades_to_skip_after_missing_narrate_call(
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.narrator.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = narrator_turn_handler(
         {
@@ -1424,7 +1463,8 @@ def test_narrator_turn_handler_retries_then_succeeds(monkeypatch: pytest.MonkeyP
     ]
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.narrator.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = narrator_turn_handler(
         {
@@ -1456,7 +1496,8 @@ def test_narrator_turn_handler_degrades_on_timeout(monkeypatch: pytest.MonkeyPat
     )
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.narrator.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = narrator_turn_handler(
         {
@@ -1490,7 +1531,8 @@ def test_narrator_turn_handler_degrades_on_malformed_output(
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.narrator.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = narrator_turn_handler(
         {
@@ -1522,7 +1564,8 @@ def test_diary_turn_handler_writes_diary_entry_frame_on_success(
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.diary.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = diary_turn_handler(
         {
@@ -1554,7 +1597,8 @@ def test_diary_turn_handler_degrades_to_skip_after_missing_diary_entry_call(
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.diary.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = diary_turn_handler(
         {
@@ -1595,7 +1639,8 @@ def test_diary_turn_handler_retries_then_succeeds(monkeypatch: pytest.MonkeyPatc
     ]
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.diary.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = diary_turn_handler(
         {
@@ -1627,7 +1672,8 @@ def test_diary_turn_handler_degrades_on_timeout(monkeypatch: pytest.MonkeyPatch)
     )
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.diary.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = diary_turn_handler(
         {
@@ -1660,7 +1706,8 @@ def test_diary_turn_handler_degrades_on_malformed_output(
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.diary.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = diary_turn_handler(
         {
@@ -1685,11 +1732,7 @@ def test_diary_turn_handler_rejects_degenerate_summary_then_succeeds(
 ) -> None:
     harness_client = Mock()
     harness_client.invoke_harness.side_effect = [
-        {
-            "stream": _tool_use_stream(
-                "tool-1", "diary_entry", '{"summary":".","plan":"."}'
-            )
-        },
+        {"stream": _tool_use_stream("tool-1", "diary_entry", '{"summary":".","plan":"."}')},
         {
             "stream": _tool_use_stream(
                 "tool-2",
@@ -1700,7 +1743,8 @@ def test_diary_turn_handler_rejects_degenerate_summary_then_succeeds(
     ]
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.diary.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = diary_turn_handler(
         {
@@ -1735,7 +1779,8 @@ def test_diary_turn_handler_degrades_after_repeated_degenerate_summaries(
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.diary.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = diary_turn_handler(
         {
@@ -1782,10 +1827,12 @@ def test_orders_turn_handler_replays_last_toolUse_turn_on_illegal_order_retry(
     ]
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     monkeypatch.setattr(
-        "agents.harness_bridge._validate_orders",
+        "agents.harness_bridge.orders._validate_orders",
         Mock(side_effect=["PAR cannot move to MAR: not adjacent.", None]),
     )
-    monkeypatch.setattr("agents.harness_bridge.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", Mock())
 
     result = orders_turn_handler(
         {
@@ -1834,7 +1881,9 @@ def test_orders_turn_handler_degrades_to_hold_after_missing_submit_orders(
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = orders_turn_handler(
         {
@@ -1872,7 +1921,9 @@ def test_orders_turn_handler_degrades_when_orders_key_missing(
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = orders_turn_handler(
         {
@@ -1906,9 +1957,11 @@ def test_orders_turn_handler_corrects_then_succeeds_when_orders_key_missing(
         },
     ]
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
-    monkeypatch.setattr("agents.harness_bridge._validate_orders", Mock(return_value=None))
-    monkeypatch.setattr("agents.harness_bridge._send_confirmation", Mock())
-    monkeypatch.setattr("agents.harness_bridge.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.orders._validate_orders", Mock(return_value=None))
+    monkeypatch.setattr("agents.harness_bridge.orders._send_confirmation", Mock())
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", Mock())
 
     result = orders_turn_handler(
         {
@@ -1938,7 +1991,9 @@ def test_retreats_turn_handler_degrades_when_orders_key_missing(
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.retreats.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = retreats_turn_handler(
         {
@@ -1967,7 +2022,9 @@ def test_builds_turn_handler_degrades_when_orders_key_missing(
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.builds.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = builds_turn_handler(
         {
@@ -1994,11 +2051,13 @@ def test_orders_safety_net_degrades_unexpected_error(monkeypatch: pytest.MonkeyP
     # Simulate an unexpected exception escaping the core handler (e.g. a stray KeyError from some
     # future code path). The safety net must degrade with a distinct reason, not TIMEOUT.
     monkeypatch.setattr(
-        "agents.harness_bridge._invoke_once",
+        "agents.harness_bridge.orders._invoke_once",
         Mock(side_effect=KeyError("orders")),
     )
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = orders_turn_handler(
         {
@@ -2025,11 +2084,13 @@ def test_orders_safety_net_reraises_bedrock_throttling_error(
     # BedrockThrottlingError must propagate to Step Functions so the addRetry policy can kick in -
     # the safety net must NOT swallow it into a degraded frame.
     monkeypatch.setattr(
-        "agents.harness_bridge._invoke_once",
+        "agents.harness_bridge.orders._invoke_once",
         Mock(side_effect=BedrockThrottlingError("ThrottlingException")),
     )
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     with pytest.raises(BedrockThrottlingError):
         orders_turn_handler(
@@ -2099,10 +2160,12 @@ def test_orders_turn_handler_salvages_valid_subset_on_final_attempt(
     )
     monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine")
     monkeypatch.setattr(
-        "agents.harness_bridge._validate_orders", Mock(return_value="…one order is illegal…")
+        "agents.harness_bridge.orders._validate_orders", Mock(return_value="…one order is illegal…")
     )
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = orders_turn_handler(
         {
@@ -2145,9 +2208,14 @@ def test_orders_turn_handler_degrades_when_nothing_salvageable(
         monkeypatch,
     )
     monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine")
-    monkeypatch.setattr("agents.harness_bridge._validate_orders", Mock(return_value="…illegal…"))
+    monkeypatch.setattr(
+        "agents.harness_bridge.orders._validate_orders",
+        Mock(return_value="…illegal…"),
+    )
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = orders_turn_handler(
         {
@@ -2187,9 +2255,14 @@ def test_orders_turn_handler_degrade_frame_carries_recovery_warnings(
         monkeypatch,
     )
     monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine")
-    monkeypatch.setattr("agents.harness_bridge._validate_orders", Mock(return_value="…illegal…"))
+    monkeypatch.setattr(
+        "agents.harness_bridge.orders._validate_orders",
+        Mock(return_value="…illegal…"),
+    )
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = orders_turn_handler(
         {
@@ -2239,10 +2312,12 @@ def test_builds_turn_handler_degrade_frame_carries_unit_type_warning(
     )
     monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine")
     monkeypatch.setattr(
-        "agents.harness_bridge._validate_builds_orders", Mock(return_value=_ERR_TERR)
+        "agents.harness_bridge.builds._validate_builds_orders", Mock(return_value=_ERR_TERR)
     )
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.builds.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = builds_turn_handler(
         {
@@ -2293,9 +2368,14 @@ def test_retreats_turn_handler_salvages_valid_subset(
         monkeypatch,
     )
     monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine")
-    monkeypatch.setattr("agents.harness_bridge._validate_retreat_orders", Mock(return_value="…"))
+    monkeypatch.setattr(
+        "agents.harness_bridge.retreats._validate_retreat_orders",
+        Mock(return_value="…"),
+    )
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.retreats.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = retreats_turn_handler(
         {
@@ -2342,10 +2422,12 @@ def test_builds_turn_handler_salvages_valid_subset_without_reask(
     )
     monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine")
     monkeypatch.setattr(
-        "agents.harness_bridge._validate_builds_orders", Mock(return_value="…illegal…")
+        "agents.harness_bridge.builds._validate_builds_orders", Mock(return_value="…illegal…")
     )
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.builds.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = builds_turn_handler(
         {
@@ -2363,9 +2445,7 @@ def test_builds_turn_handler_salvages_valid_subset_without_reask(
     assert result == {
         "power": "FRANCE",
         "orders": [valid_order],
-        "rejected": [
-            {"order": invalid_order, "reason": "'XXX' is not a valid territory name."}
-        ],
+        "rejected": [{"order": invalid_order, "reason": "'XXX' is not a valid territory name."}],
     }
     frames = write_frames_mock.call_args.args[1]
     assert frames[0]["type"] == "DEGRADED_EVENT"
@@ -2411,11 +2491,13 @@ def test_builds_reask_confirms_rebuilt_orders(monkeypatch: pytest.MonkeyPatch) -
     )
     monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine")
     monkeypatch.setattr(
-        "agents.harness_bridge._validate_builds_orders",
+        "agents.harness_bridge.builds._validate_builds_orders",
         Mock(side_effect=["…first sheet illegal…", None]),
     )
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.builds.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = builds_turn_handler(
         {
@@ -2467,10 +2549,13 @@ def test_builds_reask_confirmed_empty_forfeits(monkeypatch: pytest.MonkeyPatch) 
     )
     monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine")
     monkeypatch.setattr(
-        "agents.harness_bridge._validate_builds_orders", Mock(return_value="…first sheet illegal…")
+        "agents.harness_bridge.builds._validate_builds_orders",
+        Mock(return_value="…first sheet illegal…"),
     )
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.builds.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = builds_turn_handler(
         {
@@ -2517,10 +2602,13 @@ def test_builds_reask_best_effort_on_timeout(monkeypatch: pytest.MonkeyPatch) ->
     )
     monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine")
     monkeypatch.setattr(
-        "agents.harness_bridge._validate_builds_orders", Mock(return_value="…first sheet illegal…")
+        "agents.harness_bridge.builds._validate_builds_orders",
+        Mock(return_value="…first sheet illegal…"),
     )
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.builds.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = builds_turn_handler(
         {
@@ -2561,10 +2649,12 @@ def test_builds_no_reask_when_required_count_zero(monkeypatch: pytest.MonkeyPatc
     )
     monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine")
     monkeypatch.setattr(
-        "agents.harness_bridge._validate_builds_orders", Mock(return_value="…illegal…")
+        "agents.harness_bridge.builds._validate_builds_orders", Mock(return_value="…illegal…")
     )
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.builds.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = builds_turn_handler(
         {
@@ -2613,11 +2703,13 @@ def test_builds_empty_sheet_triggers_reask_and_rebuilds(monkeypatch: pytest.Monk
     )
     monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine")
     monkeypatch.setattr(
-        "agents.harness_bridge._validate_builds_orders",
+        "agents.harness_bridge.builds._validate_builds_orders",
         Mock(side_effect=[None, None]),
     )
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.builds.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = builds_turn_handler(
         {
@@ -2663,7 +2755,9 @@ def test_builds_empty_sheet_reask_failure_degrades_instead_of_silent_forfeit(
     )
     monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine")
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.builds.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = builds_turn_handler(
         {
@@ -2680,9 +2774,7 @@ def test_builds_empty_sheet_reask_failure_degrades_instead_of_silent_forfeit(
 
     assert result == {"power": "FRANCE", "orders": []}
     assert harness_client.invoke_harness.call_count == 2
-    assert not any(
-        f["type"] == "ORDER_SUBMITTED" for f in write_frames_mock.call_args.args[1]
-    )
+    assert not any(f["type"] == "ORDER_SUBMITTED" for f in write_frames_mock.call_args.args[1])
     frames = write_frames_mock.call_args.args[1]
     assert frames[0]["type"] == "DEGRADED_EVENT"
     assert frames[0]["payload"]["stage"] == "BUILDS"
@@ -2704,10 +2796,12 @@ def test_builds_final_timeout_triggers_reask(monkeypatch: pytest.MonkeyPatch) ->
     )
     monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine")
     monkeypatch.setattr(
-        "agents.harness_bridge._validate_builds_orders", Mock(return_value=None)
+        "agents.harness_bridge.builds._validate_builds_orders", Mock(return_value=None)
     )
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.builds.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = builds_turn_handler(
         {
@@ -2759,11 +2853,13 @@ def test_builds_final_no_tool_triggers_reask(monkeypatch: pytest.MonkeyPatch) ->
     )
     monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine")
     monkeypatch.setattr(
-        "agents.harness_bridge._validate_builds_orders",
+        "agents.harness_bridge.builds._validate_builds_orders",
         Mock(side_effect=[None, None]),
     )
     write_frames_mock = Mock()
-    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.builds.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
     result = builds_turn_handler(
         {

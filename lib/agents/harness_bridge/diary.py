@@ -1,0 +1,93 @@
+"""Diary turn handler: invoke, write a DIARY_ENTRY frame, persist."""
+
+from datetime import UTC, datetime
+from typing import Any
+
+from agents.adapter_types import AgentMalformedOutputError, AgentTimeoutError
+from orchestration.frame_writer import write_frames
+
+from ._common import _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS, _MIN_DIARY_SUMMARY_LENGTH
+from .client import _invoke_once
+from .context import _render_turn_context
+from .degrade import _write_diary_degraded
+from .messages import _no_tool_use_correction_message, _tool_result_message, _uniform_error_results
+
+
+def diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+    """Run one power's diary turn end-to-end: invoke, write a DIARY_ENTRY frame, persist.
+
+    Best-effort like narrator_turn_handler: a timeout degrades immediately to SKIP, while a
+    malformed reply, a missing diary_entry call, or a degenerate near-empty summary (shorter
+    than _MIN_DIARY_SUMMARY_LENGTH) is re-asked up to _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS times
+    before degrading. A missed diary entry never blocks the game.
+    """
+    game_id = event["gameId"]
+    power = event["power"]
+    phase = event["gameState"]["phase"]
+    timeout_s = event["config"]["timing"]["modelCallTimeoutSeconds"]
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": [{"text": _render_turn_context({**event, "phase": "diary"})}]}
+    ]
+
+    for attempt in range(_MAX_DIARY_NARRATOR_RETRY_ATTEMPTS + 1):
+        try:
+            tool_calls = _invoke_once(
+                harness_arn=event["harnessArn"],
+                game_id=game_id,
+                power=power,
+                model_id=event.get("modelId"),
+                messages=messages,
+                timeout_s=timeout_s,
+            )
+        except AgentTimeoutError:
+            return _write_diary_degraded(game_id, power, phase, "TIMEOUT")
+        except AgentMalformedOutputError as error:
+            if attempt == _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS:
+                return _write_diary_degraded(game_id, power, phase, "MALFORMED_OUTPUT", str(error))
+            messages = _no_tool_use_correction_message(str(error))
+            continue
+
+        diary_call = next((call for call in tool_calls if call["name"] == "diary_entry"), None)
+        if diary_call is None:
+            detail = (
+                "You did not call diary_entry this turn. Call diary_entry with a brief "
+                "summary of what happened this turn and your plan for the next turn."
+            )
+            if attempt == _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS:
+                return _write_diary_degraded(game_id, power, phase, "MALFORMED_OUTPUT", detail)
+            messages = _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail))
+            continue
+
+        # Reject a degenerate near-empty summary (e.g. "." / ":") so it is not persisted as an
+        # "empty" diary - the model is re-asked to produce a real sentence.
+        summary = str(diary_call["input"].get("summary", "")).strip()
+        if len(summary) < _MIN_DIARY_SUMMARY_LENGTH:
+            detail = (
+                f"Your diary summary was too brief ({len(summary)} characters). Call "
+                "diary_entry again with a summary of at least "
+                f"{_MIN_DIARY_SUMMARY_LENGTH} characters: what happened this turn and your "
+                "plan for the next turn."
+            )
+            if attempt == _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS:
+                return _write_diary_degraded(game_id, power, phase, "MALFORMED_OUTPUT", detail)
+            messages = _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail))
+            continue
+
+        write_frames(
+            game_id,
+            [
+                {
+                    "type": "DIARY_ENTRY",
+                    "phase": phase,
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    "payload": {
+                        "power": power,
+                        "summary": diary_call["input"].get("summary", ""),
+                        "plan": diary_call["input"].get("plan", ""),
+                    },
+                }
+            ],
+        )
+        return {"written": True}
+    # Unreachable: the loop above always returns on or before the final attempt.
+    return _write_diary_degraded(game_id, power, phase, "MALFORMED_OUTPUT")
