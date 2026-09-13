@@ -302,7 +302,76 @@ def test_adjudicate_movement_serializes_dislodgement_and_retreat_options() -> No
 
     outcomes = {(o["power"], o["location"]): o["result"] for o in result["orderOutcomes"]}
     assert outcomes[("GERMANY", "Munich")] == "succeeded"
-    assert outcomes[("GERMANY", "Ruhr")] == "held"
+    assert outcomes[("GERMANY", "Ruhr")] == "support given"
+
+
+def test_adjudicate_movement_reports_cut_support() -> None:
+    """A SUPPORT order whose supported move loses (or whose supporting unit is attacked from
+    outside the supported move) should read as "support cut", not a generic "held"."""
+    state = {
+        **initialize_standard_game(),
+        "units": [
+            {"power": "FRANCE", "type": "ARMY", "location": "Burgundy"},
+            {"power": "GERMANY", "type": "ARMY", "location": "Munich"},
+            {"power": "GERMANY", "type": "ARMY", "location": "Ruhr"},
+            {"power": "ENGLAND", "type": "ARMY", "location": "Belgium"},
+        ],
+    }
+
+    result = adjudicate_movement(
+        state,
+        {
+            "GERMANY": [
+                {"type": "MOVE", "location": "Munich", "destination": "Burgundy"},
+                {
+                    "type": "SUPPORT",
+                    "location": "Ruhr",
+                    "source": "Munich",
+                    "destination": "Burgundy",
+                },
+            ],
+            "ENGLAND": [{"type": "MOVE", "location": "Belgium", "destination": "Ruhr"}],
+        },
+    )
+
+    outcomes = {(o["power"], o["location"]): o["result"] for o in result["orderOutcomes"]}
+    assert outcomes[("GERMANY", "Ruhr")] == "support cut"
+    assert outcomes[("GERMANY", "Munich")] == "bounced, holds at Munich"
+
+
+def test_adjudicate_movement_reports_convoy_outcomes() -> None:
+    """CONVOY_TRANSPORT orders should distinguish a successful convoy from a disrupted one,
+    rather than reporting a generic "held" either way."""
+    state = {
+        **initialize_standard_game(),
+        "units": [
+            {"power": "ENGLAND", "type": "ARMY", "location": "London"},
+            {"power": "ENGLAND", "type": "FLEET", "location": "North Sea"},
+        ],
+    }
+
+    result = adjudicate_movement(
+        state,
+        {
+            "ENGLAND": [
+                {
+                    "type": "CONVOY_MOVE",
+                    "location": "London",
+                    "destination": "Holland",
+                },
+                {
+                    "type": "CONVOY_TRANSPORT",
+                    "location": "North Sea",
+                    "source": "London",
+                    "destination": "Holland",
+                },
+            ]
+        },
+    )
+
+    outcomes = {(o["power"], o["location"]): o["result"] for o in result["orderOutcomes"]}
+    assert outcomes[("ENGLAND", "London")] == "succeeded"
+    assert outcomes[("ENGLAND", "North Sea")] == "convoy succeeded"
 
 
 def test_adjudicate_retreats_moves_to_legal_destination() -> None:
