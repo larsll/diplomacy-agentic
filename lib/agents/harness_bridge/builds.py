@@ -234,6 +234,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             # re-confirmation falls through to the silent-forfeit write below; a re-ask
             # that itself fails (timeout/malformed/no-tool/all-invalid) must not be
             # mistaken for an explicit confirmation.
+            forfeiture_already_confirmed = False
             if not orders:
                 confirmed = _maybe_confirm_build_forfeiture(event, game_id, power, phase)
                 if isinstance(confirmed, dict):
@@ -246,6 +247,9 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                         "MALFORMED_OUTPUT",
                         "Build forfeiture could not be confirmed; the re-ask failed.",
                     )
+                # _confirm_build_forfeiture already resolved the re-ask's own toolUse; do not
+                # send a second, stale confirmation replaying the original tool_calls below.
+                forfeiture_already_confirmed = confirmed is _ForfeitOutcome.CONFIRMED
             payload: dict[str, Any] = {"power": power, "orders": orders}
             if order_warnings:
                 payload["warnings"] = order_warnings
@@ -260,17 +264,18 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                     }
                 ],
             )
-            _send_confirmation(
-                harness_arn=event["harnessArn"],
-                game_id=game_id,
-                power=power,
-                model_id=event.get("modelId"),
-                timeout_s=timeout_s,
-                tool_calls=tool_calls,
-                tool_results=_uniform_success_results(
-                    tool_calls, submit_orders_call["id"], "Build orders accepted and applied."
-                ),
-            )
+            if not forfeiture_already_confirmed:
+                _send_confirmation(
+                    harness_arn=event["harnessArn"],
+                    game_id=game_id,
+                    power=power,
+                    model_id=event.get("modelId"),
+                    timeout_s=timeout_s,
+                    tool_calls=tool_calls,
+                    tool_results=_uniform_success_results(
+                        tool_calls, submit_orders_call["id"], "Build orders accepted and applied."
+                    ),
+                )
             return {"power": power, "orders": orders}
         if attempt == retry_limit:
             salvaged = _salvage_valid_orders(

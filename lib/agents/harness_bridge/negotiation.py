@@ -15,7 +15,7 @@ from .degrade import _write_negotiation_degraded
 from .messages import _no_tool_use_correction_message, _send_confirmation, _tool_result_message
 
 
-def negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Run one power's negotiation turn end-to-end: load inbox, invoke, validate, persist.
 
     Consolidates what was previously three chained Step Functions Tasks (load context, invoke
