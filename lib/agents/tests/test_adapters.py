@@ -125,7 +125,7 @@ def test_harness_bridge_passes_thinking_config_when_model_id_given(
             "additionalParams": {
                 "additionalModelRequestFields": {
                     "thinking": {"type": "adaptive"},
-                    "output_config": {"effort": "low"},
+                    "output_config": {"effort": "medium"},
                 },
             },
         }
@@ -168,6 +168,51 @@ def test_harness_bridge_omits_additional_params_for_model_without_catalog_fields
 
     assert harness_client.invoke_harness.call_args.kwargs["model"] == {
         "bedrockModelConfig": {"modelId": "eu.amazon.nova-pro-v1:0"}
+    }
+
+
+def test_harness_bridge_passes_flat_reasoning_for_responses_format_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": [
+            {
+                "contentBlockStart": {
+                    "contentBlockIndex": 0,
+                    "start": {"toolUse": {"toolUseId": "tool-1", "name": "submit_orders"}},
+                }
+            },
+            {
+                "contentBlockDelta": {
+                    "contentBlockIndex": 0,
+                    "delta": {"toolUse": {"input": '{"orders":[]}'}},
+                }
+            },
+        ]
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+
+    harness_lambda_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "modelId": "google.gemma-4-31b",
+            "phase": "orders",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+        },
+        None,
+    )
+
+    # responses-format models take a flat reasoning field (no additionalModelRequestFields
+    # nesting) plus an explicit apiFormat, exactly as stored in the catalog entry.
+    assert harness_client.invoke_harness.call_args.kwargs["model"] == {
+        "bedrockModelConfig": {
+            "modelId": "google.gemma-4-31b",
+            "apiFormat": "responses",
+            "additionalParams": {"reasoning": {"effort": "medium"}},
+        }
     }
 
 
