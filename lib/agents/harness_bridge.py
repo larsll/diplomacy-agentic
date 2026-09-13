@@ -341,10 +341,13 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 timeout_s=timeout_s,
                 tool_calls=tool_calls,
                 submit_orders_tool_id=submit_orders_call["id"],
+                warnings=order_warnings,
             )
             if salvaged is not None:
                 return salvaged
-            return _write_orders_degraded(game_id, power, phase, "ILLEGAL_ORDER", error_detail)
+            return _write_orders_degraded(
+                game_id, power, phase, "ILLEGAL_ORDER", error_detail, warnings=order_warnings
+            )
         messages = _tool_result_message(
             tool_calls,
             [
@@ -761,6 +764,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 timeout_s=timeout_s,
                 tool_calls=tool_calls,
                 submit_orders_tool_id=submit_orders_call["id"],
+                warnings=order_warnings,
             )
             if salvaged is not None:
                 return salvaged
@@ -769,7 +773,9 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             confirmed = _maybe_confirm_build_forfeiture(event, game_id, power, phase)
             if isinstance(confirmed, dict):
                 return confirmed
-            return _write_builds_degraded(game_id, power, phase, "ILLEGAL_ORDER", error_detail)
+            return _write_builds_degraded(
+                game_id, power, phase, "ILLEGAL_ORDER", error_detail, warnings=order_warnings
+            )
         messages = _tool_result_message(
             tool_calls,
             [
@@ -1144,6 +1150,10 @@ def _recover_build_unit_type(power: str, orders: Any) -> tuple[list[Any], list[s
     the real 'unitType' key missing/None. Since the exact garbage key text isn't stable, scan
     the order's other keys for one whose value is a valid unit type and adopt it, rather than
     discarding an otherwise well-formed build.
+
+    Observed (google.gemma-4-26b-a4b, game 169e23fa): the sibling value can also arrive as a
+    single-element list (``"unitType:": ["FLEET"]``) - a valid unit type wrapped in a list -
+    so accept a list/tuple whose element is a valid unit type as well.
     """
     normalized: list[Any] = []
     warnings: list[str] = []
@@ -1153,14 +1163,20 @@ def _recover_build_unit_type(power: str, orders: Any) -> tuple[list[Any], list[s
             and order.get("type") == "BUILD"
             and order.get("unitType") not in ("ARMY", "FLEET")
         ):
-            alias_key, recovered = next(
-                (
-                    (key, value)
-                    for key, value in order.items()
-                    if key not in ("location", "type", "unitType") and value in ("ARMY", "FLEET")
-                ),
-                (None, None),
-            )
+            alias_key, recovered = None, None
+            for key, value in order.items():
+                if key in ("location", "type", "unitType"):
+                    continue
+                if value in ("ARMY", "FLEET"):
+                    alias_key, recovered = key, value
+                    break
+                if (
+                    isinstance(value, list | tuple)
+                    and len(value) == 1
+                    and value[0] in ("ARMY", "FLEET")
+                ):
+                    alias_key, recovered = key, value[0]
+                    break
             if recovered is not None:
                 warnings.append(
                     f"{power}'s BUILD order for '{order.get('location')}' used "
@@ -1293,6 +1309,7 @@ def _salvage_valid_orders(
     timeout_s: int,
     tool_calls: list[dict[str, Any]],
     submit_orders_tool_id: str,
+    warnings: list[str] | None = None,
 ) -> dict[str, Any] | None:
     """Split a rejected order sheet into valid/rejected and, if anything survives, return a
     salvage result for the caller to adjudicate.
@@ -1345,6 +1362,7 @@ def _salvage_valid_orders(
                     ),
                     "orders": salvaged,
                     "rejected": rejected,
+                    **({"warnings": warnings} if warnings else {}),
                 },
             }
         ],
@@ -1368,7 +1386,12 @@ def _salvage_valid_orders(
 
 
 def _write_orders_degraded(
-    game_id: str, power: str, phase: str, reason: str, detail: str = ""
+    game_id: str,
+    power: str,
+    phase: str,
+    reason: str,
+    detail: str = "",
+    warnings: list[str] | None = None,
 ) -> dict[str, Any]:
     _log_event(
         logging.WARNING,
@@ -1378,7 +1401,17 @@ def _write_orders_degraded(
         phase=phase,
         reason=reason,
         detail=detail,
+        warnings=warnings,
     )
+    payload: dict[str, Any] = {
+        "power": power,
+        "reason": reason,
+        "fallback": "HOLD",
+        "stage": "ORDERS",
+        "detail": detail,
+    }
+    if warnings:
+        payload["warnings"] = warnings
     write_frames(
         game_id,
         [
@@ -1386,13 +1419,7 @@ def _write_orders_degraded(
                 "type": "DEGRADED_EVENT",
                 "phase": phase,
                 "timestamp": datetime.now(UTC).isoformat(),
-                "payload": {
-                    "power": power,
-                    "reason": reason,
-                    "fallback": "HOLD",
-                    "stage": "ORDERS",
-                    "detail": detail,
-                },
+                "payload": payload,
             }
         ],
     )
@@ -1464,7 +1491,12 @@ def _write_retreats_degraded(
 
 
 def _write_builds_degraded(
-    game_id: str, power: str, phase: str, reason: str, detail: str = ""
+    game_id: str,
+    power: str,
+    phase: str,
+    reason: str,
+    detail: str = "",
+    warnings: list[str] | None = None,
 ) -> dict[str, Any]:
     _log_event(
         logging.WARNING,
@@ -1474,7 +1506,17 @@ def _write_builds_degraded(
         phase=phase,
         reason=reason,
         detail=detail,
+        warnings=warnings,
     )
+    payload: dict[str, Any] = {
+        "power": power,
+        "reason": reason,
+        "fallback": "DISBAND",
+        "stage": "BUILDS",
+        "detail": detail,
+    }
+    if warnings:
+        payload["warnings"] = warnings
     write_frames(
         game_id,
         [
@@ -1482,13 +1524,7 @@ def _write_builds_degraded(
                 "type": "DEGRADED_EVENT",
                 "phase": phase,
                 "timestamp": datetime.now(UTC).isoformat(),
-                "payload": {
-                    "power": power,
-                    "reason": reason,
-                    "fallback": "DISBAND",
-                    "stage": "BUILDS",
-                    "detail": detail,
-                },
+                "payload": payload,
             }
         ],
     )
