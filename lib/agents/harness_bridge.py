@@ -41,6 +41,11 @@ _MODEL_CATALOG_PATH = Path(__file__).parent.parent / "config" / "model-catalog.j
 # Bounds how many in-session corrections a negotiation turn gets before falling back to SKIP -
 # keeps a single confused model from looping indefinitely on one power's turn.
 _MAX_TOOL_CORRECTION_ATTEMPTS = 2
+# Bounds re-asks for the best-effort diary and narrator turns (issue #43): unlike order-critical
+# handlers these are not game-blocking, but a single confused model response should not silently
+# produce an empty diary or blank narration. 2 retries (3 total attempts) matches the negotiation
+# handler's correction budget and keeps latency bounded for a non-critical phase.
+_MAX_DIARY_NARRATOR_RETRY_ATTEMPTS = 2
 # Falls back to this when a handler has no config.timing.modelCallTimeoutSeconds to thread
 # through (e.g. the generic lambda_handler path, only exercised directly by tests today) -
 # matches the config default.
@@ -783,9 +788,10 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
 def narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Run the narrator's turn end-to-end: invoke, write a NARRATION frame, persist.
 
-    Mirrors the other *_turn_handlers: a timeout or malformed reply is resolved here into a
-    DEGRADED_EVENT frame instead of propagating to Step Functions, and the game's running
-    narrative summary carries forward unchanged on any failure or missing narrate call.
+    Mirrors the other *_turn_handlers: a timeout is resolved immediately into a DEGRADED_EVENT
+    frame, while a malformed reply or a missing narrate call is re-asked up to
+    _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS times before degrading to SKIP. The game's running
+    narrative summary carries forward unchanged on any failure.
 
     The narrator fires at the start of each season (recapping the season that just ended and
     setting the stage for the one about to begin). The success path returns both the updated
@@ -801,54 +807,72 @@ def narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any
         {"role": "user", "content": [{"text": _render_turn_context({**event, "phase": "narrate"})}]}
     ]
 
-    try:
-        tool_calls = _invoke_once(
-            harness_arn=event["harnessArn"],
-            game_id=game_id,
-            power="NARRATOR",
-            model_id=event.get("modelId"),
-            messages=messages,
-            timeout_s=timeout_s,
-        )
-    except AgentTimeoutError:
-        return _write_narrator_degraded(game_id, phase, "TIMEOUT", previous_summary)
-    except AgentMalformedOutputError as error:
-        return _write_narrator_degraded(
-            game_id, phase, "MALFORMED_OUTPUT", previous_summary, str(error)
-        )
+    for attempt in range(_MAX_DIARY_NARRATOR_RETRY_ATTEMPTS + 1):
+        try:
+            tool_calls = _invoke_once(
+                harness_arn=event["harnessArn"],
+                game_id=game_id,
+                power="NARRATOR",
+                model_id=event.get("modelId"),
+                messages=messages,
+                timeout_s=timeout_s,
+            )
+        except AgentTimeoutError:
+            return _write_narrator_degraded(game_id, phase, "TIMEOUT", previous_summary)
+        except AgentMalformedOutputError as error:
+            if attempt == _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS:
+                return _write_narrator_degraded(
+                    game_id, phase, "MALFORMED_OUTPUT", previous_summary, str(error)
+                )
+            messages = _no_tool_use_correction_message(str(error))
+            continue
 
-    narrate_call = next((call for call in tool_calls if call["name"] == "narrate"), None)
-    if narrate_call is None:
-        return {"narrativeSummary": previous_summary, "narration": ""}
-    narrate_input = narrate_call["input"]
-    payload = {
-        "overview": narrate_input.get("overview"),
-        "countries": narrate_input.get("countries", []),
-        "opportunities": narrate_input.get("opportunities", []),
-        "summary": narrate_input.get("summary"),
-    }
-    write_frames(
-        game_id,
-        [
-            {
-                "type": "NARRATION",
-                "phase": phase,
-                "timestamp": datetime.now(UTC).isoformat(),
-                "payload": payload,
-            }
-        ],
-    )
-    return {
-        "narrativeSummary": narrate_input.get("summary") or previous_summary,
-        "narration": _render_narration_recap(payload),
-    }
+        narrate_call = next((call for call in tool_calls if call["name"] == "narrate"), None)
+        if narrate_call is None:
+            detail = (
+                "You did not call narrate this turn. Call narrate with an overview of the "
+                "season that just ended, per-country notes, opportunities, and a summary."
+            )
+            if attempt == _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS:
+                return _write_narrator_degraded(
+                    game_id, phase, "MALFORMED_OUTPUT", previous_summary, detail
+                )
+            messages = _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail))
+            continue
+
+        narrate_input = narrate_call["input"]
+        payload = {
+            "overview": narrate_input.get("overview"),
+            "countries": narrate_input.get("countries", []),
+            "opportunities": narrate_input.get("opportunities", []),
+            "summary": narrate_input.get("summary"),
+        }
+        write_frames(
+            game_id,
+            [
+                {
+                    "type": "NARRATION",
+                    "phase": phase,
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    "payload": payload,
+                }
+            ],
+        )
+        return {
+            "narrativeSummary": narrate_input.get("summary") or previous_summary,
+            "narration": _render_narration_recap(payload),
+        }
+    # Unreachable: the loop above always returns on or before the final attempt.
+    return _write_narrator_degraded(game_id, phase, "MALFORMED_OUTPUT", previous_summary)
 
 
 def diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Run one power's diary turn end-to-end: invoke, write a DIARY_ENTRY frame, persist.
 
-    Best-effort like narrator_turn_handler: a missing diary_entry call, timeout, or malformed
-    reply is never fatal - a missed diary entry never blocks the game.
+    Best-effort like narrator_turn_handler: a timeout degrades immediately to SKIP, while a
+    malformed reply or a missing diary_entry call is re-asked up to
+    _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS times before degrading. A missed diary entry never
+    blocks the game.
     """
     game_id = event["gameId"]
     power = event["power"]
@@ -858,39 +882,55 @@ def diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         {"role": "user", "content": [{"text": _render_turn_context({**event, "phase": "diary"})}]}
     ]
 
-    try:
-        tool_calls = _invoke_once(
-            harness_arn=event["harnessArn"],
-            game_id=game_id,
-            power=power,
-            model_id=event.get("modelId"),
-            messages=messages,
-            timeout_s=timeout_s,
-        )
-    except AgentTimeoutError:
-        return _write_diary_degraded(game_id, power, phase, "TIMEOUT")
-    except AgentMalformedOutputError as error:
-        return _write_diary_degraded(game_id, power, phase, "MALFORMED_OUTPUT", str(error))
+    for attempt in range(_MAX_DIARY_NARRATOR_RETRY_ATTEMPTS + 1):
+        try:
+            tool_calls = _invoke_once(
+                harness_arn=event["harnessArn"],
+                game_id=game_id,
+                power=power,
+                model_id=event.get("modelId"),
+                messages=messages,
+                timeout_s=timeout_s,
+            )
+        except AgentTimeoutError:
+            return _write_diary_degraded(game_id, power, phase, "TIMEOUT")
+        except AgentMalformedOutputError as error:
+            if attempt == _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS:
+                return _write_diary_degraded(
+                    game_id, power, phase, "MALFORMED_OUTPUT", str(error)
+                )
+            messages = _no_tool_use_correction_message(str(error))
+            continue
 
-    diary_call = next((call for call in tool_calls if call["name"] == "diary_entry"), None)
-    if diary_call is None:
-        return {"written": False}
-    write_frames(
-        game_id,
-        [
-            {
-                "type": "DIARY_ENTRY",
-                "phase": phase,
-                "timestamp": datetime.now(UTC).isoformat(),
-                "payload": {
-                    "power": power,
-                    "summary": diary_call["input"].get("summary", ""),
-                    "plan": diary_call["input"].get("plan", ""),
-                },
-            }
-        ],
-    )
-    return {"written": True}
+        diary_call = next((call for call in tool_calls if call["name"] == "diary_entry"), None)
+        if diary_call is None:
+            detail = (
+                "You did not call diary_entry this turn. Call diary_entry with a brief "
+                "summary of what happened this turn and your plan for the next turn."
+            )
+            if attempt == _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS:
+                return _write_diary_degraded(game_id, power, phase, "MALFORMED_OUTPUT", detail)
+            messages = _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail))
+            continue
+
+        write_frames(
+            game_id,
+            [
+                {
+                    "type": "DIARY_ENTRY",
+                    "phase": phase,
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    "payload": {
+                        "power": power,
+                        "summary": diary_call["input"].get("summary", ""),
+                        "plan": diary_call["input"].get("plan", ""),
+                    },
+                }
+            ],
+        )
+        return {"written": True}
+    # Unreachable: the loop above always returns on or before the final attempt.
+    return _write_diary_degraded(game_id, power, phase, "MALFORMED_OUTPUT")
 
 
 def _uniform_error_results(tool_calls: list[dict[str, Any]], detail: str) -> list[dict[str, Any]]:

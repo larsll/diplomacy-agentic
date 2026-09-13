@@ -8,6 +8,7 @@ from botocore.exceptions import ClientError, ReadTimeoutError
 
 from agents.adapter_types import AgentMalformedOutputError, BedrockThrottlingError
 from agents.harness_bridge import (
+    _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS,
     _render_turn_context,
     builds_turn_handler,
     diary_turn_handler,
@@ -1346,7 +1347,7 @@ def test_narrator_turn_handler_writes_narration_frame_on_success(
     assert frame["payload"]["summary"] == "Turmoil."
 
 
-def test_narrator_turn_handler_keeps_previous_summary_when_no_narrate_call(
+def test_narrator_turn_handler_degrades_to_skip_after_missing_narrate_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     harness_client = Mock()
@@ -1370,7 +1371,57 @@ def test_narrator_turn_handler_keeps_previous_summary_when_no_narrate_call(
     )
 
     assert result == {"narrativeSummary": "Peace reigned.", "narration": ""}
-    write_frames_mock.assert_not_called()
+    # Missing `narrate` call now retries a bounded number of times before degrading
+    # to SKIP (issue #43), emitting a DEGRADED_EVENT instead of silently no-op'ing.
+    assert harness_client.invoke_harness.call_count == _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS + 1
+    (frame,) = write_frames_mock.call_args.args[1]
+    assert frame["type"] == "DEGRADED_EVENT"
+    assert frame["payload"]["power"] == "NARRATOR"
+    assert frame["payload"]["stage"] == "NARRATION"
+    assert frame["payload"]["reason"] == "MALFORMED_OUTPUT"
+    assert frame["payload"]["fallback"] == "SKIP"
+    assert "narrate" in frame["payload"]["detail"]
+
+
+def test_narrator_turn_handler_retries_then_succeeds(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A confused first reply (no narrate call) gets one corrective re-ask, after which the model
+    # complies. Regression guard for issue #43: a single confused response must not degrade.
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {"stream": _tool_use_stream("tool-1", "diary_entry", "{}")},
+        {
+            "stream": _tool_use_stream(
+                "tool-2",
+                "narrate",
+                '{"overview":"Fleets clash in the Channel.","summary":"Turmoil."}',
+            )
+        },
+    ]
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = narrator_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/narrator",
+            "gameId": "game-123",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "previousSummary": "Peace reigned.",
+            "config": {"timing": {"modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result["narrativeSummary"] == "Turmoil."
+    assert harness_client.invoke_harness.call_count == 2
+    # The retry replays the assistant's off-tool call plus an error toolResult nudge.
+    retry_messages = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
+    assert retry_messages[0]["content"][0]["toolUse"]["name"] == "diary_entry"
+    tool_result = retry_messages[1]["content"][0]["toolResult"]
+    assert tool_result["status"] == "error"
+    assert "narrate" in tool_result["content"][0]["text"]
+    (frame,) = write_frames_mock.call_args.args[1]
+    assert frame["type"] == "NARRATION"
 
 
 def test_narrator_turn_handler_degrades_on_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1469,7 +1520,7 @@ def test_diary_turn_handler_writes_diary_entry_frame_on_success(
     }
 
 
-def test_diary_turn_handler_returns_unwritten_when_no_diary_entry_call(
+def test_diary_turn_handler_degrades_to_skip_after_missing_diary_entry_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     harness_client = Mock()
@@ -1492,7 +1543,56 @@ def test_diary_turn_handler_returns_unwritten_when_no_diary_entry_call(
     )
 
     assert result == {"written": False}
-    write_frames_mock.assert_not_called()
+    # Missing `diary_entry` call now retries a bounded number of times before degrading
+    # to SKIP (issue #43), emitting a DEGRADED_EVENT instead of silently no-op'ing.
+    assert harness_client.invoke_harness.call_count == _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS + 1
+    (frame,) = write_frames_mock.call_args.args[1]
+    assert frame["type"] == "DEGRADED_EVENT"
+    assert frame["payload"]["power"] == "FRANCE"
+    assert frame["payload"]["stage"] == "DIARY"
+    assert frame["payload"]["reason"] == "MALFORMED_OUTPUT"
+    assert frame["payload"]["fallback"] == "SKIP"
+    assert "diary_entry" in frame["payload"]["detail"]
+
+
+def test_diary_turn_handler_retries_then_succeeds(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A confused first reply (no diary_entry call) gets one corrective re-ask, after which the
+    # model complies. Regression guard for issue #43: a single confused response must not
+    # silently produce an empty diary.
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {"stream": _tool_use_stream("tool-1", "narrate", "{}")},
+        {
+            "stream": _tool_use_stream(
+                "tool-2", "diary_entry", '{"summary":"Held the line.","plan":"Push east next."}'
+            )
+        },
+    ]
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = diary_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"written": True}
+    assert harness_client.invoke_harness.call_count == 2
+    # The retry replays the assistant's off-tool call plus an error toolResult nudge.
+    retry_messages = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
+    assert retry_messages[0]["content"][0]["toolUse"]["name"] == "narrate"
+    tool_result = retry_messages[1]["content"][0]["toolResult"]
+    assert tool_result["status"] == "error"
+    assert "diary_entry" in tool_result["content"][0]["text"]
+    (frame,) = write_frames_mock.call_args.args[1]
+    assert frame["type"] == "DIARY_ENTRY"
 
 
 def test_diary_turn_handler_degrades_on_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
