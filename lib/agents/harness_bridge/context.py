@@ -1,0 +1,266 @@
+"""Prompt rendering: turn context text sent to the Harness for each phase."""
+
+import json
+import re
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+
+def _render_turn_context(event: Mapping[str, Any]) -> str:
+    if event.get("phase") == "orders":
+        return _render_orders_context(event)
+    if event.get("phase") == "retreats":
+        return _render_retreats_context(event)
+    if event.get("phase") == "builds":
+        return _render_builds_context(event)
+    if event.get("phase") == "diary":
+        return _render_diary_context(event)
+    if event.get("phase") == "narrate":
+        return _render_narrate_context(event)
+    round_number = int(event.get("round", 1))
+    game_phase = event["gameState"]["phase"]
+    inbox = event.get("inbox", [])
+    notice = "Negotiation is open; no orders have been executed."
+    if round_number > 1:
+        notice = (
+            "Other powers are still negotiating. Any orders submitted earlier have not been "
+            "executed. Continue negotiating using the received messages below."
+        )
+    messages = "\n".join(
+        f"{message['from']} -> {message['to']}: {message['body']}" for message in inbox
+    )
+    if not messages:
+        messages = "(none)"
+    # The season narration is constant for the season and public (derived from board state only)
+    # - show it once, in round 1, alongside the board state, so each power plans with the same
+    # sportscaster recap a viewer just read. Resending it every round would only burn tokens.
+    narration = event.get("narration")
+    narration_block = (
+        f"The announcer's recap of the season that just ended (public - shared with every "
+        f"power):\n{narration}\n\n"
+        if narration
+        else ""
+    )
+    # Board state doesn't change during negotiation (only adjudication changes it, which happens
+    # after this phase ends) and the Harness's own session already has it from round 1 - resending
+    # it every round only burns tokens.
+    board_state = (
+        narration_block
+        + _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
+        + "\n\nCurrent authoritative game state:\n"
+        + json.dumps(event["gameState"], sort_keys=True)
+        if round_number == 1
+        else ""
+    )
+    return (
+        f"{game_phase} Negotiation round {round_number}. {notice}\n"
+        "Use send_messages for private or public press - you may include multiple messages in "
+        "a single call. Call end_negotiation once you have nothing more to say this round - it "
+        "only signals readiness and does not submit any orders. submit_orders is for the "
+        "separate orders phase later; calling it now will not record or execute your orders, "
+        "so you must still call submit_orders again once the orders phase begins.\n\n"
+        f"Received messages:\n{messages}" + board_state
+    )
+
+
+def _render_orders_context(event: Mapping[str, Any]) -> str:
+    notice = (
+        "Negotiation has ended. You must call submit_orders now with one order for every unit "
+        "you control - calling end_negotiation or submit_orders during negotiation did not "
+        "submit anything, this is a new, required call."
+    )
+    retry_reason = event.get("retryReason")
+    if retry_reason:
+        notice = (
+            f"Your previous submission was rejected: {retry_reason} Call submit_orders again "
+            "with a corrected, fully legal order set for every unit you control."
+        )
+    outcomes = _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
+    return f"{notice}{outcomes}\n\nCurrent authoritative game state:\n" + json.dumps(
+        event["gameState"], sort_keys=True
+    )
+
+
+def _render_retreats_context(event: Mapping[str, Any]) -> str:
+    notice = (
+        "One or more of your units was dislodged. Call submit_orders now with exactly one "
+        "RETREAT (with 'destination') or DISBAND order for each dislodged unit."
+    )
+    retry_reason = event.get("retryReason")
+    if retry_reason:
+        notice = (
+            f"Your previous submission was rejected: {retry_reason} Call submit_orders again "
+            "with a corrected, fully legal retreat order for every dislodged unit you control."
+        )
+    outcomes = _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
+    return f"{notice}{outcomes}\n\nCurrent authoritative game state:\n" + json.dumps(
+        event["gameState"], sort_keys=True
+    )
+
+
+def _describe_order_outcomes(order_outcomes: Iterable[Mapping[str, Any]] | None) -> str:
+    """Render the previous phase's per-order results as compact, authoritative text.
+
+    pydip resolves every order simultaneously; a unit that didn't move often bounced against
+    another unit (including one of the same power's own) rather than failing due to a reporting
+    error, so spell that out explicitly instead of leaving models to infer it from a state diff.
+    """
+    if not order_outcomes:
+        return ""
+    lines = []
+    for outcome in order_outcomes:
+        location = outcome.get("location")
+        destination = outcome.get("destination")
+        order_type = outcome.get("type")
+        result = outcome.get("result")
+        target = f"{location} -> {destination}" if destination else location
+        lines.append(f"  {outcome.get('power')}: {order_type} {target} ({result})")
+    return (
+        "\n\nResults of the previous phase's orders (authoritative - do not second-guess):\n"
+        + "\n".join(lines)
+    )
+
+
+def _describe_build_location(location: Mapping[str, Any]) -> str:
+    territory = location["territory"]
+    fleet_coasts = location.get("fleet")
+    if not fleet_coasts:
+        return f"{territory} (ARMY only, location='{territory}')"
+    if len(fleet_coasts) == 1:
+        return (
+            f"{territory} (ARMY at location='{territory}' or FLEET at location='{fleet_coasts[0]}')"
+        )
+    coasts = ", ".join(f"'{coast}'" for coast in fleet_coasts)
+    return f"{territory} (ARMY at location='{territory}' or FLEET at one of: {coasts})"
+
+
+def _render_builds_context(event: Mapping[str, Any]) -> str:
+    required_count = event.get("requiredCount")
+    if required_count is not None and int(required_count) > 0:
+        available_locations = event.get("availableBuildLocations") or []
+        if available_locations:
+            locations_text = "; ".join(
+                _describe_build_location(location) for location in available_locations
+            )
+            location_notice = (
+                f"You can build at the following unoccupied home supply center(s): "
+                f"{locations_text}. Any other location is illegal for a build this phase."
+            )
+        else:
+            location_notice = (
+                "All of your home supply centers are currently occupied, so you cannot "
+                "build this phase."
+            )
+        notice = (
+            f"It is your winter adjustment phase. You may BUILD up to {required_count} new "
+            f"unit(s). {location_notice} Call submit_orders with your BUILD orders (each needs "
+            "'unitType' and 'location'), or an empty order list to forfeit some or all of "
+            "your builds."
+        )
+    elif required_count is not None and int(required_count) < 0:
+        notice = (
+            f"It is your winter adjustment phase. You must DISBAND {abs(int(required_count))} "
+            "unit(s). Call submit_orders with that many DISBAND orders (each needs 'location')."
+        )
+    else:
+        notice = (
+            "It is your winter adjustment phase. Call submit_orders now with BUILD (with "
+            "'unitType' and 'location') or DISBAND orders for the required number of units."
+        )
+    retry_reason = event.get("retryReason")
+    if retry_reason and event.get("retryErrorType") == "ConfirmBuildForfeiture":
+        notice = retry_reason
+    elif retry_reason:
+        notice = (
+            f"Your previous submission was rejected: {retry_reason} Call submit_orders again "
+            "with a corrected, fully legal set of build/disband orders."
+        )
+    outcomes = _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
+    return f"{notice}{outcomes}\n\nCurrent authoritative game state:\n" + json.dumps(
+        event["gameState"], sort_keys=True
+    )
+
+
+def _render_diary_context(event: Mapping[str, Any]) -> str:
+    outcomes = _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
+    return (
+        "The movement phase has resolved. Before the next round of negotiation begins, call "
+        "diary_entry to privately record what happened and your plan for next steps. This is "
+        f"never seen by other powers.{outcomes}\n\n"
+        "Resolved game state:\n" + json.dumps(event["gameState"], sort_keys=True)
+    )
+
+
+def _previous_season_label(phase: str) -> str:
+    """Return the human-readable name of the season that ended just before `phase`.
+
+    Phase strings look like '1901-FALL-MOVEMENT' or '1901-WINTER-ADJUSTMENT'. The season about
+    to begin is the phase's own season; the season that just ended is the one before it in the
+    cycle Spring -> Fall -> Winter -> (next year) Spring.
+    """
+    match = re.match(r"^(\d+)-(SPRING|FALL|WINTER)", phase)
+    if not match:
+        return "(the season that just ended)"
+    year = int(match.group(1))
+    current = match.group(2)
+    if current == "SPRING":
+        return f"Winter {year - 1}"
+    if current == "FALL":
+        return f"Spring {year}"
+    return f"Fall {year}"
+
+
+def _render_narrate_context(event: Mapping[str, Any]) -> str:
+    previous_summary = event.get("previousSummary") or "(the game has just begun)"
+    phase = event["gameState"]["phase"]
+    is_welcome = bool(event.get("isWelcome")) or not str(previous_summary).strip()
+    if is_welcome:
+        intro = (
+            "The game is about to begin. This is the opening season, so there is no previous "
+            "season to recap yet - write a short welcome to the game instead. Introduce the "
+            "board, the seven powers, and the openings that look most promising.\n\n"
+        )
+    else:
+        recap_season = _previous_season_label(phase)
+        intro = (
+            f"The season that just ended is {recap_season}. A new season is about to begin. "
+            "Call narrate with a sportscaster-style recap of the season that just ended "
+            "(an overview, one entry per country, forward-looking opportunities, and an "
+            "updated running summary), written for a general audience watching the game unfold.\n\n"
+        )
+    return (
+        intro + "Ground every claim only in the board state and the running summary below. Never "
+        "reveal information a viewer could not infer from the board state itself, such as "
+        "private messages, negotiations, or a power's hidden plans.\n\n"
+        f"Running summary of the game so far:\n{previous_summary}\n\n"
+        "Current board state (authoritative - reflects every change from the season that just "
+        "ended):\n" + json.dumps(event["gameState"], sort_keys=True)
+    )
+
+
+def _render_narration_recap(payload: Mapping[str, Any]) -> str:
+    """Render a NARRATION payload as compact readable text for injection into negotiation context.
+
+    This is what each power sees at the start of a season before negotiating - the same picture
+    a viewer just read, used only as context for planning. It is derived entirely from public
+    board state, so surfacing it to every power leaks nothing private.
+    """
+    parts: list[str] = []
+    if payload.get("overview"):
+        parts.append(f"Overview: {payload['overview']}")
+    countries = payload.get("countries") or []
+    if countries:
+        lines = "\n".join(
+            f"  {entry.get('power')}: {entry.get('note')}"
+            for entry in countries
+            if isinstance(entry, Mapping)
+        )
+        if lines:
+            parts.append("Per power:\n" + lines)
+    opportunities = payload.get("opportunities") or []
+    if opportunities:
+        bullets = "\n".join(f"  - {opportunity}" for opportunity in opportunities)
+        parts.append("Opportunities to watch:\n" + bullets)
+    if payload.get("summary"):
+        parts.append(f"Running summary: {payload['summary']}")
+    return "\n\n".join(part for part in parts if part)
