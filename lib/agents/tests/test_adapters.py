@@ -1197,6 +1197,31 @@ def test_builds_turn_handler_recovers_unit_type_from_corrupted_key(
     assert "used 'unitType softmax' instead of 'unitType'" in frames[0]["payload"]["warnings"][0]
 
 
+def test_recover_build_unit_type_recovers_single_element_list_value() -> None:
+    """Observed: google.gemma-4-26b-a4b (game 169e23fa) wraps the valid unit type in a
+    single-element list under a corrupted key (e.g. ``{"unitType:": ["FLEET"]}``) - the
+    sibling-key scan's exact-string match used to miss it; recover the element instead."""
+    from agents.harness_bridge import _recover_build_unit_type
+
+    orders, warnings = _recover_build_unit_type(
+        "ENGLAND", [{"location": "Edinburgh", "type": "BUILD", "unitType:": ["FLEET"]}]
+    )
+    assert orders == [{"location": "Edinburgh", "type": "BUILD", "unitType": "FLEET"}]
+    assert "used 'unitType:' instead of 'unitType'" in warnings[0]
+    assert "treated as BUILD FLEET" in warnings[0]
+
+
+def test_recover_build_unit_type_leaves_multi_element_lists_untouched() -> None:
+    """A list with more than one element is not a confident unit-type recovery; leave the
+    order as-is so validation rejects it through the normal retry path."""
+    from agents.harness_bridge import _recover_build_unit_type
+
+    original = [{"location": "Edinburgh", "type": "BUILD", "unitType:": ["ARMY", "FLEET"]}]
+    orders, warnings = _recover_build_unit_type("ENGLAND", original)
+    assert orders == original
+    assert warnings == []
+
+
 def test_builds_turn_handler_recovers_build_order_missing_type(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2141,6 +2166,107 @@ def test_orders_turn_handler_degrades_when_nothing_salvageable(
     assert frames[0]["payload"]["reason"] == "ILLEGAL_ORDER"
     assert frames[0]["payload"]["fallback"] == "HOLD"
     assert frames[0]["payload"]["stage"] == "ORDERS"
+
+
+def test_orders_turn_handler_degrade_frame_carries_recovery_warnings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A recovery (e.g. 'to' -> 'destination') can still end in a degraded turn when the
+    rebuilt order is illegal; the DEGRADED_EVENT frame must carry the recovery warning so
+    these recoveries remain countable after the game, not just on the accept path."""
+    bad_order = {"type": "MOVE", "location": "PAR", "to": "XXX"}
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": _tool_use_stream("tool-1", "submit_orders", json.dumps({"orders": [bad_order]}))
+    }
+    _patch_boto3(
+        harness_client,
+        _lambda_partial_client(
+            [{"order": bad_order, "error": "'XXX' is not a legal destination."}]
+        ),
+        monkeypatch,
+    )
+    monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine")
+    monkeypatch.setattr("agents.harness_bridge._validate_orders", Mock(return_value="…illegal…"))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = orders_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"orderRetryLimit": 0, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"power": "FRANCE", "orders": []}
+    frames = write_frames_mock.call_args.args[1]
+    assert frames[0]["type"] == "DEGRADED_EVENT"
+    assert frames[0]["payload"]["reason"] == "ILLEGAL_ORDER"
+    assert frames[0]["payload"]["fallback"] == "HOLD"
+    assert frames[0]["payload"]["stage"] == "ORDERS"
+    assert frames[0]["payload"]["warnings"] == [
+        "FRANCE's MOVE order for the unit at 'PAR' used 'to' instead of 'destination'; "
+        "treated as MOVE to 'XXX'."
+    ]
+
+
+def test_builds_turn_handler_degrade_frame_carries_unit_type_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """End-to-end for both fixes: a single-element-list unitType (``"unitType:": ["FLEET"]``)
+    is recovered from the corrupted key, the rebuilt order still fails validation, and the
+    degrade frame carries the recovery warning (previously dropped on degraded turns)."""
+    bad_order = {"type": "BUILD", "location": "Edinburgh", "unitType:": ["FLEET"]}
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": _tool_use_stream("tool-1", "submit_orders", json.dumps({"orders": [bad_order]}))
+    }
+    _patch_boto3(
+        harness_client,
+        _lambda_partial_client(
+            [
+                {
+                    "order": {"type": "BUILD", "unitType": "FLEET", "location": "Edinburgh"},
+                    "error": _ERR_TERR,
+                }
+            ]
+        ),
+        monkeypatch,
+    )
+    monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine")
+    monkeypatch.setattr(
+        "agents.harness_bridge._validate_builds_orders", Mock(return_value=_ERR_TERR)
+    )
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.write_frames", write_frames_mock)
+
+    result = builds_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "requiredCount": 0,
+            "availableBuildLocations": [{"territory": "Edinburgh", "fleet": "Edinburgh"}],
+            "gameState": {"map": "standard", "phase": "1901-WINTER-ADJUSTMENT"},
+            "config": {"timing": {"orderRetryLimit": 0, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"power": "FRANCE", "orders": []}
+    frames = write_frames_mock.call_args.args[1]
+    assert frames[0]["type"] == "DEGRADED_EVENT"
+    assert frames[0]["payload"]["reason"] == "ILLEGAL_ORDER"
+    assert frames[0]["payload"]["fallback"] == "DISBAND"
+    assert frames[0]["payload"]["stage"] == "BUILDS"
+    assert frames[0]["payload"]["warnings"] == [
+        "FRANCE's BUILD order for 'Edinburgh' used 'unitType:' instead of 'unitType'; "
+        "treated as BUILD FLEET."
+    ]
 
 
 def test_retreats_turn_handler_salvages_valid_subset(
