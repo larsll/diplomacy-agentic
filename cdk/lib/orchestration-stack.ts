@@ -603,6 +603,72 @@ export class OrchestrationStack extends StageStack {
     });
     diaryPhase.itemProcessor(invokeDiaryTurn);
 
+    // A second diary visit, identical in shape, recaps Winter Adjustments specifically - it
+    // runs only when that phase happens, right after DiaryPhase has already recapped this
+    // season's movement (and any retreats), so every phase that can produce order outcomes
+    // gets its own diary entry before $.gameState.orderOutcomes moves on to the next one.
+    const buildsDiaryPhase = new sfn.Map(this, "BuildsDiaryPhase", {
+      itemsPath: "$.harnesses",
+      itemSelector: {
+        "harnessArn.$": "$$.Map.Item.Value.harnessArn",
+        "power.$": "$$.Map.Item.Value.power",
+        "modelId.$": "$$.Map.Item.Value.modelId",
+        "gameId.$": "$.gameId",
+        "gameState.$": "$.gameState",
+        "config.$": "$.config",
+      },
+      maxConcurrency: 7,
+      resultPath: "$.buildsDiaryResults",
+    });
+    const invokeBuildsDiaryTurn = new sfnTasks.LambdaInvoke(this, "InvokeBuildsDiaryTurn", {
+      lambdaFunction: diaryTurn,
+      payload: sfn.TaskInput.fromObject({
+        "harnessArn.$": "$.harnessArn",
+        "gameId.$": "$.gameId",
+        "power.$": "$.power",
+        "modelId.$": "$.modelId",
+        "gameState.$": "$.gameState",
+        "config.$": "$.config",
+      }),
+      payloadResponseOnly: true,
+      taskTimeout: sfn.Timeout.duration(Duration.seconds(260)),
+    });
+    invokeBuildsDiaryTurn.addRetry({
+      errors: ["BedrockThrottlingError"],
+      interval: Duration.seconds(2),
+      backoffRate: 2,
+      maxAttempts: 4,
+    });
+    const writeBuildsDiaryInfraFailure = new sfnTasks.LambdaInvoke(
+      this,
+      "WriteBuildsDiaryInfraFailure",
+      {
+        lambdaFunction: frameWriter,
+        payload: sfn.TaskInput.fromObject({
+          "gameId.$": "$.gameId",
+          frame: {
+            type: "DEGRADED_EVENT",
+            "phase.$": "$.gameState.phase",
+            "timestamp.$": "$$.State.EnteredTime",
+            payload: {
+              "power.$": "$.power",
+              reason: "TIMEOUT",
+              fallback: "SKIP",
+              stage: "DIARY",
+              "detail.$": "$.error.Cause",
+            },
+          },
+        }),
+        payloadResponseOnly: true,
+        resultPath: sfn.JsonPath.DISCARD,
+      },
+    );
+    invokeBuildsDiaryTurn.addCatch(writeBuildsDiaryInfraFailure, {
+      errors: ["States.ALL"],
+      resultPath: "$.error",
+    });
+    buildsDiaryPhase.itemProcessor(invokeBuildsDiaryTurn);
+
     // --- Season loop: retreats, then winter builds, then diary + win-condition check ---
     const checkNeedsAdjustments = new sfn.Choice(this, "CheckNeedsAdjustments");
 
@@ -721,10 +787,13 @@ export class OrchestrationStack extends StageStack {
       .next(retreatTurns)
       .next(adjudicateRetreats)
       .next(writeRetreatsResolutionFrames)
-      .next(checkNeedsAdjustments);
+      .next(diaryPhase);
+    // DiaryPhase now fires unconditionally after movement (and any retreats) resolve, before
+    // Winter Adjustments would otherwise overwrite $.gameState.orderOutcomes out from under it.
     const checkNeedsRetreats = new sfn.Choice(this, "CheckNeedsRetreats")
       .when(sfn.Condition.stringMatches("$.gameState.phase", "*-RETREAT"), selectRetreatHarnesses)
-      .otherwise(checkNeedsAdjustments);
+      .otherwise(diaryPhase);
+    diaryPhase.next(checkNeedsAdjustments);
 
     const selectAdjustmentHarnesses = new sfnTasks.LambdaInvoke(this, "SelectAdjustmentHarnesses", {
       lambdaFunction: props.engineFunction,
@@ -869,31 +938,20 @@ export class OrchestrationStack extends StageStack {
       .when(sfn.Condition.isPresent("$.activePowers.eliminated[0]"), writeEliminationFrame)
       .otherwise(updateActiveHarnesses);
     writeEliminationFrame.next(updateActiveHarnesses);
-    // DiaryPhase runs after every movement/retreat phase, but the win-condition check (and the
-    // once-per-year turn counter) must only run after Winter Adjustments, so each side marks
-    // whether this is the year-end visit before funnelling into the shared DiaryPhase map.
-    const markYearEnd = new sfn.Pass(this, "MarkYearEnd", {
-      result: sfn.Result.fromBoolean(true),
-      resultPath: "$.isYearEnd",
-    });
-    updateActiveHarnesses.next(markYearEnd).next(diaryPhase);
     selectActivePowers.next(checkEliminations);
     selectAdjustmentHarnesses
       .next(buildTurns)
       .next(adjudicateAdjustments)
       .next(writeAdjustmentsResolutionFrames)
       .next(selectActivePowers);
-    const markMidYear = new sfn.Pass(this, "MarkMidYear", {
-      result: sfn.Result.fromBoolean(false),
-      resultPath: "$.isYearEnd",
-    });
-    markMidYear.next(diaryPhase);
+    // No adjustments this season - the movement DiaryPhase above already recapped it, and only
+    // a Winter Adjustments turn needs the win-condition/turn-counter check.
     checkNeedsAdjustments
       .when(
         sfn.Condition.stringMatches("$.gameState.phase", "*-WINTER-ADJUSTMENT"),
         selectAdjustmentHarnesses,
       )
-      .otherwise(markMidYear);
+      .otherwise(markSeasonNarrator);
 
     // A power's supply-center count can only reach 18 while it still has a harness entry
     // (eliminated powers were already dropped from $.harnesses by SelectActivePowers above).
@@ -953,14 +1011,11 @@ export class OrchestrationStack extends StageStack {
       .when(lastPowerStanding, markLastPowerStanding)
       .when(turnLimitReached, markTurnLimit)
       .otherwise(incrementTurn);
-    // Only the year-end (post-Winter-Adjustments) DiaryPhase visit checks win conditions and
-    // advances the turn counter; mid-year visits (after Spring/Fall movement or retreats) go back
-    // into the next negotiation round. Both boundaries fire the season narrator (recapping the
-    // season that just ended) right before negotiation begins.
-    const afterDiaryPhase = new sfn.Choice(this, "AfterDiaryPhase")
-      .when(sfn.Condition.booleanEquals("$.isYearEnd", true), checkWinCondition)
-      .otherwise(markSeasonNarrator);
-    diaryPhase.next(afterDiaryPhase);
+    // Only Winter Adjustments (year-end) reaches BuildsDiaryPhase, so only that path checks win
+    // conditions and advances the turn counter; the non-adjustment path already went straight
+    // from CheckNeedsAdjustments to markSeasonNarrator above. Both boundaries fire the season
+    // narrator (recapping the season that just ended) right before negotiation begins.
+    updateActiveHarnesses.next(buildsDiaryPhase).next(checkWinCondition);
     markSeasonNarrator.next(invokeNarratorTurn);
 
     // The narrator no longer fires after movement. It now fires once per season, right before
