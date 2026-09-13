@@ -465,27 +465,45 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
               ".*adjudicate_movement.*orderResults.*WriteResolutionFrames.*CheckNeedsRetreats.*",
             ),
             Match.stringLikeRegexp(
-              ".*RESOLUTION.*gameState\\.orderOutcomes.*BOARD_STATE.*AdjudicateRetreats.*",
-            ),
-            Match.stringLikeRegexp(
-              ".*adjudicate_retreats.*retreatResults.*RetreatTurns.*retreatSelection\\.items.*InvokeRetreatTurn.*WriteRetreatsInfraFailure.*",
-            ),
-            Match.stringLikeRegexp(
-              ".*select_retreat_powers.*DiaryPhase.*AfterDiaryPhase.*harnesses.*InvokeDiaryTurn.*" +
+              ".*RESOLUTION.*gameState\\.orderOutcomes.*BOARD_STATE.*CheckNeedsRetreats.*" +
+                "DiaryPhase.*CheckNeedsAdjustments.*harnesses.*InvokeDiaryTurn.*" +
                 "BedrockThrottlingError.*States.ALL.*WriteDiaryInfraFailure.*",
             ),
+            Match.stringLikeRegexp(".*TIMEOUT.*SKIP.*DIARY.*WriteRetreatsResolutionFrames.*DiaryPhase.*"),
             Match.stringLikeRegexp(
-              ".*harnessArn.*gameId.*power.*modelId.*gameState.*config.*WriteDiaryInfraFailure.*",
-            ),
-            Match.stringLikeRegexp(".*TIMEOUT.*SKIP.*DIARY.*"),
-            Match.stringLikeRegexp(
-              ".*RESOLUTION.*gameState\\.orderOutcomes.*BOARD_STATE.*AdjudicateAdjustments.*WriteAdjustmentsResolutionFrames.*",
+              ".*RESOLUTION.*gameState\\.orderOutcomes.*BOARD_STATE.*AdjudicateRetreats.*" +
+                "WriteRetreatsResolutionFrames.*",
             ),
             Match.stringLikeRegexp(
-              ".*adjudicate_adjustments.*buildResults.*BuildTurns.*adjustmentSelection\\.items.*InvokeBuildTurn.*WriteBuildsInfraFailure.*",
+              ".*adjudicate_retreats.*retreatResults.*RetreatTurns.*retreatSelection\\.items.*" +
+                "InvokeRetreatTurn.*BedrockThrottlingError.*States.ALL.*WriteRetreatsInfraFailure.*",
             ),
             Match.stringLikeRegexp(
-              ".*select_adjustment_powers.*CheckWinCondition.*supplyCenters.*IsPresent.*MarkSoloVictory.*ComputeStandings.*",
+              ".*select_retreat_powers.*CheckNeedsAdjustments.*WINTER-ADJUSTMENT.*" +
+                "SelectAdjustmentHarnesses.*MarkSeasonNarrator.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*select_adjustment_powers.*BuildTurns.*adjustmentSelection\\.items.*" +
+                "InvokeBuildTurn.*BedrockThrottlingError.*States.ALL.*WriteBuildsInfraFailure.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*adjudicate_adjustments.*buildResults.*WriteAdjustmentsResolutionFrames.*SelectActivePowers.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*RESOLUTION.*gameState\\.orderOutcomes.*BOARD_STATE.*SelectActivePowers.*" +
+                "CheckEliminations.*activePowers.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*select_active_powers.*CheckEliminations.*activePowers\\.eliminated\\[0\\].*" +
+                "UpdateActiveHarnesses.*BuildsDiaryPhase.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*ELIMINATION.*activePowers\\.eliminated.*BuildsDiaryPhase.*CheckWinCondition.*" +
+                "harnesses.*InvokeBuildsDiaryTurn.*BedrockThrottlingError.*States.ALL.*" +
+                "WriteBuildsDiaryInfraFailure.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*TIMEOUT.*SKIP.*DIARY.*CheckWinCondition.*supplyCenters.*MarkSoloVictory.*ComputeStandings.*",
             ),
             Match.stringLikeRegexp(
               ".*compute_standings.*MarkLastPowerStanding.*MarkTurnLimit.*WriteGameEnd.*",
