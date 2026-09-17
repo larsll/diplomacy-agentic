@@ -1,16 +1,180 @@
 [
-  {"provider": "bedrock", "modelId": "global.anthropic.claude-sonnet-5", "displayName": "Claude Sonnet 5", "inputPricePer1k": 0.002, "outputPricePer1k": 0.010, "cacheReadPricePer1k": 0.0002, "cacheWritePricePer1k": 0.0025, "additionalParams": {"additionalModelRequestFields": {"thinking": {"type": "adaptive"}, "output_config": {"effort": "medium"}}}},
-  {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "displayName": "Claude Sonnet 5 (EU)", "inputPricePer1k": 0.002, "outputPricePer1k": 0.010, "cacheReadPricePer1k": 0.0002, "cacheWritePricePer1k": 0.0025, "additionalParams": {"additionalModelRequestFields": {"thinking": {"type": "adaptive"}, "output_config": {"effort": "medium"}}}},
-  {"provider": "bedrock", "modelId": "global.anthropic.claude-haiku-4-5-20251001-v1:0", "displayName": "Claude Haiku 4.5", "inputPricePer1k": 0.001, "outputPricePer1k": 0.005, "cacheReadPricePer1k": 0.0001, "cacheWritePricePer1k": 0.00125},
-  {"provider": "bedrock", "modelId": "eu.amazon.nova-pro-v1:0", "displayName": "Amazon Nova Pro (EU)", "inputPricePer1k": 0.00105, "outputPricePer1k": 0.0042},
-  {"provider": "bedrock", "modelId": "global.xai.grok-4.6", "displayName": "Grok 4.6", "inputPricePer1k": 0.002, "outputPricePer1k": 0.006},
-  {"provider": "bedrock", "modelId": "nvidia.nemotron-super-3-120b", "displayName": "NVIDIA Nemotron 3 Super 120B", "inputPricePer1k": 0.00018, "outputPricePer1k": 0.00078, "apiFormat": "responses", "additionalParams": {"reasoning": {"effort": "medium"}}},
-  {"provider": "bedrock", "modelId": "nvidia.nemotron-nano-3-30b", "displayName": "NVIDIA Nemotron 3 Nano 30B", "inputPricePer1k": 0.000072, "outputPricePer1k": 0.000288, "apiFormat": "responses", "additionalParams": {"reasoning": {"effort": "medium"}}},
-  {"provider": "bedrock", "modelId": "google.gemma-4-26b-a4b", "displayName": "Google Gemma 4 26B", "inputPricePer1k": 0.000156, "outputPricePer1k": 0.00048, "apiFormat": "responses", "additionalParams": {"reasoning": {"effort": "medium"}}},
-  {"provider": "bedrock", "modelId": "google.gemma-4-31b", "displayName": "Google Gemma 4 31B", "inputPricePer1k": 0.000168, "outputPricePer1k": 0.00048, "apiFormat": "responses", "additionalParams": {"reasoning": {"effort": "medium"}}},
-  {"provider": "bedrock", "modelId": "openai.gpt-oss-120b", "displayName": "OpenAI GPT-OSS 120B", "inputPricePer1k": 0.0002, "outputPricePer1k": 0.00079, "apiFormat": "responses", "additionalParams": {"reasoning": {"effort": "medium"}}},
-  {"provider": "bedrock", "modelId": "qwen.qwen3-32b", "displayName": "Qwen3 32B", "inputPricePer1k": 0.0002, "outputPricePer1k": 0.00079, "apiFormat": "chat_completions"},
-  {"provider": "bedrock", "modelId": "zai.glm-4.7-flash", "displayName": "Z.AI GLM-4.7 Flash", "inputPricePer1k": 0.00008, "outputPricePer1k": 0.00048, "apiFormat": "converse_stream", "additionalParams": {"additionalModelRequestFields": {"thinking": {"type": "enabled"}}}},
-  {"provider": "bedrock", "modelId": "minimax.minimax-m2.5", "displayName": "MiniMax M2.5", "inputPricePer1k": 0.00036, "outputPricePer1k": 0.00144, "apiFormat": "converse_stream", "additionalParams": {"additionalModelRequestFields": {"thinking": {"type": "enabled"}}}},
-  {"provider": "bedrock", "modelId": "mistral.magistral-small-2509", "displayName": "Mistral Magistral Small 2509", "inputPricePer1k": 0.0006, "outputPricePer1k": 0.0018, "apiFormat": "responses", "additionalParams": {"reasoning": {"effort": "medium"}}}
+  {
+    "provider": "bedrock",
+    "modelId": "global.anthropic.claude-sonnet-5",
+    "displayName": "Claude Sonnet 5",
+    "inputPricePer1k": 0.002,
+    "outputPricePer1k": 0.010,
+    "cacheReadPricePer1k": 0.0002,
+    "cacheWritePricePer1k": 0.0025,
+    "additionalParams": {
+      "additionalModelRequestFields": {
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "medium"
+        }
+      }
+    }
+  },
+  {
+    "provider": "bedrock",
+    "modelId": "eu.anthropic.claude-sonnet-5",
+    "displayName": "Claude Sonnet 5 (EU)",
+    "inputPricePer1k": 0.002,
+    "outputPricePer1k": 0.010,
+    "cacheReadPricePer1k": 0.0002,
+    "cacheWritePricePer1k": 0.0025,
+    "additionalParams": {
+      "additionalModelRequestFields": {
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "medium"
+        }
+      }
+    }
+  },
+  {
+    "provider": "bedrock",
+    "modelId": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+    "displayName": "Claude Haiku 4.5",
+    "inputPricePer1k": 0.001,
+    "outputPricePer1k": 0.005,
+    "cacheReadPricePer1k": 0.0001,
+    "cacheWritePricePer1k": 0.00125
+  },
+  {
+    "provider": "bedrock",
+    "modelId": "eu.amazon.nova-pro-v1:0",
+    "displayName": "Amazon Nova Pro (EU)",
+    "inputPricePer1k": 0.00105,
+    "outputPricePer1k": 0.0042
+  },
+  {
+    "provider": "bedrock",
+    "modelId": "global.xai.grok-4.6",
+    "displayName": "Grok 4.6",
+    "inputPricePer1k": 0.002,
+    "outputPricePer1k": 0.006,
+    "cacheReadPricePer1k": 0.0005
+  },
+  {
+    "provider": "bedrock",
+    "modelId": "nvidia.nemotron-super-3-120b",
+    "displayName": "NVIDIA Nemotron 3 Super 120B",
+    "inputPricePer1k": 0.00018,
+    "outputPricePer1k": 0.00078,
+    "apiFormat": "responses",
+    "additionalParams": {
+      "reasoning": {
+        "effort": "medium"
+      }
+    }
+  },
+  {
+    "provider": "bedrock",
+    "modelId": "nvidia.nemotron-nano-3-30b",
+    "displayName": "NVIDIA Nemotron 3 Nano 30B",
+    "inputPricePer1k": 0.000072,
+    "outputPricePer1k": 0.000288,
+    "apiFormat": "responses",
+    "additionalParams": {
+      "reasoning": {
+        "effort": "medium"
+      }
+    }
+  },
+  {
+    "provider": "bedrock",
+    "modelId": "google.gemma-4-26b-a4b",
+    "displayName": "Google Gemma 4 26B",
+    "inputPricePer1k": 0.000156,
+    "outputPricePer1k": 0.00048,
+    "apiFormat": "responses",
+    "additionalParams": {
+      "reasoning": {
+        "effort": "medium"
+      }
+    }
+  },
+  {
+    "provider": "bedrock",
+    "modelId": "google.gemma-4-31b",
+    "displayName": "Google Gemma 4 31B",
+    "inputPricePer1k": 0.000168,
+    "outputPricePer1k": 0.00048,
+    "apiFormat": "responses",
+    "additionalParams": {
+      "reasoning": {
+        "effort": "medium"
+      }
+    }
+  },
+  {
+    "provider": "bedrock",
+    "modelId": "openai.gpt-oss-120b",
+    "displayName": "OpenAI GPT-OSS 120B",
+    "inputPricePer1k": 0.0002,
+    "outputPricePer1k": 0.00079,
+    "apiFormat": "responses",
+    "additionalParams": {
+      "reasoning": {
+        "effort": "medium"
+      }
+    }
+  },
+  {
+    "provider": "bedrock",
+    "modelId": "qwen.qwen3-32b",
+    "displayName": "Qwen3 32B",
+    "inputPricePer1k": 0.0002,
+    "outputPricePer1k": 0.00079,
+    "apiFormat": "chat_completions"
+  },
+  {
+    "provider": "bedrock",
+    "modelId": "zai.glm-4.7-flash",
+    "displayName": "Z.AI GLM-4.7 Flash",
+    "inputPricePer1k": 0.00008,
+    "outputPricePer1k": 0.00048,
+    "apiFormat": "converse_stream",
+    "additionalParams": {
+      "additionalModelRequestFields": {
+        "thinking": {
+          "type": "enabled"
+        }
+      }
+    }
+  },
+  {
+    "provider": "bedrock",
+    "modelId": "minimax.minimax-m2.5",
+    "displayName": "MiniMax M2.5",
+    "inputPricePer1k": 0.00036,
+    "outputPricePer1k": 0.00144,
+    "apiFormat": "converse_stream",
+    "additionalParams": {
+      "additionalModelRequestFields": {
+        "thinking": {
+          "type": "enabled"
+        }
+      }
+    }
+  },
+  {
+    "provider": "bedrock",
+    "modelId": "mistral.magistral-small-2509",
+    "displayName": "Mistral Magistral Small 2509",
+    "inputPricePer1k": 0.0006,
+    "outputPricePer1k": 0.0018,
+    "apiFormat": "responses",
+    "additionalParams": {
+      "reasoning": {
+        "effort": "medium"
+      }
+    }
+  }
 ]
