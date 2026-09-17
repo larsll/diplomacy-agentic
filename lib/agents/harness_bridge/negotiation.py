@@ -44,6 +44,7 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
                 model_id=event.get("modelId"),
                 messages=messages,
                 timeout_s=timeout_s,
+                phase="negotiate",
             )
         except AgentTimeoutError:
             return _write_negotiation_degraded(game_id, power, phase, "TIMEOUT")
@@ -81,6 +82,7 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
                     }
                     for tool_result in result.tool_results
                 ],
+                phase="negotiate",
             )
             return {"written": written, "ready": result.ready}
         if attempt == _MAX_TOOL_CORRECTION_ATTEMPTS:

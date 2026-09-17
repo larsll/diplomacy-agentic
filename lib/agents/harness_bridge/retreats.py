@@ -53,6 +53,7 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
                 model_id=event.get("modelId"),
                 messages=messages,
                 timeout_s=timeout_s,
+                phase="retreats",
             )
         except AgentTimeoutError:
             return _write_retreats_degraded(game_id, power, phase, "TIMEOUT")
@@ -117,6 +118,7 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
                 tool_results=_uniform_success_results(
                     tool_calls, submit_orders_call["id"], "Retreat orders accepted and applied."
                 ),
+                phase="retreats",
             )
             return {"power": power, "orders": orders}
         if attempt == retry_limit:

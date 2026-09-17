@@ -3183,3 +3183,151 @@ def test_builds_final_no_tool_triggers_reask(monkeypatch: pytest.MonkeyPatch) ->
     reask_text = reask_msgs[0]["content"][0]["text"]
     assert "Are you sure you want to forfeit" in reask_text
     assert any(f["type"] == "ORDER_SUBMITTED" for f in write_frames_mock.call_args.args[1])
+
+
+def test_harness_bridge_records_usage_from_metadata_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A metadata event should trigger usage recording without breaking the response."""
+    from unittest.mock import patch
+
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": [
+            {
+                "contentBlockStart": {
+                    "contentBlockIndex": 0,
+                    "start": {"toolUse": {"toolUseId": "tool-1", "name": "send_message"}},
+                }
+            },
+            {
+                "contentBlockDelta": {
+                    "contentBlockIndex": 0,
+                    "delta": {"toolUse": {"input": '{"to":"ENGLAND","body":"Peace?"}'}},
+                }
+            },
+            {
+                "metadata": {
+                    "metrics": {"latencyMs": 4200},
+                    "usage": {
+                        "inputTokens": 2500,
+                        "outputTokens": 300,
+                        "cacheReadInputTokens": 200,
+                        "cacheWriteInputTokens": 100,
+                    },
+                }
+            },
+        ]
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games-test")
+
+    write_frames_mock = Mock()
+    boto3_resource_mock = Mock()
+
+    with (
+        patch("orchestration.frame_writer.write_frames", write_frames_mock),
+        patch("boto3.resource", boto3_resource_mock),
+    ):
+        response = harness_lambda_handler(
+            {
+                "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+                "gameId": "game-usage",
+                "power": "FRANCE",
+                "modelId": "global.anthropic.claude-sonnet-5",
+                "phase": "negotiate",
+                "round": 1,
+                "inbox": [],
+                "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            },
+            None,
+        )
+
+    # The response is still correct
+    assert response["toolCalls"] == [
+        {"id": "tool-1", "name": "send_message", "input": {"to": "ENGLAND", "body": "Peace?"}}
+    ]
+
+    # Usage was recorded: write_frames called with a USAGE_REPORTED frame
+    assert write_frames_mock.call_count == 1
+    frames_arg = write_frames_mock.call_args.args[1]
+    frame = frames_arg[0]
+    assert frame["type"] == "USAGE_REPORTED"
+    assert frame["phase"] == "negotiate"
+    assert frame["payload"]["power"] == "FRANCE"
+    assert frame["payload"]["modelId"] == "global.anthropic.claude-sonnet-5"
+    assert frame["payload"]["costComputed"] is True
+    assert frame["payload"]["inputTokens"] == 2500
+    assert frame["payload"]["outputTokens"] == 300
+    assert frame["payload"]["latencyMs"] == 4200
+
+    # Games table updated with atomic ADD
+    boto3_resource_mock.return_value.Table.return_value.update_item.assert_called_once()
+    kwargs = boto3_resource_mock.return_value.Table.return_value.update_item.call_args.kwargs
+    assert kwargs["Key"] == {"PK": "GAME#game-usage", "SK": "META"}
+    assert kwargs["UpdateExpression"] == "ADD totalSpendUsd :c"
+
+
+def test_harness_bridge_usage_recording_failure_does_not_break_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If usage recording raises, the handler should still return the correct response."""
+    from unittest.mock import patch
+
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": [
+            {
+                "contentBlockStart": {
+                    "contentBlockIndex": 0,
+                    "start": {"toolUse": {"toolUseId": "tool-1", "name": "send_message"}},
+                }
+            },
+            {
+                "contentBlockDelta": {
+                    "contentBlockIndex": 0,
+                    "delta": {"toolUse": {"input": '{"to":"GERMANY","body":"Alliance?"}'}},
+                }
+            },
+            {
+                "metadata": {
+                    "metrics": {"latencyMs": 1000},
+                    "usage": {
+                        "inputTokens": 1000,
+                        "outputTokens": 100,
+                        "cacheReadInputTokens": 0,
+                        "cacheWriteInputTokens": 0,
+                    },
+                }
+            },
+        ]
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games-test")
+
+    # write_frames raises — simulates DynamoDB unavailability
+    def _raise(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("DynamoDB unavailable")
+
+    with (
+        patch("orchestration.frame_writer.write_frames", side_effect=_raise),
+        patch("boto3.resource", side_effect=RuntimeError("no dynamodb")),
+    ):
+        response = harness_lambda_handler(
+            {
+                "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+                "gameId": "game-err",
+                "power": "FRANCE",
+                "modelId": "global.anthropic.claude-sonnet-5",
+                "phase": "negotiate",
+                "round": 1,
+                "inbox": [],
+                "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            },
+            None,
+        )
+
+    # Response is still correct despite recording failure
+    assert response["toolCalls"] == [
+        {"id": "tool-1", "name": "send_message", "input": {"to": "GERMANY", "body": "Alliance?"}}
+    ]

@@ -16,7 +16,13 @@ from agents.adapter_types import (
     BedrockThrottlingError,
 )
 
-from ._common import _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS, _log_event, _model_catalog_by_id
+from ._common import (
+    _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS,
+    _log_event,
+    _model_catalog_by_id,
+    _record_invocation_usage,
+    _usage_from_metadata,
+)
 
 
 @cache
@@ -57,8 +63,14 @@ def _invoke_once(
     model_id: str | None,
     messages: list[dict[str, Any]],
     timeout_s: int = _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS,
+    phase: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Call invoke_harness once and return its tool calls, raising on infra/protocol failures."""
+    """Call invoke_harness once and return its tool calls, raising on infra/protocol failures.
+
+    Every invocation here also records its token usage and computed cost (a `USAGE_REPORTED`
+    frame plus an atomic `totalSpendUsd` increment) - `phase` labels the record; pass it for
+    all call sites so the record is attributable.
+    """
     invoke_kwargs: dict[str, Any] = {
         "harnessArn": harness_arn,
         "runtimeSessionId": _agentcore_session_id(game_id, power),
@@ -103,13 +115,19 @@ def _invoke_once(
             raise AgentTimeoutError("AgentCore Harness invocation timed out") from error
         raise
 
+    # Record usage even when the reply is malformed/no-tool-use: the model still spent
+    # tokens and the account still owes the provider, so the spend must still be captured.
+    usage: dict[str, int] | None = None
+    latency_ms: int | float | None = None
     try:
-        tool_calls, text_output = _collect_tool_calls(response["stream"])
+        tool_calls, text_output, usage, latency_ms = _collect_tool_calls(response["stream"])
     except (KeyError, TypeError, ValueError) as error:
+        _record_invocation_usage(game_id, phase, power, model_id, usage, latency_ms)
         raise AgentMalformedOutputError(
             f"Harness returned malformed tool use: {error!r}"
         ) from error
     if not tool_calls:
+        _record_invocation_usage(game_id, phase, power, model_id, usage, latency_ms)
         raise AgentMalformedOutputError(
             f"Harness returned no tool use. Output was: {text_output or '(empty)'!r}"
         )
@@ -120,7 +138,10 @@ def _invoke_once(
         power=power,
         toolCalls=tool_calls,
         textOutput=text_output,
+        usage=usage,
+        latencyMs=latency_ms,
     )
+    _record_invocation_usage(game_id, phase, power, model_id, usage, latency_ms)
     return tool_calls
 
 
@@ -150,10 +171,28 @@ def _sanitize_agentcore_id(value: str) -> str:
 
 def _collect_tool_calls(
     stream: Iterable[Mapping[str, Any]],
-) -> tuple[list[dict[str, Any]], str]:
+) -> tuple[list[dict[str, Any]], str, dict[str, int] | None, int | float | None]:
+    """Parse the Harness stream into (tool_calls, text_output, usage, latency_ms).
+
+    `usage` and `latency_ms` come from the stream's terminal `metadata` event (the Harness
+    reports `usage.{input,output}Tokens`, `usage.cache{Read,Write}InputTokens`,
+    `metrics.latencyMs`). If the provider/model does not report a `metadata` event both are
+    None - callers must record usage even when it is absent so every invocation is accounted
+    for (with `costComputed: false` when there is nothing to price).
+    """
     tool_calls: dict[int, dict[str, str]] = {}
     text_output = ""
+    usage: dict[str, int] | None = None
+    latency_ms: int | float | None = None
     for event in stream:
+        if "metadata" in event:
+            event_usage = _usage_from_metadata(event["metadata"])
+            if event_usage is not None:
+                usage = event_usage
+            metrics = event.get("metadata", {}).get("metrics", {})
+            latency = metrics.get("latencyMs") if isinstance(metrics, Mapping) else None
+            if isinstance(latency, int | float) and not isinstance(latency, bool):
+                latency_ms = latency
         if "contentBlockStart" in event:
             block = event["contentBlockStart"]
             tool_use = block["start"].get("toolUse")
@@ -181,4 +220,4 @@ def _collect_tool_calls(
             "input": json.loads(tool_call["input"] or "{}"),
         }
         for _, tool_call in sorted(tool_calls.items())
-    ], text_output
+    ], text_output, usage, latency_ms

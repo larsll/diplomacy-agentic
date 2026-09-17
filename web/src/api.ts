@@ -46,8 +46,24 @@ export const GAME_STATUS_INDICATOR_TYPE: Record<string, "success" | "error" | "i
   FAILED: "error",
 };
 
+export interface SpendBucket {
+  invocations: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadInputTokens: number;
+  cacheWriteInputTokens: number;
+  costUsd: number;
+}
+
+export interface SpendBreakdown {
+  byPower: Record<string, SpendBucket>;
+  byPhase: Record<string, SpendBucket>;
+  total: SpendBucket;
+}
+
 export interface GameDetail extends GameSummary {
   resolvedConfig: GameConfig;
+  spendBreakdown: SpendBreakdown;
 }
 
 export interface Frame {

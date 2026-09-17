@@ -51,6 +51,7 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 model_id=event.get("modelId"),
                 messages=messages,
                 timeout_s=timeout_s,
+                phase="orders",
             )
         except AgentTimeoutError:
             return _write_orders_degraded(game_id, power, phase, "TIMEOUT")
@@ -127,6 +128,7 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 tool_results=_uniform_success_results(
                     tool_calls, submit_orders_call["id"], confirmation_text
                 ),
+                phase="orders",
             )
             return {"power": power, "orders": orders}
         if attempt == retry_limit:

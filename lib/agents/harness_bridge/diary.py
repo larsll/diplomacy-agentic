@@ -38,6 +38,7 @@ def _diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
                 model_id=event.get("modelId"),
                 messages=messages,
                 timeout_s=timeout_s,
+                phase="diary",
             )
         except AgentTimeoutError:
             return _write_diary_degraded(game_id, power, phase, "TIMEOUT")

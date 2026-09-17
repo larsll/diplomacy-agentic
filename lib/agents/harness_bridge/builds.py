@@ -99,6 +99,7 @@ def _confirm_build_forfeiture(
             model_id=event.get("modelId"),
             messages=messages,
             timeout_s=event["config"]["timing"]["modelCallTimeoutSeconds"],
+            phase="builds",
         )
     except (AgentTimeoutError, AgentMalformedOutputError):
         return _ForfeitFailure("Build forfeiture could not be confirmed; the re-ask failed.")
@@ -123,6 +124,7 @@ def _confirm_build_forfeiture(
             tool_results=_uniform_success_results(
                 tool_calls, submit_orders_call["id"], "Forfeiture confirmed; no builds submitted."
             ),
+            phase="builds",
         )
         return _ForfeitOutcome.CONFIRMED
     error_detail = _validate_builds_orders(event["gameState"], power, orders)
@@ -148,6 +150,7 @@ def _confirm_build_forfeiture(
             tool_results=_uniform_success_results(
                 tool_calls, submit_orders_call["id"], "Build orders accepted and applied."
             ),
+            phase="builds",
         )
         return {"power": power, "orders": orders}
     salvaged = _salvage_valid_orders(
@@ -191,6 +194,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 model_id=event.get("modelId"),
                 messages=messages,
                 timeout_s=timeout_s,
+                phase="builds",
             )
         except AgentTimeoutError:
             # Issue #33: a timeout forfeits the build quota; make one confirmation ask first.
@@ -294,6 +298,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                     tool_results=_uniform_success_results(
                         tool_calls, submit_orders_call["id"], "Build orders accepted and applied."
                     ),
+                    phase="builds",
                 )
             return {"power": power, "orders": orders}
         if attempt == retry_limit:

@@ -10,10 +10,11 @@ import Header from "@cloudscape-design/components/header";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
 import Table from "@cloudscape-design/components/table";
+import type { TableProps } from "@cloudscape-design/components/table";
 import Tabs from "@cloudscape-design/components/tabs";
 import { useNavigate, useParams } from "react-router-dom";
 
-import type { Frame, GameDetail } from "../api";
+import type { Frame, GameDetail, SpendBreakdown, SpendBucket } from "../api";
 import {
   GAME_STATUS_INDICATOR_TYPE,
   abortGame,
@@ -145,6 +146,7 @@ export default function Replay() {
         />
       ) : (
         <CompletedGameGrid
+          game={game}
           frames={frames}
           selectedPhase={selectedPhase}
           onSelectPhase={setSelectedPhase}
@@ -214,10 +216,12 @@ interface TurnSummary {
 }
 
 function CompletedGameGrid({
+  game,
   frames,
   selectedPhase,
   onSelectPhase,
 }: {
+  game: GameDetail;
   frames: Frame[];
   selectedPhase: string | null;
   onSelectPhase: (phase: string | null) => void;
@@ -266,6 +270,7 @@ function CompletedGameGrid({
       negotiations: [],
       orders: [],
       cleanup: [],
+      spend: [],
     };
     selectedFrames.forEach((frame) => groups[tabForFrame(frame)].push(frame));
     return groups;
@@ -445,6 +450,24 @@ function CompletedGameGrid({
                 label: "Adjudication",
                 content: <FrameList frames={framesByTab.cleanup} />,
               },
+              {
+                id: "spend",
+                label: "Spend",
+                content: (
+                  <SpaceBetween size="l">
+                    <SpendPanel
+                      totalSpendUsd={game.totalSpendUsd}
+                      spendBreakdown={game.spendBreakdown}
+                    />
+                    {framesByTab.spend.length > 0 && (
+                      <SpaceBetween size="xs">
+                        <Header variant="h3">This turn's invocations</Header>
+                        <FrameList frames={framesByTab.spend} />
+                      </SpaceBetween>
+                    )}
+                  </SpaceBetween>
+                ),
+              },
             ]}
           />
         )}
@@ -454,7 +477,7 @@ function CompletedGameGrid({
   );
 }
 
-type TurnTabId = "narrator" | "negotiations" | "orders" | "cleanup";
+type TurnTabId = "narrator" | "negotiations" | "orders" | "cleanup" | "spend";
 
 // Maps a DEGRADED_EVENT's originating stage (see cdk/lib/orchestration-stack.ts) to the tab it
 // should surface in, so a failed negotiation/order/etc. shows up next to its normal frames.
@@ -471,6 +494,8 @@ const STAGE_TAB: Record<string, TurnTabId> = {
 // then negotiations, then orders, then adjudication/cleanup.
 function tabForFrame(frame: Frame): TurnTabId {
   switch (frame.type) {
+    case "USAGE_REPORTED":
+      return "spend";
     case "NARRATION":
     case "DIARY_ENTRY":
       return "narrator";
@@ -597,6 +622,151 @@ function formatOrder(order: {
     return `${order.type} ${order.location} -> ${order.destination}`;
   }
   return `${order.type} ${order.location}`;
+}
+
+function usageCostUsd(payload: Record<string, unknown>): number {
+  const value = payload["costUsd"];
+  return typeof value === "number" ? value : 0;
+}
+
+function usageLatencyMs(payload: Record<string, unknown>): number | null {
+  const value = payload["latencyMs"];
+  return typeof value === "number" ? value : null;
+}
+
+// Renders one USAGE_REPORTED frame (a single Harness invocation's token usage + cost).
+function UsageCard({ payload }: { payload: Record<string, unknown> }) {
+  const cost = usageCostUsd(payload);
+  const latency = usageLatencyMs(payload);
+  const assumptions = Array.isArray(payload["assumptions"])
+    ? (payload["assumptions"] as string[])
+    : [];
+  const num = (key: string): number | null => {
+    const value = payload[key];
+    return typeof value === "number" ? value : null;
+  };
+  const cacheRead = num("cacheReadInputTokens");
+  const cacheWrite = num("cacheWriteInputTokens");
+  const input = num("inputTokens");
+  const output = num("outputTokens");
+
+  const tokenSummary =
+    [
+      input != null ? `${input} in` : null,
+      output != null ? `${output} out` : null,
+      cacheRead != null && cacheRead > 0 ? `${cacheRead} cache-read` : null,
+      cacheWrite != null && cacheWrite > 0 ? `${cacheWrite} cache-write` : null,
+    ]
+      .filter((part): part is string => part != null)
+      .join(", ");
+
+  return (
+    <Container
+      header={
+        <Header variant="h3">
+          Usage — <PowerBadge power={str(payload, "power")} />
+        </Header>
+      }
+    >
+      <SpaceBetween size="xs">
+        <Box>
+          <b>${cost.toFixed(6)}</b>
+          {latency != null ? ` · ${latency} ms` : ""}
+          {str(payload, "modelId") ? ` · ${str(payload, "modelId")}` : ""}
+        </Box>
+        {tokenSummary ? (
+          <Box color="text-body-secondary">{tokenSummary} tokens</Box>
+        ) : null}
+        {!payload["costComputed"] ? (
+          <Alert type="warning">Cost not computed for this invocation.</Alert>
+        ) : null}
+        {assumptions.length > 0 ? (
+          <Alert type="info">{assumptions.join("; ")}</Alert>
+        ) : null}
+      </SpaceBetween>
+    </Container>
+  );
+}
+
+function SpendPanel({
+  totalSpendUsd,
+  spendBreakdown,
+}: {
+  totalSpendUsd: number;
+  spendBreakdown?: SpendBreakdown;
+}) {
+  if (!spendBreakdown) {
+    return (
+      <Box>
+        Total spend: <b>${totalSpendUsd.toFixed(4)}</b>
+      </Box>
+    );
+  }
+
+  type BucketRow = SpendBucket & { name: string };
+
+  const bucketColumns: TableProps.ColumnDefinition<BucketRow>[] = [
+    { id: "invocations", header: "Calls", cell: (item) => item.invocations },
+    { id: "inputTokens", header: "In", cell: (item) => item.inputTokens },
+    { id: "outputTokens", header: "Out", cell: (item) => item.outputTokens },
+    {
+      id: "cacheReadInputTokens",
+      header: "Cache in",
+      cell: (item) => item.cacheReadInputTokens,
+    },
+    {
+      id: "cacheWriteInputTokens",
+      header: "Cache write",
+      cell: (item) => item.cacheWriteInputTokens,
+    },
+    {
+      id: "costUsd",
+      header: "Cost (USD)",
+      cell: (item) => `$${item.costUsd.toFixed(6)}`,
+    },
+  ];
+
+  const byPowerRows = Object.entries(spendBreakdown.byPower).map(
+    ([name, bucket]) => ({ name, ...bucket }),
+  );
+  const byPhaseRows = Object.entries(spendBreakdown.byPhase).map(
+    ([name, bucket]) => ({ name, ...bucket }),
+  );
+
+  return (
+    <SpaceBetween size="m">
+      <Box>
+        Total spend: <b>${totalSpendUsd.toFixed(4)}</b> across{" "}
+        {spendBreakdown.total.invocations} Harness invocation(s) —{" "}
+        {spendBreakdown.total.inputTokens} input /{" "}
+        {spendBreakdown.total.outputTokens} output tokens
+      </Box>
+      {byPowerRows.length === 0 ? (
+        <Box>No Harness usage recorded yet.</Box>
+      ) : (
+        <>
+          <SpaceBetween size="xs">
+            <Header variant="h3">By power</Header>
+            <Table
+              columnDefinitions={bucketColumns}
+              items={byPowerRows}
+              trackBy={(row) => row.name}
+              variant="embedded"
+            />
+          </SpaceBetween>
+          <SpaceBetween size="xs">
+            <Header variant="h3">By phase</Header>
+            <Table
+              columnDefinitions={bucketColumns}
+              items={byPhaseRows}
+              trackBy={(row) => row.name}
+              variant="embedded"
+            />
+          </SpaceBetween>
+        </>
+      )}
+    </SpaceBetween>
+  );
 }
 
 function FrameLine({ frame }: { frame: Frame }) {
@@ -733,6 +903,8 @@ function FrameLine({ frame }: { frame: Frame }) {
         </SpaceBetween>
       );
     }
+    case "USAGE_REPORTED":
+      return <UsageCard payload={payload} />;
     default:
       return (
         <Box>

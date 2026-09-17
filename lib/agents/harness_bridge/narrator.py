@@ -44,6 +44,7 @@ def _narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
                 model_id=event.get("modelId"),
                 messages=messages,
                 timeout_s=timeout_s,
+                phase="narrate",
             )
         except AgentTimeoutError:
             return _write_narrator_degraded(game_id, phase, "TIMEOUT", previous_summary)

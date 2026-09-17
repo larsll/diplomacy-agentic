@@ -46,6 +46,7 @@ def _send_confirmation(
     tool_calls: list[dict[str, Any]],
     tool_results: list[dict[str, Any]],
     timeout_s: int = _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS,
+    phase: str | None = None,
 ) -> None:
     """Send a final toolResult turn so the Harness session records this turn's outcome.
 
@@ -61,6 +62,7 @@ def _send_confirmation(
             model_id=model_id,
             messages=_tool_result_message(tool_calls, tool_results),
             timeout_s=timeout_s,
+            phase=phase,
         )
     except (AgentTimeoutError, AgentMalformedOutputError, ClientError) as error:
         # Any failure here (including the harness's streaming "maximum token limit"

@@ -52,7 +52,7 @@ Validation rules (JSON Schema, `lib/config/game-config.schema.json`):
 
 `type` ∈ `MESSAGE`, `NEGOTIATION_READY`, `ORDER_SUBMITTED`, `RESOLUTION`, `NARRATION`,
 `BOARD_STATE`, `DEGRADED_EVENT`, `GUARDRAIL_INTERVENTION`, `BUDGET_STOPPED`, `ABORTED`,
-`ELIMINATION`, `GAME_END`.
+`ELIMINATION`, `GAME_END`, `USAGE_REPORTED`.
 
 Example payloads:
 
@@ -97,13 +97,33 @@ Example payloads:
 
 // GAME_END
 { "reason": "SOLO_VICTORY" | "LAST_POWER_STANDING" | "TURN_LIMIT", "winners": ["FRANCE"], "standings": [{ "power": "FRANCE", "supplyCenters": 18 }, ...] }
+
+// USAGE_REPORTED
+{ "power": "FRANCE", "modelId": "global.anthropic.claude-sonnet-5", "costUsd": 0.007145, "costComputed": true, "inputTokens": 2500, "outputTokens": 300, "cacheReadInputTokens": 200, "cacheWriteInputTokens": 100, "latencyMs": 4200, "phase": "negotiate" }
+// One per Harness invocation (so retry/confirmation/salvage calls each get their own record).
+// `costUsd` is computed from lib/config/model-catalog.json; when it could not be priced
+// (unknown model, or no pricing entry) `costComputed` is false and `assumptions` explains the
+// fallback (e.g. cache tokens billed at the input price for a model without cache prices).
+// The frame's top-level `phase` carries the same label as `payload.phase`.
 ```
 
 Frame numbering is monotonic per game (a DynamoDB atomic counter item). Replay UI queries `Frames`
 by `PK=GAME#<id>` sorted by `SK`, paginated — message-by-message playback for free.
 
-**`ModelPricing`** — a static mapping `modelId` → `{ inputPer1k, outputPer1k }` in USD (bundled
-JSON, `lib/config/model-catalog.json`), used for spend tracking.
+**`ModelPricing`** — a static mapping `modelId` → pricing in USD per 1k tokens (bundled JSON,
+`lib/config/model-catalog.json`), used for spend tracking. Each entry carries
+`inputPricePer1k` and `outputPricePer1k`, plus — where the model supports prompt caching (the
+Anthropic Claude models) — `cacheReadPricePer1k` and `cacheWritePricePer1k`. Models without the
+cache fields are billed for cache tokens at the input price, and that assumption is recorded on
+the usage frame (see `USAGE_REPORTED` below).
+
+**`totalSpendUsd` accounting** — every AgentCore Harness invocation records a `USAGE_REPORTED`
+frame. When the invocation's usage could be priced (a known model with prices),
+`_record_invocation_usage` also issues a single atomic DynamoDB `ADD totalSpendUsd <costUsd>` on
+the game's `META` item, so concurrent per-power writes accumulate without lost updates.
+`totalSpendUsd` is therefore the sum of all *computable* costs for the game; invocations whose
+usage could not be priced still write a `USAGE_REPORTED` frame (with `costComputed: false`) so the
+spend stays visible and attributable even though it is not added to the total.
 
 **Billing mode: On-Demand for both tables** — the frame-sequence counter is a single hot item
 during concurrent per-round writes (7 agents writing `MESSAGE` frames in the same round), and

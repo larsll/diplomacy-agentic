@@ -179,5 +179,6 @@ def _salvage_valid_orders(
         timeout_s=timeout_s,
         tool_calls=tool_calls,
         tool_results=_uniform_success_results(tool_calls, submit_orders_tool_id, confirmation_text),
+        phase=phase,
     )
     return {"power": power, "orders": salvaged, "rejected": rejected}

@@ -60,6 +60,7 @@ def _stepfunctions_stub(status: str) -> Any:
 def test_get_game_returns_meta_item(monkeypatch: Any) -> None:
     dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
     table = _games_table(dynamodb)
+    _frames_table(dynamodb)
     table.put_item(
         Item={
             "PK": "GAME#abc",
@@ -72,19 +73,153 @@ def test_get_game_returns_meta_item(monkeypatch: Any) -> None:
         }
     )
     monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
     monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
 
     with patch("api.get_game.boto3.client", return_value=_stepfunctions_stub("RUNNING")):
         response = get_game({"pathParameters": {"gameId": "abc"}}, None)
 
     assert response["statusCode"] == 200
-    assert json.loads(response["body"])["totalSpendUsd"] == 1.5
+    body = json.loads(response["body"])
+    assert body["totalSpendUsd"] == 1.5
+    assert "spendBreakdown" in body
+    assert body["spendBreakdown"]["total"]["invocations"] == 0
+
+
+@mock_aws
+def test_get_game_spend_breakdown_aggregates_usage_frames(monkeypatch: Any) -> None:
+    """spendBreakdown returns per-power, per-phase, and total buckets."""
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    games_table = _games_table(dynamodb)
+    frames_table = _frames_table(dynamodb)
+    games_table.put_item(
+        Item={
+            "PK": "GAME#abc",
+            "SK": "META",
+            "status": "RUNNING",
+            "resolvedConfig": {"map": "standard"},
+            "totalSpendUsd": Decimal("0.02"),
+            "createdAt": "2026-01-01T00:00:00+00:00",
+            "createdBy": "user-1",
+        }
+    )
+    usage_frames = [
+        {
+            "PK": "GAME#abc",
+            "SK": "FRAME#00001",
+            "type": "USAGE_REPORTED",
+            "phase": "orders",
+            "timestamp": "2026-01-01T00:01:00+00:00",
+            "payload": {
+                "power": "FRANCE",
+                "modelId": "global.anthropic.claude-sonnet-5",
+                "costUsd": Decimal("0.01"),
+                "costComputed": True,
+                "inputTokens": 1000,
+                "outputTokens": 500,
+                "cacheReadInputTokens": 100,
+                "cacheWriteInputTokens": 50,
+                "latencyMs": 3500,
+            },
+        },
+        {
+            "PK": "GAME#abc",
+            "SK": "FRAME#00002",
+            "type": "USAGE_REPORTED",
+            "phase": "retreats",
+            "timestamp": "2026-01-01T00:02:00+00:00",
+            "payload": {
+                "power": "GERMANY",
+                "modelId": "global.anthropic.claude-sonnet-5",
+                "costUsd": Decimal("0.01"),
+                "costComputed": True,
+                "inputTokens": 800,
+                "outputTokens": 400,
+                "cacheReadInputTokens": 0,
+                "cacheWriteInputTokens": 0,
+                "latencyMs": 2100,
+            },
+        },
+    ]
+    for item in usage_frames:
+        frames_table.put_item(Item=item)
+    # A non-usage frame that should be excluded from the breakdown
+    frames_table.put_item(
+        Item={
+            "PK": "GAME#abc",
+            "SK": "FRAME#00003",
+            "type": "BOARD_STATE",
+            "phase": "S1901M",
+            "timestamp": "2026-01-01T00:03:00+00:00",
+            "payload": {"turn": 1},
+        }
+    )
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
+
+    with patch("api.get_game.boto3.client", return_value=_stepfunctions_stub("RUNNING")):
+        response = get_game({"pathParameters": {"gameId": "abc"}}, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    breakdown = body["spendBreakdown"]
+
+    # Total
+    assert breakdown["total"]["invocations"] == 2
+    assert breakdown["total"]["inputTokens"] == 1800
+    assert breakdown["total"]["outputTokens"] == 900
+    assert abs(breakdown["total"]["costUsd"] - 0.02) < 1e-9
+
+    # Per power
+    assert breakdown["byPower"]["FRANCE"]["invocations"] == 1
+    assert breakdown["byPower"]["FRANCE"]["inputTokens"] == 1000
+    assert breakdown["byPower"]["GERMANY"]["invocations"] == 1
+    assert breakdown["byPower"]["GERMANY"]["inputTokens"] == 800
+
+    # Per phase
+    assert breakdown["byPhase"]["orders"]["invocations"] == 1
+    assert breakdown["byPhase"]["retreats"]["invocations"] == 1
+
+
+@mock_aws
+def test_get_game_spend_breakdown_empty_when_no_usage_frames(monkeypatch: Any) -> None:
+    """spendBreakdown returns zeroed buckets when there are no USAGE_REPORTED frames."""
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    games_table = _games_table(dynamodb)
+    _frames_table(dynamodb)
+    games_table.put_item(
+        Item={
+            "PK": "GAME#abc",
+            "SK": "META",
+            "status": "RUNNING",
+            "resolvedConfig": {"map": "standard"},
+            "totalSpendUsd": Decimal("0"),
+            "createdAt": "2026-01-01T00:00:00+00:00",
+            "createdBy": "user-1",
+        }
+    )
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
+
+    with patch("api.get_game.boto3.client", return_value=_stepfunctions_stub("RUNNING")):
+        response = get_game({"pathParameters": {"gameId": "abc"}}, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    breakdown = body["spendBreakdown"]
+    assert breakdown["total"]["invocations"] == 0
+    assert breakdown["total"]["costUsd"] == 0
+    assert breakdown["byPower"] == {}
+    assert breakdown["byPhase"] == {}
 
 
 @mock_aws
 def test_get_game_reconciles_a_finished_execution(monkeypatch: Any) -> None:
     dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
     table = _games_table(dynamodb)
+    _frames_table(dynamodb)
     table.put_item(
         Item={
             "PK": "GAME#abc",
@@ -97,6 +232,7 @@ def test_get_game_reconciles_a_finished_execution(monkeypatch: Any) -> None:
         }
     )
     monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
     monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
 
     with patch("api.get_game.boto3.client", return_value=_stepfunctions_stub("SUCCEEDED")):

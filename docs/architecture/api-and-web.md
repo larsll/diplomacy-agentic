@@ -6,7 +6,11 @@
   partial `GameConfig` body, validate against `game-config.schema.json`, run a pre-flight cost
   estimate (below), write the `Games` META item, `StartExecution` on the state machine with the
   resolved config as input, return `gameId`.
-- `GET /games/{gameId}`: return the META item (status, resolved config, spend so far).
+- `GET /games/{gameId}`: return the META item (status, resolved config, `totalSpendUsd` — the
+  atomic per-game spend total — plus a `spendBreakdown` computed from the game's `USAGE_REPORTED`
+  frames). `spendBreakdown` is `{ byPower, byPhase, total }`; each bucket (and `total`) has
+  `invocations`, `inputTokens`, `outputTokens`, `cacheReadInputTokens`, `cacheWriteInputTokens`,
+  and `costUsd`, so the UI can show spend per power and per phase and how it sums to the total.
 - `GET /games/{gameId}/frames?cursor=...`: paginated frame reader, used by the replay viewer.
 - `GET /games`: list games (for a game history view).
 - `POST /games/{gameId}/abort`: calls `StopExecution` on the game's state machine execution;
@@ -40,7 +44,10 @@ Three pages:
    controls, a running log panel (messages, orders, resolutions, `NARRATION` frames in order), a
    `DEGRADED_EVENT` frame rendered as a visible badge/alert tied to the offending power, an Abort
    button while a game is `RUNNING`. Completed-game board states render both a structured per-phase
-   supply-center table and an SVG map of unit positions and supply-center ownership.
+   supply-center table and an SVG map of unit positions and supply-center ownership. A **Spend** tab
+   reads `GET /games/{id}`'s `spendBreakdown` and shows total spend plus a per-power and per-phase
+   breakdown (invocations and token counts alongside `costUsd`); `USAGE_REPORTED` frames also render
+   inline in the running log so each invocation's usage is visible in context.
 3. **Scoreboard** — per game (or aggregated across games by model): supply-center trajectory per
    power, and the compliance metric from `DEGRADED_EVENT` counts (illegal order / malformed output
    / timeout, broken out — throttling retries are explicitly excluded from this count).
