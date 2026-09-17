@@ -152,9 +152,15 @@ def _record_invocation_usage(
     # Local import to avoid a layer cycle (orchestration -> agents).
     from orchestration.frame_writer import write_frames
 
-    cost_usd, cost_computed, assumptions = _compute_cost_usd(
-        usage if usage is not None else {}, model_id
-    )
+    if usage is None:
+        # No metadata event at all (e.g. the Harness stream never reported usage for this
+        # invocation) is not the same as a verified zero-token call - don't let an empty dict
+        # collapse into a false "costComputed: true, cost: 0.0" that silently undercounts spend.
+        cost_usd, cost_computed, assumptions = 0.0, False, [
+            "usage metadata missing from Harness response; cost not computed"
+        ]
+    else:
+        cost_usd, cost_computed, assumptions = _compute_cost_usd(usage, model_id)
     payload: dict[str, Any] = {
         "power": power,
         "modelId": model_id,

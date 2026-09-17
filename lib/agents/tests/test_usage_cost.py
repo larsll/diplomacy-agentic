@@ -307,10 +307,11 @@ def test_record_invocation_usage_none_usage_and_none_model(
     boto3_resource_mock.assert_not_called()
 
 
-def test_record_invocation_usage_none_usage_known_model_computes_zero_cost(
+def test_record_invocation_usage_none_usage_known_model_does_not_compute_zero_cost(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """usage=None but model is known → costComputed=True, cost=0.0, ADD of Decimal('0.0')."""
+    """usage=None (no metadata event) → costComputed=False even for a known/priced model, so a
+    missing usage report never masquerades as a verified $0 cost."""
     monkeypatch.setenv("GAMES_TABLE_NAME", "games-test")
 
     write_frames_mock = Mock()
@@ -331,12 +332,12 @@ def test_record_invocation_usage_none_usage_known_model_computes_zero_cost(
         )
 
     frame = write_frames_mock.call_args.args[1][0]
-    assert frame["payload"]["costComputed"] is True
+    assert frame["payload"]["costComputed"] is False
     assert frame["payload"]["costUsd"] == 0.0
+    assert "assumptions" in frame["payload"]
 
-    games_table_mock.update_item.assert_called_once()
-    kwargs = games_table_mock.update_item.call_args.kwargs
-    assert kwargs["ExpressionAttributeValues"][":c"] == Decimal("0.0")
+    # No spend update: an unknown cost must never silently ADD 0 as if it were verified.
+    games_table_mock.update_item.assert_not_called()
 
 
 def test_record_invocation_usage_exception_is_swallowed(

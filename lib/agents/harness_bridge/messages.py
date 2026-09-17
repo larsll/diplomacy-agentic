@@ -53,14 +53,33 @@ def _send_confirmation(
     Fire-and-forget: the turn's work is already validated and persisted, so a timeout or
     malformed reply here is not fatal to the caller - it would only leave the model's own
     session memory of "did this succeed?" incomplete for its next turn.
+
+    Appends a trailing plain-text instruction not to call a tool: a live probe against a
+    deployed Harness showed the streaming `metadata` event (token usage/cost) is only emitted
+    when the model's turn stops with `end_turn` - a `tool_use`-terminated turn (the model calling
+    another tool in reply) never reports usage at all. Explicitly asking for a plain-text
+    acknowledgment reliably steers the model to `end_turn`, which is what makes this confirmation
+    call the one place usage/cost can actually be captured for a real turn. This must only be
+    appended here, not in `_tool_result_message` itself - that helper's other callers replay an
+    error toolResult specifically to ask the model to retry the tool call, and telling it not to
+    call a tool there would defeat the retry.
     """
+    messages = _tool_result_message(tool_calls, tool_results)
+    messages[-1]["content"].append(
+        {
+            "text": (
+                "Successful orders. Do not call any tool or function now - just reply with "
+                "a short plain-text acknowledgment."
+            )
+        }
+    )
     try:
         _invoke_once(
             harness_arn=harness_arn,
             game_id=game_id,
             power=power,
             model_id=model_id,
-            messages=_tool_result_message(tool_calls, tool_results),
+            messages=messages,
             timeout_s=timeout_s,
             phase=phase,
         )
