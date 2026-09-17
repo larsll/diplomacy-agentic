@@ -24,7 +24,8 @@ args = parser.parse_args()
 
 HARNESS_ARN = args.harness_arn or os.environ.get(
     "HARNESS_ARN",
-    "arn:aws:bedrock-agentcore:eu-central-1:180406016328:harness/DiplomacyDevFRANCE-WUCi03Py3s",
+    # Dummy placeholder - fill in with a real harness ARN before running.
+    "arn:aws:bedrock-agentcore:eu-central-1:000000000000:harness/DiplomacyDevFRANCE-XXXXXXXXXX",
 )
 SESSION_ID = args.session_id or os.environ.get("BEDROCK_RUNTIME_SESSION_ID") or str(uuid.uuid4())
 MODEL_ID = args.model or os.environ.get("MODEL_ID", "global.anthropic.claude-sonnet-5")
