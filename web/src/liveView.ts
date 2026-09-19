@@ -28,6 +28,8 @@ export interface PhaseInfo {
   step: string;
   /** 1-based negotiation round when `step === "NEGOTIATION"`, otherwise null. */
   round: number | null;
+  /** The configured negotiation round count, when one was supplied, else null. */
+  maxRounds: number | null;
   /** A short, human-readable label, e.g. "1901 Spring — Negotiation, round 2 of 3". */
   label: string;
 }
@@ -72,6 +74,7 @@ export function parsePhase(
       season,
       step: "NEGOTIATION",
       round,
+      maxRounds: maxNegotiationRounds ?? null,
       label: `${year} ${seasonName(season)} — Negotiation, ${roundText}`,
     };
   }
@@ -82,6 +85,7 @@ export function parsePhase(
     season,
     step: rest,
     round: null,
+    maxRounds: null,
     label: `${year} ${seasonName(season)} — ${stepLabel}`,
   };
 }
@@ -104,22 +108,12 @@ export function latestPhaseInfo(
 
 export type StepStatus = "completed" | "current" | "pending";
 
-export interface SeasonStep {
-  key: string;
-  label: string;
-  status: StepStatus;
-  /** Cloudscape StatusIndicator type for direct use in the Steps control. */
-  statusType: "success" | "in-progress" | "not-started";
-}
-
 /**
- * The orientation steps for a season, matching the approved design's phase
- * model. For movement seasons the sequence is Negotiate → Orders → Retreats
- * (retreats appear only when units are dislodged). For winter it is
- * Adjustments → Diary → Standings. The "current" step is whichever one matches
- * the authoritative phase token; diary/standings are downstream milestones that
- * the phase machine does not advance a token for (winter resolves straight into
- * the next spring), so they read as "pending" until the season completes.
+ * The orientation steps for a season. For movement seasons the sequence is
+ * Negotiate → Orders → Retreats (retreats appear only when units are dislodged).
+ * For winter the season's only authoritative step is Adjustments: diary and
+ * standings are downstream lambda phases that never advance a frame phase
+ * token, so they are not surfaced as steps that would never light up.
  */
 const SEASON_STAGES: Record<Season, { key: string; label: string }[]> = {
   SPRING: [
@@ -132,11 +126,7 @@ const SEASON_STAGES: Record<Season, { key: string; label: string }[]> = {
     { key: "MOVEMENT", label: "Orders" },
     { key: "RETREAT", label: "Retreats" },
   ],
-  WINTER: [
-    { key: "ADJUSTMENT", label: "Adjustments" },
-    { key: "DIARY", label: "Diary" },
-    { key: "STANDINGS", label: "Standings" },
-  ],
+  WINTER: [{ key: "ADJUSTMENT", label: "Adjustments" }],
 };
 
 const STATUS_TYPE: Record<StepStatus, "success" | "in-progress" | "not-started"> = {
@@ -145,9 +135,43 @@ const STATUS_TYPE: Record<StepStatus, "success" | "in-progress" | "not-started">
   pending: "not-started",
 };
 
-export function buildSeasonSteps(phase: PhaseInfo): SeasonStep[] {
+export interface SeasonStep {
+  key: string;
+  label: string;
+  status: StepStatus;
+  /** Cloudscape StatusIndicator type for direct use in the Steps control. */
+  statusType: "success" | "in-progress" | "not-started";
+  /** Optional per-step detail line (e.g. the active negotiation round). */
+  details?: string;
+}
+
+/**
+ * The season's orientation steps with the current one highlighted.
+ *
+ * In the deployed frame schema the whole season (negotiation, orders, retreats)
+ * is written under a single phase token such as `1901-SPRING-MOVEMENT`, so the
+ * token alone cannot tell negotiation apart from orders. The UI passes
+ * `inNegotiation` (true while the current season has no adjudicated orders
+ * yet) so the bar starts on "Negotiate" and advances to "Orders" once the
+ * season's orders have been submitted — the bar then tracks the season as
+ * Negotiate → Orders → Retreats.
+ *
+ * When a phase token carries an explicit negotiation round
+ * (`NEGOTIATION-R<N>`) the round is surfaced on the Negotiate step's details.
+ */
+export function buildSeasonSteps(
+  phase: PhaseInfo,
+  inNegotiation = false,
+): SeasonStep[] {
   const stages = SEASON_STAGES[phase.season];
-  const currentIndex = stages.findIndex((stage) => stage.key === phase.step);
+  let currentIndex = stages.findIndex((stage) => stage.key === phase.step);
+  if (
+    inNegotiation &&
+    (phase.season === "SPRING" || phase.season === "FALL") &&
+    (phase.step === "NEGOTIATION" || phase.step === "MOVEMENT")
+  ) {
+    currentIndex = stages.findIndex((stage) => stage.key === "NEGOTIATION");
+  }
   return stages.map((stage, index) => {
     const status: StepStatus =
       currentIndex < 0
@@ -157,8 +181,42 @@ export function buildSeasonSteps(phase: PhaseInfo): SeasonStep[] {
           : index === currentIndex
             ? "current"
             : "pending";
-    return { ...stage, status, statusType: STATUS_TYPE[status] };
+    const details =
+      stage.key === "NEGOTIATION" &&
+      phase.step === "NEGOTIATION" &&
+      phase.round != null
+        ? `Round ${phase.round}${
+            phase.maxRounds != null ? ` of ${phase.maxRounds}` : ""
+          }`
+        : undefined;
+    return { ...stage, status, statusType: STATUS_TYPE[status], details };
   });
+}
+
+/**
+ * True while the season referenced by `phase` has negotiation activity but no
+ * orders yet. In the deployed frame schema the whole season is written under a
+ * single phase token (e.g. `1901-SPRING-MOVEMENT`), so this is what lets the
+ * season-progress header tell "still negotiating" apart from "orders
+ * submitted". Returns false when no negotiation has been observed (the bar
+ * falls back to the phase token's own step).
+ */
+export function seasonInNegotiation(frames: Frame[], phase: PhaseInfo): boolean {
+  const prefix = `${phase.year}-${phase.season}-`;
+  const seasonFrames = frames.filter((frame) => frame.phase?.startsWith(prefix));
+  const hasNegotiation = seasonFrames.some(
+    (frame) =>
+      frame.type === "MESSAGE" ||
+      frame.type === "NEGOTIATION_READY" ||
+      frame.phase.includes("NEGOTIATION"),
+  );
+  const hasOrders = seasonFrames.some(
+    (frame) =>
+      frame.type === "ORDER_SUBMITTED" ||
+      frame.type === "RESOLUTION" ||
+      frame.type === "BOARD_STATE",
+  );
+  return hasNegotiation && !hasOrders;
 }
 
 // ---------------------------------------------------------------------------

@@ -8,6 +8,7 @@ import {
   latestPhaseInfo,
   latestResolution,
   parsePhase,
+  seasonInNegotiation,
 } from "./liveView";
 import type { BoardPayload } from "./components/replayMapSvg";
 
@@ -38,6 +39,7 @@ describe("parsePhase", () => {
       season: "SPRING",
       step: "NEGOTIATION",
       round: 2,
+      maxRounds: 3,
       label: "1901 Spring — Negotiation, round 2 of 3",
     });
   });
@@ -91,13 +93,36 @@ describe("buildSeasonSteps", () => {
     ]);
   });
 
-  it("shows winter steps with adjustments current and diary/standings pending", () => {
+  it("shows only adjustments as the winter step", () => {
     const steps = buildSeasonSteps(parsePhase("1901-WINTER-ADJUSTMENT")!);
     expect(steps.map((s) => [s.label, s.status])).toEqual([
       ["Adjustments", "current"],
-      ["Diary", "pending"],
-      ["Standings", "pending"],
     ]);
+  });
+
+  it("keeps the bar on Negotiate while the season is still in negotiation", () => {
+    const steps = buildSeasonSteps(parsePhase("1901-SPRING-MOVEMENT")!, true);
+    expect(steps.map((s) => [s.label, s.status])).toEqual([
+      ["Negotiate", "current"],
+      ["Orders", "pending"],
+      ["Retreats", "pending"],
+    ]);
+  });
+
+  it("advances to Orders once negotiation is over", () => {
+    const steps = buildSeasonSteps(parsePhase("1901-SPRING-MOVEMENT")!, false);
+    expect(steps.map((s) => [s.label, s.status])).toEqual([
+      ["Negotiate", "completed"],
+      ["Orders", "current"],
+      ["Retreats", "pending"],
+    ]);
+  });
+
+  it("surfaces the active negotiation round on the Negotiate step", () => {
+    const steps = buildSeasonSteps(parsePhase("1901-SPRING-NEGOTIATION-R2", 3)!);
+    const negotiate = steps.find((s) => s.label === "Negotiate")!;
+    expect(negotiate.status).toBe("current");
+    expect(negotiate.details).toBe("Round 2 of 3");
   });
 
   it("maps statuses to Cloudscape status indicator types", () => {
@@ -107,6 +132,56 @@ describe("buildSeasonSteps", () => {
       "in-progress",
       "not-started",
     ]);
+  });
+});
+
+describe("seasonInNegotiation", () => {
+  it("is true while the season has messages but no orders or board yet", () => {
+    const frames: Frame[] = [
+      frame({ sequence: "1", phase: "1901-SPRING-MOVEMENT", type: "NARRATION" }),
+      frame({ sequence: "2", phase: "1901-SPRING-MOVEMENT", type: "MESSAGE" }),
+    ];
+    expect(seasonInNegotiation(frames, parsePhase("1901-SPRING-MOVEMENT")!)).toBe(
+      true,
+    );
+  });
+
+  it("is false once orders or a board state have been written", () => {
+    const frames: Frame[] = [
+      frame({ sequence: "1", phase: "1901-SPRING-MOVEMENT", type: "MESSAGE" }),
+      frame({
+        sequence: "2",
+        phase: "1901-SPRING-MOVEMENT",
+        type: "BOARD_STATE",
+        payload: BOARD,
+      }),
+    ];
+    expect(seasonInNegotiation(frames, parsePhase("1901-SPRING-MOVEMENT")!)).toBe(
+      false,
+    );
+  });
+
+  it("is false when no negotiation activity has been observed", () => {
+    const frames: Frame[] = [
+      frame({
+        sequence: "1",
+        phase: "1901-SPRING-MOVEMENT",
+        type: "ORDER_SUBMITTED",
+      }),
+    ];
+    expect(seasonInNegotiation(frames, parsePhase("1901-SPRING-MOVEMENT")!)).toBe(
+      false,
+    );
+  });
+
+  it("only considers frames in the same season", () => {
+    const frames: Frame[] = [
+      frame({ sequence: "1", phase: "1901-SUMMER-MOVEMENT", type: "MESSAGE" }),
+      frame({ sequence: "2", phase: "1901-SPRING-MOVEMENT", type: "NARRATION" }),
+    ];
+    expect(seasonInNegotiation(frames, parsePhase("1901-SPRING-MOVEMENT")!)).toBe(
+      false,
+    );
   });
 });
 

@@ -33,7 +33,7 @@ import {
   latestBoard,
   latestNarration,
   latestPhaseInfo,
-  latestResolution,
+  seasonInNegotiation,
 } from "../liveView";
 import { useSplitPanel } from "../splitPanelContext";
 
@@ -230,8 +230,14 @@ interface LiveViewProps {
 
 /**
  * Builds the detail tabs for a single phase's frames, grouped by the shared
- * stage-to-tab mapping so a phase reads as narrator / negotiations / orders /
- * adjudication.
+ * stage-to-tab mapping. Adjudication leads because it happens first in a turn
+ * (orders are submitted, then the board resolves). Empty tabs are omitted so
+ * the viewer only sees what exists; when nothing is present the caller renders
+ * an explicit "No frames" state.
+ *
+ * For negotiation frames the active round (from the frame payload) is surfaced
+ * as a header inside the Negotiations tab so negotiation rounds within a single
+ * phase group are visually distinct.
  */
 function phaseDetailTabs(frames: Frame[]) {
   const byTab: Record<TurnTabId, Frame[]> = {
@@ -241,36 +247,61 @@ function phaseDetailTabs(frames: Frame[]) {
     cleanup: [],
   };
   frames.forEach((frame) => byTab[tabForFrame(frame)].push(frame));
-  return [
+
+  const negotiationRounds = Array.from(
+    new Set(
+      byTab.negotiations
+        .map((frame) => (frame.payload as { round?: unknown } | undefined)?.round)
+        .filter((round): round is number | string => round != null),
+    ),
+  ).sort();
+  const roundLabel =
+    negotiationRounds.length > 0
+      ? `Round(s) ${negotiationRounds
+          .map((round) => Number(round))
+          .join(", ")}`
+      : undefined;
+
+  const tabs = [
     {
-      id: "narrator",
+      id: "cleanup" as const,
+      label: "Adjudication",
+      content: <FrameList frames={byTab.cleanup} />,
+    },
+    {
+      id: "narrator" as const,
       label: "Narrator & diaries",
       content: <FrameList frames={byTab.narrator} />,
     },
     {
-      id: "negotiations",
+      id: "negotiations" as const,
       label: "Negotiations",
-      content: <FrameList frames={byTab.negotiations} />,
+      content: (
+        <SpaceBetween size="xs">
+          {roundLabel && (
+            <Box color="text-body-secondary" fontSize="body-s">
+              {roundLabel}
+            </Box>
+          )}
+          <FrameList frames={byTab.negotiations} />
+        </SpaceBetween>
+      ),
     },
     {
-      id: "orders",
+      id: "orders" as const,
       label: "Orders",
       content: <FrameList frames={byTab.orders} />,
     },
-    {
-      id: "cleanup",
-      label: "Adjudication",
-      content: <FrameList frames={byTab.cleanup} />,
-    },
   ];
+  return tabs.filter((tab) => byTab[tab.id].length > 0);
 }
 
 /**
  * The live "situation room": a persistent phase/season header with season
  * progress, the authoritative board (rendered directly from `BOARD_STATE`, no
- * animation in v1) alongside the latest adjudication summary and the current
- * narration briefing, and a phase-grouped activity timeline where each phase is
- * an expandable section showing its detail tabs.
+ * animation in v1) alongside the current narration briefing, and a
+ * phase-grouped activity timeline where each phase is an expandable section
+ * showing its detail tabs.
  */
 function LiveView({
   frames,
@@ -284,7 +315,6 @@ function LiveView({
   const phase = latestPhaseInfo(frames, maxNegotiationRounds);
   const boardRef = latestBoard(frames);
   const narration = latestNarration(frames);
-  const resolution = latestResolution(frames);
   const groups = useMemo(
     () => groupByPhase(frames, maxNegotiationRounds),
     [frames, maxNegotiationRounds],
@@ -304,7 +334,9 @@ function LiveView({
   );
 
   const currentPhase = phase?.label ?? "Game in progress";
-  const seasonSteps = phase ? buildSeasonSteps(phase) : [];
+  const seasonSteps = phase
+    ? buildSeasonSteps(phase, seasonInNegotiation(frames, phase))
+    : [];
   const [expandedPhase, setExpandedPhase] = useState<string | null>(null);
 
   // Newest-first phase sections.
@@ -366,6 +398,7 @@ function LiveView({
             steps={seasonSteps.map((step) => ({
               status: step.statusType,
               header: step.label,
+              details: step.details,
             }))}
           />
         ) : (
@@ -375,44 +408,20 @@ function LiveView({
         )}
       </Container>
 
-      {/* Workspace: authoritative board + adjudication on the left, the current
-          briefing on the right. */}
-      <Grid gridDefinition={[{ colspan: 6 }, { colspan: 6 }]}>
-        <SpaceBetween size="m">
-          <Container header={<Header variant="h3">Current board</Header>}>
-            {boardRef ? (
-              <div style={{ maxWidth: 500, margin: "0 auto" }}>
-                <ReplayMap board={boardRef.board} />
-              </div>
-            ) : (
-              <Box color="text-body-secondary">
-                No board yet. The board updates from adjudicated results.
-              </Box>
-            )}
-          </Container>
-          <Container
-            header={
-              <Header
-                variant="h3"
-                info={
-                  resolution?.boardAfter
-                    ? `Board after ${resolution.boardAfter.phase}`
-                    : undefined
-                }
-              >
-                Latest adjudication summary
-              </Header>
-            }
-          >
-            {resolution ? (
-              <FrameLine frame={resolution.frame} />
-            ) : (
-              <Box color="text-body-secondary">
-                No adjudicated orders yet this season.
-              </Box>
-            )}
-          </Container>
-        </SpaceBetween>
+      {/* Workspace: the authoritative board on the left, the current briefing
+          on the right. */}
+      <Grid gridDefinition={[{ colspan: 4 }, { colspan: 8 }]}>
+        <Container header={<Header variant="h3">Current board</Header>}>
+          {boardRef ? (
+            <div style={{ maxWidth: 500, margin: "0 auto" }}>
+              <ReplayMap board={boardRef.board} />
+            </div>
+          ) : (
+            <Box color="text-body-secondary">
+              No board yet. The board updates from adjudicated results.
+            </Box>
+          )}
+        </Container>
 
         <Container header={<Header variant="h3">Current briefing</Header>}>
           <div style={{ maxHeight: 460, overflowY: "auto" }}>
@@ -481,11 +490,14 @@ function LiveView({
                     </SpaceBetween>
                   </Divider>
                   {isExpanded ? (
-                    groupFrames.length === 0 ? (
-                      <Box color="text-body-secondary">No frames.</Box>
-                    ) : (
-                      <Tabs tabs={phaseDetailTabs(groupFrames)} />
-                    )
+                    (() => {
+                      const tabs = phaseDetailTabs(groupFrames);
+                      return tabs.length > 0 ? (
+                        <Tabs tabs={tabs} />
+                      ) : (
+                        <Box color="text-body-secondary">No frames.</Box>
+                      );
+                    })()
                   ) : (
                     <Box color="text-body-secondary" fontSize="body-s">
                       {group.frameCount} frame(s) — expand to view.
