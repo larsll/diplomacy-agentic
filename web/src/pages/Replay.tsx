@@ -11,6 +11,8 @@ import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
 import Table from "@cloudscape-design/components/table";
 import Tabs from "@cloudscape-design/components/tabs";
+import Divider from "@cloudscape-design/components/divider";
+import Steps from "@cloudscape-design/components/steps";
 import { useNavigate, useParams } from "react-router-dom";
 
 import type { Frame, GameDetail } from "../api";
@@ -25,6 +27,14 @@ import ReplayMap from "../components/ReplayMap";
 import { isBoardPayload } from "../components/replayMapSvg";
 import type { BoardPayload } from "../components/replayMapSvg";
 import { POWER_COLORS } from "../replayMapData";
+import {
+  buildSeasonSteps,
+  groupByPhase,
+  latestBoard,
+  latestNarration,
+  latestPhaseInfo,
+  latestResolution,
+} from "../liveView";
 import { useSplitPanel } from "../splitPanelContext";
 
 const POLL_INTERVAL_MS = 4000;
@@ -137,11 +147,12 @@ export default function Replay() {
       }
     >
       {isRunning ? (
-        <LiveFrameFeed
+        <LiveView
           frames={frames}
           liveEnabled={liveEnabled}
           onToggleLive={() => setLiveEnabled((v) => !v)}
           onViewScoreboard={() => navigate(`/games/${gameId}/scoreboard`)}
+          maxNegotiationRounds={game?.resolvedConfig?.timing?.maxNegotiationRounds}
         />
       ) : (
         <CompletedGameGrid
@@ -154,19 +165,172 @@ export default function Replay() {
   );
 }
 
-function LiveFrameFeed({
-  frames,
-  liveEnabled,
-  onToggleLive,
-  onViewScoreboard,
-}: {
+/**
+ * Builds the "Score and Statistics" split-panel body from an authoritative
+ * `BOARD_STATE` (pydip is the sole source of truth — see ADR 0001). Shared by
+ * the live view and the completed-game grid so both show an identical score.
+ */
+function buildScorePanel(board: BoardPayload) {
+  const scCounts = Object.fromEntries(
+    Object.entries(board.supplyCenters).map(([power, territories]) => [
+      power,
+      territories.length,
+    ]),
+  );
+  const unitCounts = board.units.reduce<
+    Record<string, { ARMY: number; FLEET: number }>
+  >((acc, unit) => {
+    const key = unit.type === "FLEET" ? "FLEET" : "ARMY";
+    (acc[unit.power] ??= { ARMY: 0, FLEET: 0 })[key] += 1;
+    return acc;
+  }, {});
+  const powers = [
+    ...new Set([...Object.keys(scCounts), ...Object.keys(unitCounts)]),
+  ].sort();
+  return (
+    <SpaceBetween size="xs">
+      <Header variant="h3">Score</Header>
+      <Table
+        columnDefinitions={[
+          {
+            id: "power",
+            header: "Power",
+            cell: (item) => <PowerBadge power={item} />,
+          },
+          {
+            id: "sc",
+            header: "Supply centers",
+            cell: (item) => scCounts[item] ?? 0,
+          },
+          {
+            id: "armies",
+            header: "Armies",
+            cell: (item) => unitCounts[item]?.ARMY ?? 0,
+          },
+          {
+            id: "fleets",
+            header: "Fleets",
+            cell: (item) => unitCounts[item]?.FLEET ?? 0,
+          },
+        ]}
+        items={powers}
+        trackBy={(item) => item}
+      />
+    </SpaceBetween>
+  );
+}
+
+interface LiveViewProps {
   frames: Frame[];
   liveEnabled: boolean;
   onToggleLive: () => void;
   onViewScoreboard: () => void;
-}) {
+  maxNegotiationRounds?: number;
+}
+
+/**
+ * Builds the detail tabs for a single phase's frames, grouped by the shared
+ * stage-to-tab mapping so a phase reads as narrator / negotiations / orders /
+ * adjudication.
+ */
+function phaseDetailTabs(frames: Frame[]) {
+  const byTab: Record<TurnTabId, Frame[]> = {
+    narrator: [],
+    negotiations: [],
+    orders: [],
+    cleanup: [],
+  };
+  frames.forEach((frame) => byTab[tabForFrame(frame)].push(frame));
+  return [
+    {
+      id: "narrator",
+      label: "Narrator & diaries",
+      content: <FrameList frames={byTab.narrator} />,
+    },
+    {
+      id: "negotiations",
+      label: "Negotiations",
+      content: <FrameList frames={byTab.negotiations} />,
+    },
+    {
+      id: "orders",
+      label: "Orders",
+      content: <FrameList frames={byTab.orders} />,
+    },
+    {
+      id: "cleanup",
+      label: "Adjudication",
+      content: <FrameList frames={byTab.cleanup} />,
+    },
+  ];
+}
+
+/**
+ * The live "situation room": a persistent phase/season header with season
+ * progress, the authoritative board (rendered directly from `BOARD_STATE`, no
+ * animation in v1) alongside the latest adjudication summary and the current
+ * narration briefing, and a phase-grouped activity timeline where each phase is
+ * an expandable section showing its detail tabs.
+ */
+function LiveView({
+  frames,
+  liveEnabled,
+  onToggleLive,
+  onViewScoreboard,
+  maxNegotiationRounds,
+}: LiveViewProps) {
+  const { setPanel } = useSplitPanel();
+
+  const phase = latestPhaseInfo(frames, maxNegotiationRounds);
+  const boardRef = latestBoard(frames);
+  const narration = latestNarration(frames);
+  const resolution = latestResolution(frames);
+  const groups = useMemo(
+    () => groupByPhase(frames, maxNegotiationRounds),
+    [frames, maxNegotiationRounds],
+  );
+  const currentGroup = groups[groups.length - 1] ?? null;
+
+  // A degraded narrator (DEGRADED_EVENT with stage NARRATION) should be surfaced
+  // as "unavailable" in the briefing rather than silently leaving it blank.
+  const narratorDegraded = useMemo(
+    () =>
+      frames.some(
+        (frame) =>
+          frame.type === "DEGRADED_EVENT" &&
+          (frame.payload as Record<string, unknown>).stage === "NARRATION",
+      ),
+    [frames],
+  );
+
+  const currentPhase = phase?.label ?? "Game in progress";
+  const seasonSteps = phase ? buildSeasonSteps(phase) : [];
+  const [expandedPhase, setExpandedPhase] = useState<string | null>(null);
+
+  // Newest-first phase sections.
+  const timeline = useMemo(
+    () => [...groups].reverse(),
+    [groups],
+  );
+  const effectiveExpanded = expandedPhase ?? timeline[0]?.phase ?? null;
+  const newestPhase = timeline[0]?.phase ?? null;
+
+  // Score for the currently displayed authoritative board, refreshed as boards
+  // arrive. Only this view manages the split panel while a game is running.
+  useEffect(() => {
+    const board = boardRef?.board;
+    if (board) {
+      setPanel({ header: "Score and Statistics", body: buildScorePanel(board) });
+    }
+    return () => {
+      setPanel(null);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boardRef]);
+
   return (
     <SpaceBetween size="l">
+      {/* Phase / season header: always present so the viewer is never lost in time. */}
       <Container
         header={
           <Header
@@ -180,7 +344,10 @@ function LiveFrameFeed({
               </SpaceBetween>
             }
           >
-            Live feed{" "}
+            {currentPhase}
+            {currentGroup && currentGroup.degraded > 0 && (
+              <Badge color="red">{currentGroup.degraded} degraded</Badge>
+            )}{" "}
             {liveEnabled ? (
               <StatusIndicator type="in-progress">Live</StatusIndicator>
             ) : (
@@ -189,13 +356,137 @@ function LiveFrameFeed({
           </Header>
         }
       >
-        <SpaceBetween size="xs">
-          {frames.length === 0 ? (
-            <Box>No frames yet.</Box>
+        {seasonSteps.length > 0 ? (
+          <Steps
+            ariaLabel={`Season progress for ${currentPhase}`}
+            orientation="horizontal"
+            steps={seasonSteps.map((step) => ({
+              status: step.statusType,
+              header: step.label,
+            }))}
+          />
+        ) : (
+          <Box color="text-body-secondary">
+            Waiting for the first phase to begin.
+          </Box>
+        )}
+      </Container>
+
+      {/* Workspace: authoritative board + adjudication on the left, the current
+          briefing on the right. */}
+      <Grid gridDefinition={[{ colspan: 6 }, { colspan: 6 }]}>
+        <SpaceBetween size="l">
+          <Container header={<Header variant="h3">Current board</Header>}>
+            {boardRef ? (
+              <ReplayMap board={boardRef.board} />
+            ) : (
+              <Box color="text-body-secondary">
+                No board yet. The board updates from adjudicated results.
+              </Box>
+            )}
+          </Container>
+          <Container
+            header={
+              <Header
+                variant="h3"
+                info={
+                  resolution?.boardAfter
+                    ? `Board after ${resolution.boardAfter.phase}`
+                    : undefined
+                }
+              >
+                Latest adjudication summary
+              </Header>
+            }
+          >
+            {resolution ? (
+              <FrameLine frame={resolution.frame} />
+            ) : (
+              <Box color="text-body-secondary">
+                No adjudicated orders yet this season.
+              </Box>
+            )}
+          </Container>
+        </SpaceBetween>
+
+        <Container header={<Header variant="h3">Current briefing</Header>}>
+          {narration ? (
+            <NarrationCard payload={narration.frame.payload} />
+          ) : narratorDegraded ? (
+            <Alert type="warning">
+              The narrator is unavailable this season — no briefing is
+              available.
+            </Alert>
           ) : (
-            [...frames]
-              .reverse()
-              .map((frame) => <FrameLine key={frame.sequence} frame={frame} />)
+            <Box color="text-body-secondary">
+              Waiting for the narrator to brief this season.
+            </Box>
+          )}
+        </Container>
+      </Grid>
+
+      {/* Phase-grouped activity timeline, newest first. Each phase is a section
+          that expands into its detail tabs. */}
+      <Container
+        header={
+          <Header
+            variant="h3"
+            actions={
+              effectiveExpanded && effectiveExpanded !== newestPhase ? (
+                <Button onClick={() => setExpandedPhase(null)}>
+                  Follow live
+                </Button>
+              ) : undefined
+            }
+          >
+            Activity
+          </Header>
+        }
+      >
+        <SpaceBetween size="m">
+          {timeline.length === 0 ? (
+            <Box color="text-body-secondary">No frames yet.</Box>
+          ) : (
+            timeline.map((group) => {
+              const isExpanded = group.phase === effectiveExpanded;
+              const groupFrames = frames.filter(
+                (frame) => frame.phase === group.phase,
+              );
+              return (
+                <div key={group.phase}>
+                  <Divider>
+                    <SpaceBetween direction="horizontal" size="xs">
+                      <Button
+                        variant={isExpanded ? "link" : "primary"}
+                        onClick={() =>
+                          setExpandedPhase(
+                            isExpanded ? null : group.phase,
+                          )
+                        }
+                      >
+                        {group.label}
+                      </Button>
+                      {group.degraded > 0 && (
+                        <Badge color="red">
+                          {group.degraded} degraded
+                        </Badge>
+                      )}
+                    </SpaceBetween>
+                  </Divider>
+                  {isExpanded ? (
+                    groupFrames.length === 0 ? (
+                      <Box color="text-body-secondary">No frames.</Box>
+                    ) : (
+                      <Tabs tabs={phaseDetailTabs(groupFrames)} />
+                    )
+                  ) : (
+                    <Box color="text-body-secondary" fontSize="body-s">
+                      {group.frameCount} frame(s) — expand to view.
+                    </Box>
+                  )}
+                </div>
+              );
+            })
           )}
         </SpaceBetween>
       </Container>
@@ -295,55 +586,11 @@ function CompletedGameGrid({
   useEffect(() => {
     const board = selectedTurn?.board;
     if (board) {
-      const scCounts = Object.fromEntries(
-        Object.entries(board.supplyCenters).map(([power, territories]) => [
-          power,
-          territories.length,
-        ]),
-      );
-      const unitCounts = board.units.reduce<
-        Record<string, { ARMY: number; FLEET: number }>
-      >((acc, unit) => {
-        const key = unit.type === "FLEET" ? "FLEET" : "ARMY";
-        (acc[unit.power] ??= { ARMY: 0, FLEET: 0 })[key] += 1;
-        return acc;
-      }, {});
-      const powers = [
-        ...new Set([...Object.keys(scCounts), ...Object.keys(unitCounts)]),
-      ].sort();
       setPanel({
         header: "Score and Statistics",
         body: (
           <SpaceBetween size="l">
-            <SpaceBetween size="xs">
-              <Header variant="h3">Score</Header>
-              <Table
-                columnDefinitions={[
-                  {
-                    id: "power",
-                    header: "Power",
-                    cell: (item) => <PowerBadge power={item} />,
-                  },
-                  {
-                    id: "sc",
-                    header: "Supply centers",
-                    cell: (item) => scCounts[item] ?? 0,
-                  },
-                  {
-                    id: "armies",
-                    header: "Armies",
-                    cell: (item) => unitCounts[item]?.ARMY ?? 0,
-                  },
-                  {
-                    id: "fleets",
-                    header: "Fleets",
-                    cell: (item) => unitCounts[item]?.FLEET ?? 0,
-                  },
-                ]}
-                items={powers}
-                trackBy={(item) => item}
-              />
-            </SpaceBetween>
+            {buildScorePanel(board)}
             <SpaceBetween size="xs">
               <Header variant="h3">Notable events</Header>
               {notableEvents.length === 0 ? (
