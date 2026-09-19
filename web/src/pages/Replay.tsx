@@ -332,7 +332,7 @@ function LiveView({
   }, [boardSequence]);
 
   return (
-    <SpaceBetween size="l">
+    <SpaceBetween size="m">
       {/* Phase / season header: always present so the viewer is never lost in time. */}
       <Container
         header={
@@ -378,10 +378,12 @@ function LiveView({
       {/* Workspace: authoritative board + adjudication on the left, the current
           briefing on the right. */}
       <Grid gridDefinition={[{ colspan: 6 }, { colspan: 6 }]}>
-        <SpaceBetween size="l">
+        <SpaceBetween size="m">
           <Container header={<Header variant="h3">Current board</Header>}>
             {boardRef ? (
-              <ReplayMap board={boardRef.board} />
+              <div style={{ maxWidth: 500, margin: "0 auto" }}>
+                <ReplayMap board={boardRef.board} />
+              </div>
             ) : (
               <Box color="text-body-secondary">
                 No board yet. The board updates from adjudicated results.
@@ -413,18 +415,20 @@ function LiveView({
         </SpaceBetween>
 
         <Container header={<Header variant="h3">Current briefing</Header>}>
-          {narration ? (
-            <NarrationCard payload={narration.frame.payload} />
-          ) : narratorDegraded ? (
-            <Alert type="warning">
-              The narrator is unavailable this season — no briefing is
-              available.
-            </Alert>
-          ) : (
-            <Box color="text-body-secondary">
-              Waiting for the narrator to brief this season.
-            </Box>
-          )}
+          <div style={{ maxHeight: 460, overflowY: "auto" }}>
+            {narration ? (
+              <NarrationCard payload={narration.frame.payload} />
+            ) : narratorDegraded ? (
+              <Alert type="warning">
+                The narrator is unavailable this season — no briefing is
+                available.
+              </Alert>
+            ) : (
+              <Box color="text-body-secondary">
+                Waiting for the narrator to brief this season.
+              </Box>
+            )}
+          </div>
         </Container>
       </Grid>
 
@@ -776,40 +780,38 @@ function NarrationCard({
   }
 
   return (
-    <Container header={<Header variant="h3">Narration</Header>}>
-      <SpaceBetween size="m">
-        {overview ? (
-          <Box>
-            <i>{overview}</i>
-          </Box>
-        ) : null}
-        {countries.length > 0 ? (
-          <SpaceBetween size="xs">
-            {countries.map((entry, index) => (
-              <Box key={index}>
-                <PowerBadge power={String(entry["power"] ?? "")} />{" "}
-                <i>{String(entry["note"] ?? "")}</i>
-              </Box>
+    <SpaceBetween size="m">
+      {overview ? (
+        <Box>
+          <i>{overview}</i>
+        </Box>
+      ) : null}
+      {countries.length > 0 ? (
+        <SpaceBetween size="xs">
+          {countries.map((entry, index) => (
+            <Box key={index}>
+              <PowerBadge power={String(entry["power"] ?? "")} />{" "}
+              <i>{String(entry["note"] ?? "")}</i>
+            </Box>
+          ))}
+        </SpaceBetween>
+      ) : null}
+      {opportunities.length > 0 ? (
+        <Box>
+          <b>Watch next:</b>
+          <ul style={{ margin: "4px 0 0 16px" }}>
+            {opportunities.map((opportunity, index) => (
+              <li key={index}>{opportunity}</li>
             ))}
-          </SpaceBetween>
-        ) : null}
-        {opportunities.length > 0 ? (
-          <Box>
-            <b>Watch next:</b>
-            <ul style={{ margin: "4px 0 0 16px" }}>
-              {opportunities.map((opportunity, index) => (
-                <li key={index}>{opportunity}</li>
-              ))}
-            </ul>
-          </Box>
-        ) : null}
-        {summary ? (
-          <Box color="text-body-secondary">
-            <small>{summary}</small>
-          </Box>
-        ) : null}
-      </SpaceBetween>
-    </Container>
+          </ul>
+        </Box>
+      ) : null}
+      {summary ? (
+        <Box color="text-body-secondary">
+          <small>{summary}</small>
+        </Box>
+      ) : null}
+    </SpaceBetween>
   );
 }
 
