@@ -316,7 +316,10 @@ function LiveView({
   const newestPhase = timeline[0]?.phase ?? null;
 
   // Score for the currently displayed authoritative board, refreshed as boards
-  // arrive. Only this view manages the split panel while a game is running.
+  // arrive. Depend on the board's `sequence` (a stable primitive) rather than
+  // the freshly-allocated `boardRef` object, which would have a new identity
+  // every render and trigger an infinite update loop (React error #185).
+  const boardSequence = boardRef?.sequence ?? null;
   useEffect(() => {
     const board = boardRef?.board;
     if (board) {
@@ -326,7 +329,7 @@ function LiveView({
       setPanel(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boardRef]);
+  }, [boardSequence]);
 
   return (
     <SpaceBetween size="l">
