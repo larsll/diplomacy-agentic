@@ -57,6 +57,7 @@ def test_aggregates_all_runtime_calls_into_token_usage_including_cache_tokens() 
     )
 
     assert usage == {
+        "modelCallCount": 2,
         "inputTokens": 1200,
         "outputTokens": 575,
         "cacheReadInputTokens": 150,

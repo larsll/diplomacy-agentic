@@ -10,6 +10,7 @@ def aggregate_token_usage(invocations: list[RuntimeModelInvocation]) -> dict[str
     if not invocations:
         return None
     return {
+        "modelCallCount": len(invocations),
         "inputTokens": sum(invocation.input_tokens for invocation in invocations),
         "outputTokens": sum(invocation.output_tokens for invocation in invocations),
         "cacheReadInputTokens": sum(

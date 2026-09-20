@@ -73,6 +73,7 @@ describe("parsePhase", () => {
 describe("aggregateTokenUsage", () => {
   it("deduplicates negotiation messages into actor turn and accumulated totals", () => {
     const usage = {
+      modelCallCount: 1,
       inputTokens: 100,
       outputTokens: 20,
       cacheReadInputTokens: 50,
@@ -98,6 +99,7 @@ describe("aggregateTokenUsage", () => {
         payload: {
           power: "FRANCE",
           tokenUsage: {
+            modelCallCount: 1,
             inputTokens: 40,
             outputTokens: 10,
             cacheReadInputTokens: 0,
@@ -111,29 +113,33 @@ describe("aggregateTokenUsage", () => {
       {
         actor: "FRANCE",
         thisTurn: {
+          modelCallCount: 2,
           inputTokens: 140,
           outputTokens: 30,
           cacheReadInputTokens: 50,
           cacheWriteInputTokens: 5,
         },
         accumulated: {
+          modelCallCount: 2,
           inputTokens: 140,
           outputTokens: 30,
           cacheReadInputTokens: 50,
           cacheWriteInputTokens: 5,
         },
       },
-      { actor: "GERMANY", thisTurn: { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 }, accumulated: { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 } },
-      { actor: "NARRATOR", thisTurn: { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 }, accumulated: { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 } },
+      { actor: "GERMANY", thisTurn: { modelCallCount: 0, inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 }, accumulated: { modelCallCount: 0, inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 } },
+      { actor: "NARRATOR", thisTurn: { modelCallCount: 0, inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 }, accumulated: { modelCallCount: 0, inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 } },
       {
         actor: "TOTAL",
         thisTurn: {
+          modelCallCount: 2,
           inputTokens: 140,
           outputTokens: 30,
           cacheReadInputTokens: 50,
           cacheWriteInputTokens: 5,
         },
         accumulated: {
+          modelCallCount: 2,
           inputTokens: 140,
           outputTokens: 30,
           cacheReadInputTokens: 50,
@@ -152,6 +158,7 @@ describe("aggregateTokenUsage", () => {
           type: "NARRATION",
           payload: {
             tokenUsage: {
+              modelCallCount: 1,
               inputTokens: 20,
               outputTokens: 5,
               cacheReadInputTokens: 10,
@@ -166,6 +173,7 @@ describe("aggregateTokenUsage", () => {
           payload: {
             power: "FRANCE",
             tokenUsage: {
+              modelCallCount: 1,
               inputTokens: 30,
               outputTokens: 6,
               cacheReadInputTokens: 0,
@@ -181,12 +189,14 @@ describe("aggregateTokenUsage", () => {
     expect(result.find((row) => row.actor === "NARRATOR")).toEqual({
       actor: "NARRATOR",
       thisTurn: {
+        modelCallCount: 0,
         inputTokens: 0,
         outputTokens: 0,
         cacheReadInputTokens: 0,
         cacheWriteInputTokens: 0,
       },
       accumulated: {
+        modelCallCount: 1,
         inputTokens: 20,
         outputTokens: 5,
         cacheReadInputTokens: 10,

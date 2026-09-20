@@ -859,6 +859,7 @@ def test_orders_frame_aggregates_runtime_retry_token_usage(
 
     payload = write_frames_mock.call_args.args[1][0]["payload"]
     assert payload["tokenUsage"] == {
+        "modelCallCount": 3,
         "inputTokens": 160,
         "outputTokens": 33,
         "cacheReadInputTokens": 47,

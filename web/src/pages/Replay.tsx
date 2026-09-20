@@ -231,6 +231,12 @@ function formatTokenCount(value: number): string {
   return value.toLocaleString();
 }
 
+function formatAverageInputPerCall(inputTokens: number, modelCallCount: number): string {
+  return modelCallCount === 0
+    ? "-"
+    : formatTokenCount(Math.round(inputTokens / modelCallCount));
+}
+
 function TokenUsagePanel({
   frames,
   selectedPhase,
@@ -263,6 +269,16 @@ function TokenUsagePanel({
             ),
         },
         {
+          id: "callsThisTurn",
+          header: "Calls this turn",
+          cell: (item) => formatTokenCount(item.thisTurn.modelCallCount),
+        },
+        {
+          id: "callsAccumulated",
+          header: "Calls accumulated",
+          cell: (item) => formatTokenCount(item.accumulated.modelCallCount),
+        },
+        {
           id: "inputThisTurn",
           header: "Input this turn",
           cell: (item) => formatTokenCount(item.thisTurn.inputTokens),
@@ -271,6 +287,24 @@ function TokenUsagePanel({
           id: "inputAccumulated",
           header: "Input accumulated",
           cell: (item) => formatTokenCount(item.accumulated.inputTokens),
+        },
+        {
+          id: "averageInputThisTurn",
+          header: "Avg. input/call this turn",
+          cell: (item) =>
+            formatAverageInputPerCall(
+              item.thisTurn.inputTokens,
+              item.thisTurn.modelCallCount,
+            ),
+        },
+        {
+          id: "averageInputAccumulated",
+          header: "Avg. input/call accumulated",
+          cell: (item) =>
+            formatAverageInputPerCall(
+              item.accumulated.inputTokens,
+              item.accumulated.modelCallCount,
+            ),
         },
         {
           id: "outputThisTurn",

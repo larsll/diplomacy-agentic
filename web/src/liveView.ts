@@ -15,6 +15,7 @@ import { isBoardPayload } from "./components/replayMapSvg";
 import type { BoardPayload } from "./components/replayMapSvg";
 
 export interface TokenUsageTotals {
+  modelCallCount: number;
   inputTokens: number;
   outputTokens: number;
   cacheReadInputTokens: number;
@@ -28,6 +29,7 @@ export interface TokenUsageRow {
 }
 
 const EMPTY_TOKEN_USAGE: TokenUsageTotals = {
+  modelCallCount: 0,
   inputTokens: 0,
   outputTokens: 0,
   cacheReadInputTokens: 0,
@@ -47,6 +49,7 @@ function tokenUsage(payload: unknown): TokenUsageTotals | null {
   ] as const;
   if (!fields.every((field) => typeof usage[field] === "number")) return null;
   return {
+    modelCallCount: typeof usage.modelCallCount === "number" ? usage.modelCallCount : 0,
     inputTokens: usage.inputTokens as number,
     outputTokens: usage.outputTokens as number,
     cacheReadInputTokens: usage.cacheReadInputTokens as number,
@@ -56,6 +59,7 @@ function tokenUsage(payload: unknown): TokenUsageTotals | null {
 
 function addTokenUsage(total: TokenUsageTotals, usage: TokenUsageTotals): TokenUsageTotals {
   return {
+    modelCallCount: total.modelCallCount + usage.modelCallCount,
     inputTokens: total.inputTokens + usage.inputTokens,
     outputTokens: total.outputTokens + usage.outputTokens,
     cacheReadInputTokens: total.cacheReadInputTokens + usage.cacheReadInputTokens,
