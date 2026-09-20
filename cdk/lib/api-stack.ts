@@ -7,6 +7,7 @@ import * as logs from "aws-cdk-lib/aws-logs";
 import { PythonLayerVersion } from "@aws-cdk/aws-lambda-python-alpha";
 import * as ssm from "aws-cdk-lib/aws-ssm";
 import * as sfn from "aws-cdk-lib/aws-stepfunctions";
+import * as xray from "aws-cdk-lib/aws-xray";
 import { Construct } from "constructs";
 import { join } from "node:path";
 
@@ -44,13 +45,18 @@ export class ApiStack extends StageStack {
       exclude: REPO_CODE_ASSET_EXCLUDES,
     });
     const allowedOrigins = [props.webOriginUrl, "http://localhost:5173"];
-    const pythonFunction = (name: string, handler: string): lambda.Function =>
+    const pythonFunction = (
+      name: string,
+      handler: string,
+      tracing: lambda.Tracing = lambda.Tracing.PASS_THROUGH,
+    ): lambda.Function =>
       new lambda.Function(this, name, {
         runtime: lambda.Runtime.PYTHON_3_14,
         handler,
         code: codeAsset,
         layers: [validationDependencies],
         timeout: Duration.seconds(30),
+        tracing,
         // Lambda-proxy integration responses bypass API Gateway's CORS config entirely, so each
         // handler echoes its own Access-Control-Allow-Origin via lib/api/cors.py using this list.
         environment: { ALLOWED_ORIGINS: allowedOrigins.join(",") },
@@ -61,7 +67,11 @@ export class ApiStack extends StageStack {
         }),
       });
 
-    const createGame = pythonFunction("CreateGame", "api.create_game.lambda_handler");
+    const createGame = pythonFunction(
+      "CreateGame",
+      "api.create_game.lambda_handler",
+      lambda.Tracing.ACTIVE,
+    );
     createGame.addEnvironment(
       "DEFAULT_GAME_CONFIG_PARAMETER_NAME",
       props.defaultGameConfigParameter.parameterName,
@@ -136,12 +146,27 @@ export class ApiStack extends StageStack {
 
     this.api = new apigateway.RestApi(this, "RestApi", {
       restApiName: `ai-diplomacy-${props.namespace}`,
-      deployOptions: { stageName: props.namespace },
+      deployOptions: { stageName: props.namespace, tracingEnabled: true },
       defaultCorsPreflightOptions: {
         allowOrigins: allowedOrigins,
         allowMethods: apigateway.Cors.ALL_METHODS,
         allowHeaders: [...apigateway.Cors.DEFAULT_HEADERS, "Authorization"],
         allowCredentials: true,
+      },
+    });
+    new xray.CfnSamplingRule(this, "RestApiTraceSampling", {
+      samplingRule: {
+        ruleName: `AiDip-${props.namespace}-Api-TraceAll`,
+        version: 1,
+        priority: 1,
+        fixedRate: 1,
+        reservoirSize: 0,
+        serviceName: `ai-diplomacy-${props.namespace}/${props.namespace}`,
+        serviceType: "AWS::APIGateway::Stage",
+        host: "*",
+        httpMethod: "*",
+        urlPath: "*",
+        resourceArn: "*",
       },
     });
 

@@ -73,6 +73,23 @@ describe.each(["dev", "demo"] as const)("%s game creation infrastructure", (name
     apiTemplate.hasResourceProperties("AWS::Lambda::Function", {
       Handler: "api.create_game.lambda_handler",
       Runtime: "python3.14",
+      TracingConfig: { Mode: "Active" },
+    });
+    apiTemplate.hasResourceProperties("AWS::ApiGateway::Stage", {
+      StageName: namespace,
+      TracingEnabled: true,
+    });
+    apiTemplate.hasResourceProperties("AWS::XRay::SamplingRule", {
+      SamplingRule: {
+        RuleName: `AiDip-${namespace}-Api-TraceAll`,
+        Version: 1,
+        Priority: 1,
+        FixedRate: 1,
+        ReservoirSize: 0,
+        ServiceName: `ai-diplomacy-${namespace}/${namespace}`,
+        ServiceType: "AWS::APIGateway::Stage",
+        ResourceARN: "*",
+      },
     });
     apiTemplate.resourceCountIs("AWS::Cognito::UserPool", 1);
     apiTemplate.resourceCountIs("AWS::ApiGateway::RestApi", 1);
@@ -369,6 +386,9 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
       TracingConfiguration: {
         Enabled: true,
       },
+    });
+    orchestrationTemplate.resourceCountIs("AWS::XRay::SamplingRule", 0);
+    orchestrationTemplate.hasResourceProperties("AWS::StepFunctions::StateMachine", {
       DefinitionString: Match.objectLike({
         "Fn::Join": [
           "",
