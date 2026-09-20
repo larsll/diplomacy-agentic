@@ -575,19 +575,19 @@ def _state_with_dislodged_french_army() -> dict[str, object]:
 
 def test_select_retreat_powers_returns_only_dislodged_powers() -> None:
     state = _state_with_dislodged_french_army()
-    harnesses = [{"power": "FRANCE", "harnessArn": "fr"}, {"power": "GERMANY", "harnessArn": "de"}]
+    runtimes = [{"power": "FRANCE", "runtimeArn": "fr"}, {"power": "GERMANY", "runtimeArn": "de"}]
 
-    assert select_retreat_powers(state, harnesses) == [{"power": "FRANCE", "harnessArn": "fr"}]
+    assert select_retreat_powers(state, runtimes) == [{"power": "FRANCE", "runtimeArn": "fr"}]
 
 
-def test_select_active_powers_keeps_harnesses_with_supply_centers() -> None:
+def test_select_active_powers_keeps_runtimes_with_supply_centers() -> None:
     state = {**initialize_standard_game(), "supplyCenters": {"FRANCE": ["Paris"], "GERMANY": []}}
-    harnesses = [{"power": "FRANCE", "harnessArn": "fr"}, {"power": "GERMANY", "harnessArn": "de"}]
+    runtimes = [{"power": "FRANCE", "runtimeArn": "fr"}, {"power": "GERMANY", "runtimeArn": "de"}]
 
-    result = select_active_powers(state, harnesses)
+    result = select_active_powers(state, runtimes)
 
     assert result == {
-        "items": [{"power": "FRANCE", "harnessArn": "fr"}],
+        "items": [{"power": "FRANCE", "runtimeArn": "fr"}],
         "eliminated": ["GERMANY"],
         "soloWinner": "FRANCE",
     }
@@ -598,9 +598,9 @@ def test_select_active_powers_reports_no_eliminations_when_all_hold_centers() ->
         **initialize_standard_game(),
         "supplyCenters": {"FRANCE": ["Paris"], "GERMANY": ["Berlin"]},
     }
-    harnesses = [{"power": "FRANCE", "harnessArn": "fr"}, {"power": "GERMANY", "harnessArn": "de"}]
+    runtimes = [{"power": "FRANCE", "runtimeArn": "fr"}, {"power": "GERMANY", "runtimeArn": "de"}]
 
-    assert select_active_powers(state, harnesses) == {"items": harnesses, "eliminated": []}
+    assert select_active_powers(state, runtimes) == {"items": runtimes, "eliminated": []}
 
 
 def test_compute_standings_ranks_powers_by_supply_center_count() -> None:
@@ -688,12 +688,12 @@ def test_calculate_adjustment_counts_reports_pending_build() -> None:
 
 def test_select_adjustment_powers_only_returns_powers_that_must_act() -> None:
     state = _state_requiring_one_german_build()
-    harnesses = [{"power": "GERMANY", "harnessArn": "de"}, {"power": "FRANCE", "harnessArn": "fr"}]
+    runtimes = [{"power": "GERMANY", "runtimeArn": "de"}, {"power": "FRANCE", "runtimeArn": "fr"}]
 
-    assert select_adjustment_powers(state, harnesses) == [
+    assert select_adjustment_powers(state, runtimes) == [
         {
             "power": "GERMANY",
-            "harnessArn": "de",
+            "runtimeArn": "de",
             "requiredCount": 1,
             "availableBuildLocations": [
                 {"territory": "Berlin", "army": "Berlin", "fleet": ["Berlin Coast"]}
@@ -716,10 +716,10 @@ def test_select_adjustment_powers_omits_locations_for_powers_that_must_disband()
             "FRANCE": ["Marseilles", "Paris"],
         },
     }
-    harnesses = [{"power": "FRANCE", "harnessArn": "fr"}]
+    runtimes = [{"power": "FRANCE", "runtimeArn": "fr"}]
 
-    assert select_adjustment_powers(state, harnesses) == [
-        {"power": "FRANCE", "harnessArn": "fr", "requiredCount": -1, "availableBuildLocations": []}
+    assert select_adjustment_powers(state, runtimes) == [
+        {"power": "FRANCE", "runtimeArn": "fr", "requiredCount": -1, "availableBuildLocations": []}
     ]
 
 
@@ -857,12 +857,12 @@ def test_lambda_handler_dispatches_engine_actions() -> None:
 
 def test_lambda_handler_dispatches_select_active_powers_and_compute_standings() -> None:
     state = {**initialize_standard_game(), "supplyCenters": {"FRANCE": ["Paris"], "GERMANY": []}}
-    harnesses = [{"power": "FRANCE", "harnessArn": "fr"}, {"power": "GERMANY", "harnessArn": "de"}]
+    runtimes = [{"power": "FRANCE", "runtimeArn": "fr"}, {"power": "GERMANY", "runtimeArn": "de"}]
 
     assert lambda_handler(
-        {"action": "select_active_powers", "state": state, "harnesses": harnesses}, None
+        {"action": "select_active_powers", "state": state, "runtimes": runtimes}, None
     ) == {
-        "items": [{"power": "FRANCE", "harnessArn": "fr"}],
+        "items": [{"power": "FRANCE", "runtimeArn": "fr"}],
         "eliminated": ["GERMANY"],
         "soloWinner": "FRANCE",
     }

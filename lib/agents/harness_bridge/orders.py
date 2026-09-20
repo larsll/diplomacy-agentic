@@ -34,7 +34,7 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
     the same session, so it can correct itself instead of starting over with no memory of why.
     """
     event = {**event, "harnessArn": event.get("runtimeArn") or event["harnessArn"]}
-    stateless = "runtimeArn" in event
+    stateless = False
     game_id = event["gameId"]
     power = event["power"]
     game_state = event["gameState"]

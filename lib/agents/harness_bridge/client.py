@@ -67,7 +67,7 @@ def _invoke_once(
             power=power,
             stage="TURN",
             logical_turn_id=f"{game_id}:{power}:runtime-call",
-            prompt=_runtime_prompt(messages),
+            messages=messages,
             timeout_s=timeout_s,
         )
         if not result.tool_calls:
@@ -138,16 +138,6 @@ def _invoke_once(
         textOutput=text_output,
     )
     return tool_calls
-
-
-def _runtime_prompt(messages: list[dict[str, Any]]) -> str:
-    """Represent the complete authoritative correction history as plain prompt text.
-
-    The Runtime accepts only a string prompt. Serializing the Lambda-created messages keeps the
-    assistant's prior tool call and the validation feedback visible on a stateless re-ask without
-    allowing a caller to provide Bedrock content blocks directly to the Runtime entrypoint.
-    """
-    return json.dumps(messages, ensure_ascii=True, sort_keys=True)
 
 
 def _agentcore_session_id(game_id: str, power: str) -> str:

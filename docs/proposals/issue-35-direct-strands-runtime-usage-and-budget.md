@@ -6,14 +6,15 @@ Issue: #35, "Collect real token usage + actual cost per Harness invocation, and 
 
 Replace AgentCore Harness invocation with direct AgentCore Runtime invocation of one
 containerized Strands application. Deploy the same image as eight isolated Runtime
-resources: one for each power and one narrator. The Runtime produces forced structured tool
-calls plus exact model-call usage. Lambda turn handlers remain the authority for context,
-tool-result feedback, pydip validation, frame persistence, retries, degradation, and spend
-accounting.
+resources: one for each power and one narrator. Preserve the Harness session lifecycle:
+Runtime session IDs select cached Strands agents, AgentCore Memory persists their conversation
+history, inline tool calls return to Lambda, and subsequent tool results continue the same
+session. Lambda turn handlers remain the authority for context, tool-result feedback, pydip
+validation, frame persistence, retries, degradation, and spend accounting.
 
-Do not use AgentCore Memory or container-local Strands state as a game-state authority. Each
-Runtime request receives its complete Frame- and game-state-derived context and builds a fresh
-agent execution from it.
+AgentCore Memory and container-local Strands state preserve conversation continuity only; they
+are never game-state authorities. Current game state, message routing, order legality, and
+adjudication remain authoritative in Frames, DynamoDB, and pydip.
 
 The Runtime migration is necessary because Harness telemetry is incomplete in practice. PR #62
 tried to consume Harness stream metadata, but it cannot reliably account for all calls. Direct
@@ -38,8 +39,8 @@ The generated application is a valid starting artifact, not a drop-in replacemen
   Runtime;
 - it embeds the England prompt and map in `main.py`, so prompt and role configuration must be
   parameterized before it can serve all eight resources;
-- it creates a session-keyed agent cache and a memory session manager, both of which conflict
-  with the stateless-authority requirement;
+- it creates the session-keyed agent cache and Memory session manager required to preserve the
+  existing Harness conversation lifecycle;
 - its generated inline-tool collection is empty, so the Diplomacy capture tools must be
   implemented explicitly;
 - `EXPORT_NOTES.md` confirms the static allowed-tool set was applied at generation time and
@@ -54,7 +55,8 @@ versioned source artifact. `agentcore deploy` must not be used: CDK owns deploym
 - Messages and orders remain extracted only through forced structured tools; free text is never
   parsed into game actions.
 - The Runtime cannot write Frames, update Games, submit orders to pydip, or mutate game state.
-- A Runtime instance may be restarted or scaled at any time without losing game continuity.
+- A Runtime instance may be restarted or scaled without losing conversation continuity because
+  AgentCore Memory restores its per-game/per-power session.
 - Each power retains isolation through a dedicated Runtime resource, execution role, model
   configuration, prompt/persona configuration, and invocation identity.
 - Usage from every model call in one logical turn is recorded once, including initial attempts,
@@ -68,8 +70,8 @@ Step Functions
   -> existing Lambda turn handler
       -> reconstruct prompt/context from game state and Frames
       -> InvokeAgentRuntime
-          -> stateless Strands agent
-              -> forced capture-only tools
+            -> session-backed Strands agent
+              -> inline tools returned to the caller before local execution
               -> exact per-model-call telemetry
       -> pydip validation and correction feedback
       -> existing outcome Frame with aggregated usage
@@ -84,13 +86,9 @@ response before passing it to existing handler logic.
 The request contains:
 
 - a schema version and stable logical-turn ID;
-- a plain string `prompt`, rendered from authoritative game state, Frames, and any correction
-  feedback;
+- Harness-compatible `messages`, including authoritative context and tool-result feedback;
 - a declared stage and role for defensive validation and observability.
-
-The entrypoint must reject a non-string prompt before it reaches Strands. It must not accept a
-caller-supplied Bedrock content-block history, since a malicious `toolUse` block could bypass
-normal reasoning and tool validation.
+- the same per-game/per-power actor identity used to isolate Memory.
 
 The response contains:
 
@@ -111,12 +109,12 @@ Adapt the export rather than preserving its generated behavior verbatim:
 1. Replace the embedded England system prompt with per-resource prompt configuration. Reuse the
    repository's rules, persona, narrator, map, and action-schema sources rather than maintaining
    an exported copy.
-2. Remove the session-keyed agent cache and Memory session manager. Construct a fresh Strands
-   `Agent` for each request from the provided context.
-3. Implement capture-only Strands tools for `send_messages`, `end_negotiation`,
-   `submit_orders`, `diary_entry`, and `narrate`. Their schemas remain sourced from the existing
-   action JSON. They collect structured calls for the JSON response; they do not perform game
-   side effects.
+2. Preserve the exported session-keyed agent cache, summarizing conversation manager, and
+  AgentCore Memory session manager.
+3. Implement inline Strands tools for `send_messages`, `end_negotiation`, `submit_orders`,
+  `diary_entry`, and `narrate`. Their schemas remain sourced from the existing action JSON.
+  Stop before local execution and return the model's raw tool-use ID, name, and input to Lambda,
+  matching Harness behavior.
 4. Require the relevant tool for each stage through the Strands configuration and validate tool
    names and inputs again in Lambda. A failed/missing tool call follows the existing correction
    and degradation behavior.
@@ -137,8 +135,8 @@ For each power Runtime and the narrator Runtime:
 - configure its prompt/persona, tool set, model ID, API format, and model-specific additional
   parameters from the existing catalog/configuration sources;
 - expose its Runtime ARN to orchestration; and
-- omit AgentCore Memory permissions and resources unless a later, explicitly non-authoritative
-  need is approved.
+- grant access to the shared AgentCore Memory resource used for isolated per-game/per-power
+  conversation sessions.
 
 Update `cdk/lib/orchestration-stack.ts` to pass Runtime ARNs, grant only
 `bedrock-agentcore:InvokeAgentRuntime` to turn Lambdas, and remove `InvokeHarness` after the new
@@ -162,7 +160,7 @@ The Runtime client will:
   adapter errors;
 - normalize tool calls to the current `{id, name, input}` shape so validation modules continue
   to work;
-- render every correction as explicit prompt context rather than relying on Runtime-held history;
+- preserve Harness-style correction and confirmation turns in the Runtime-held session; and
   and
 - add every response's model-call telemetry to a logical-turn accumulator.
 
@@ -243,8 +241,8 @@ and terminology after the Runtime path is live.
   already incurred by the completed stage.
 - Seven power Runtimes and one narrator Runtime use one image but remain isolated by role,
   configuration, and IAM permissions.
-- A Runtime restart loses no game continuity because all authoritative context is rebuilt from
-  game state and Frames.
+- A Runtime restart retains conversation continuity through AgentCore Memory, while authoritative
+  game continuity remains reconstructable from game state and Frames.
 - Existing pydip legality, forced-tool-use, retries, salvage, and reason-coded degradation tests
   continue to pass.
 - Python lint/type/tests, CDK tests/synth, web checks, and an approved deployed smoke game pass.

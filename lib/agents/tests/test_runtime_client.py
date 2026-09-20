@@ -40,7 +40,7 @@ def _payload() -> dict:
     }
 
 
-def test_invokes_runtime_with_a_plain_versioned_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_invokes_runtime_with_harness_messages(monkeypatch: pytest.MonkeyPatch) -> None:
     runtime_client = Mock()
     runtime_client.invoke_agent_runtime.return_value = _response(_payload())
     monkeypatch.setattr(
@@ -53,7 +53,7 @@ def test_invokes_runtime_with_a_plain_versioned_prompt(monkeypatch: pytest.Monke
         power="FRANCE",
         stage="ORDERS",
         logical_turn_id="game-123:1901-SPRING:ORDERS:FRANCE",
-        prompt="Submit your orders.",
+        messages=[{"role": "user", "content": [{"text": "Submit your orders."}]}],
         timeout_s=90,
     )
 
@@ -66,9 +66,10 @@ def test_invokes_runtime_with_a_plain_versioned_prompt(monkeypatch: pytest.Monke
     assert json.loads(request["payload"]) == {
         "schemaVersion": "1.0",
         "logicalTurnId": "game-123:1901-SPRING:ORDERS:FRANCE",
-        "prompt": "Submit your orders.",
+        "messages": [{"role": "user", "content": [{"text": "Submit your orders."}]}],
         "role": "FRANCE",
         "stage": "ORDERS",
+        "actorId": "GAME-game-123-POWER-FRANCE-XXXXXXX",
     }
 
 
@@ -88,7 +89,7 @@ def test_accepts_streaming_body_response(monkeypatch: pytest.MonkeyPatch) -> Non
         power="FRANCE",
         stage="ORDERS",
         logical_turn_id="turn",
-        prompt="prompt",
+        messages=[{"role": "user", "content": [{"text": "prompt"}]}],
         timeout_s=90,
     )
 
@@ -111,7 +112,7 @@ def test_rejects_malformed_runtime_contract(monkeypatch: pytest.MonkeyPatch) -> 
             power="FRANCE",
             stage="ORDERS",
             logical_turn_id="turn",
-            prompt="prompt",
+            messages=[{"role": "user", "content": [{"text": "prompt"}]}],
             timeout_s=90,
         )
 
@@ -132,6 +133,6 @@ def test_maps_runtime_throttling(monkeypatch: pytest.MonkeyPatch) -> None:
             power="FRANCE",
             stage="ORDERS",
             logical_turn_id="turn",
-            prompt="prompt",
+            messages=[{"role": "user", "content": [{"text": "prompt"}]}],
             timeout_s=90,
         )

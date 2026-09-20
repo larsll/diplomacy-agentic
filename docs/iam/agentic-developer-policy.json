@@ -117,6 +117,7 @@
       "Action": ["logs:GetLogEvents", "logs:FilterLogEvents", "logs:GetLogRecord", "logs:GetQueryResults", "logs:StartQuery", "logs:StopQuery"],
       "Resource": [
         "arn:aws:logs:eu-central-1:ACCOUNT_ID:log-group:/aws/bedrock-agentcore/runtimes/harness_Diplomacy*",
+        "arn:aws:logs:eu-central-1:ACCOUNT_ID:log-group:/aws/bedrock-agentcore/runtimes/Diplomacy*",
         "arn:aws:logs:eu-central-1:ACCOUNT_ID:log-group:/aws/lambda/AiDiplomacy-*"
       ]
     },
@@ -149,6 +150,18 @@
         "arn:aws:bedrock:*::foundation-model/*",
         "arn:aws:bedrock:eu-central-1:ACCOUNT_ID:inference-profile/*"
       ]
+    },
+    {
+      "Sid": "BedrockMantleInferenceForLocalRuntimeDiagnostics",
+      "Effect": "Allow",
+      "Action": "bedrock-mantle:CreateInference",
+      "Resource": "arn:aws:bedrock-mantle:eu-central-1:ACCOUNT_ID:project/default"
+    },
+    {
+      "Sid": "BedrockMantleBearerTokenForLocalRuntimeDiagnostics",
+      "Effect": "Allow",
+      "Action": "bedrock-mantle:CallWithBearerToken",
+      "Resource": "*"
     }
   ]
 }

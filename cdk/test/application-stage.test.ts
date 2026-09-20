@@ -112,6 +112,20 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (namespace) =
       PolicyDocument: {
         Statement: Match.arrayWith([
           {
+            Action: [
+              "ecr:BatchCheckLayerAvailability",
+              "ecr:GetDownloadUrlForLayer",
+              "ecr:BatchGetImage",
+            ],
+            Effect: "Allow",
+            Resource: Match.anyValue(),
+          },
+          {
+            Action: "ecr:GetAuthorizationToken",
+            Effect: "Allow",
+            Resource: "*",
+          },
+          {
             Action: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
             Effect: "Allow",
             Resource: Match.arrayWith([
@@ -139,15 +153,6 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (namespace) =
         Statement: Match.arrayWith([
           {
             Action: [
-              "bedrock-agentcore:ListEvents",
-              "bedrock-agentcore:GetEvent",
-              "bedrock-agentcore:CreateEvent",
-            ],
-            Effect: "Allow",
-            Resource: Match.anyValue(),
-          },
-          {
-            Action: [
               "logs:PutResourcePolicy",
               "logs:CreateLogGroup",
               "logs:CreateLogStream",
@@ -168,22 +173,12 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (namespace) =
             Effect: "Allow",
             Resource: "*",
           },
-          {
-            Action: "cloudwatch:PutMetricData",
-            Condition: {
-              StringEquals: {
-                "cloudwatch:namespace": "bedrock-agentcore",
-              },
-            },
-            Effect: "Allow",
-            Resource: "*",
-          },
         ]),
       },
     });
   });
 
-  test("provisions managed Harness execution with private AgentCore Memory", () => {
+  test("provisions session-backed direct AgentCore Runtime resources", () => {
     const app = new App();
     const stage = new AiDiplomacyStage(app, namespace, {
       env: { account: "111111111111", region: "eu-central-1" },
@@ -194,85 +189,34 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (namespace) =
     const template = Template.fromStack(stage.applicationStacks[2]);
 
     template.resourceCountIs("AWS::BedrockAgentCore::Memory", 1);
-    template.hasResourceProperties("AWS::BedrockAgentCore::Memory", {
-      EventExpiryDuration: 30,
+    template.resourceCountIs("AWS::BedrockAgentCore::Harness", 0);
+    template.resourceCountIs("AWS::BedrockAgentCore::Runtime", 8);
+    template.hasResource("AWS::BedrockAgentCore::Runtime", {
+      DependsOn: Match.arrayWith([Match.stringLikeRegexp("FRANCERuntimeRoleDefaultPolicy.*")]),
+      Properties: Match.objectLike({
+        AgentRuntimeName: Match.stringLikeRegexp("FRANCE$"),
+      }),
     });
-    template.resourceCountIs("AWS::BedrockAgentCore::Harness", 8);
-    template.hasResourceProperties("AWS::BedrockAgentCore::Harness", {
-      Memory: {
-        AgentCoreMemoryConfiguration: {
-          MessagesCount: 20,
-        },
+    template.hasResourceProperties("AWS::BedrockAgentCore::Runtime", {
+      AgentRuntimeName: Match.stringLikeRegexp("FRANCE$"),
+      NetworkConfiguration: { NetworkMode: "PUBLIC" },
+      ProtocolConfiguration: "HTTP",
+      AgentRuntimeArtifact: {
+        ContainerConfiguration: { ContainerUri: Match.anyValue() },
       },
-      Truncation: {
-        Strategy: "summarization",
-        Config: {
-          Summarization: {
-            PreserveRecentMessages: 10,
-          },
-        },
-      },
-      Model: {
-        BedrockModelConfig: {
-          ModelId: "eu.anthropic.claude-sonnet-5",
-        },
-      },
-      Tools: Match.arrayWith([
-        {
-          Type: "inline_function",
-          Name: "submit_orders",
-          Config: {
-            InlineFunction: Match.objectLike({
-              Description: "Submit the power's orders for the current phase.",
-            }),
-          },
-        },
-        {
-          Type: "inline_function",
-          Name: "send_messages",
-          Config: {
-            InlineFunction: Match.objectLike({
-              Description:
-                "Send one or more private or public negotiation messages in a single call. The 'messages' array must contain at least one message.",
-            }),
-          },
-        },
-      ]),
-      AllowedTools: [
-        "@*/submit_orders",
-        "@*/send_messages",
-        "@*/end_negotiation",
-        "@*/diary_entry",
-      ],
-      SystemPrompt: [
-        {
-          Text: Match.stringLikeRegexp("Map adjacency:\\nAdriatic Sea:"),
-        },
-      ],
-    });
-    template.resourcePropertiesCountIs(
-      "AWS::BedrockAgentCore::Harness",
-      {
-        Model: {
-          BedrockModelConfig: {
-            ModelId: "eu.anthropic.claude-sonnet-5",
-          },
-        },
-      },
-      6,
-    );
-    template.hasResourceProperties("AWS::BedrockAgentCore::Harness", {
-      HarnessName: Match.stringLikeRegexp("ITALY$"),
-      Model: {
-        BedrockModelConfig: {
-          ModelId: "nvidia.nemotron-super-3-120b",
-          ApiFormat: "responses",
-        },
+      EnvironmentVariables: {
+        DIPLOMACY_MEMORY_ID: Match.anyValue(),
+        DIPLOMACY_MODEL_ID: "eu.anthropic.claude-sonnet-5",
+        DIPLOMACY_MODEL_API_FORMAT: "converse_stream",
+        DIPLOMACY_MODEL_ADDITIONAL_PARAMS:
+          '{"additionalModelRequestFields":{"thinking":{"type":"adaptive"},"output_config":{"effort":"medium"}}}',
+        DIPLOMACY_ROLE: "FRANCE",
+        DIPLOMACY_TOOL_NAMES: "submit_orders,send_messages,end_negotiation,diary_entry",
       },
     });
   });
 
-  test("provisions a single fixed-model narrator Harness distinct from the power Harnesses", () => {
+  test("provisions a fixed-model narrator Runtime distinct from power Runtimes", () => {
     const app = new App();
     const stage = new AiDiplomacyStage(app, namespace, {
       env: { account: "111111111111", region: "eu-central-1" },
@@ -282,32 +226,22 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (namespace) =
     });
     const template = Template.fromStack(stage.applicationStacks[2]);
 
-    template.hasResourceProperties("AWS::BedrockAgentCore::Harness", {
-      HarnessName: Match.stringLikeRegexp("NARRATOR$"),
-      Model: {
-        BedrockModelConfig: Match.objectLike({
-          ModelId: "openai.gpt-oss-120b",
-          ApiFormat: "responses",
-        }),
+    template.hasResourceProperties("AWS::BedrockAgentCore::Runtime", {
+      AgentRuntimeName: Match.stringLikeRegexp("NARRATOR$"),
+      EnvironmentVariables: {
+        DIPLOMACY_MEMORY_ID: Match.anyValue(),
+        DIPLOMACY_MODEL_ID: "openai.gpt-oss-120b",
+        DIPLOMACY_MODEL_API_FORMAT: "responses",
+        DIPLOMACY_MODEL_ADDITIONAL_PARAMS: '{"reasoning":{"effort":"medium"}}',
+        DIPLOMACY_ROLE: "NARRATOR",
+        DIPLOMACY_TOOL_NAMES: "narrate",
       },
-      Tools: [
-        {
-          Type: "inline_function",
-          Name: "narrate",
-          Config: {
-            InlineFunction: Match.objectLike({
-              Description: Match.stringLikeRegexp("sportscaster"),
-            }),
-          },
-        },
-      ],
-      AllowedTools: ["@*/narrate"],
     });
   });
 });
 
 describe.each(["dev", "demo"] as const)("%s game initialization workflow", (namespace) => {
-  test("initializes the board and invokes all seven national Harnesses", () => {
+  test("initializes the board and invokes all seven national Runtimes", () => {
     const app = new App();
     const stage = new AiDiplomacyStage(app, namespace, {
       env: { account: "111111111111", region: "eu-central-1" },
@@ -376,6 +310,18 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
       PolicyDocument: {
         Statement: Match.arrayWith([
           {
+            Action: "bedrock-agentcore:InvokeAgentRuntime",
+            Effect: "Allow",
+            Resource: Match.arrayWith([
+              Match.objectLike({
+                "Fn::ImportValue": Match.stringLikeRegexp("RuntimeArn"),
+              }),
+              Match.objectLike({
+                "Fn::Join": ["", Match.arrayWith(["/runtime-endpoint/DEFAULT"])],
+              }),
+            ]),
+          },
+          {
             Action: "lambda:InvokeFunction",
             Effect: "Allow",
             Resource: Match.anyValue(),
@@ -429,7 +375,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
           Match.arrayWith([
             Match.stringLikeRegexp(".*InitializeBoard.*\\$\\.gameState.*"),
             Match.stringLikeRegexp('.*"action":"initialize".*WriteInitialBoardState.*'),
-            Match.stringLikeRegexp(".*BOARD_STATE.*ComputeHarnessModels.*AUSTRIA.*"),
+            Match.stringLikeRegexp(".*BOARD_STATE.*ComputeRuntimeModels.*AUSTRIA.*"),
             ...["ENGLAND", "FRANCE", "GERMANY", "ITALY", "RUSSIA", "TURKEY"].map((power) =>
               Match.stringLikeRegexp(`.*"power":"${power}".*`),
             ),
@@ -437,7 +383,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
               ".*InitializeTurnState.*InitializeNarrative.*MarkWelcomeNarrator.*InvokeNarratorTurn.*" +
                 "BedrockThrottlingError.*States.ALL.*WriteNarratorInfraFailure.*",
             ),
-            Match.stringLikeRegexp(".*harnessArn.*"),
+            Match.stringLikeRegexp(".*runtimeArn.*"),
             Match.stringLikeRegexp(
               ".*gameId.*gameState.*isWelcome.*previousSummary.*narrativeSummary.*config.*" +
                 "MarkSeasonNarrator.*IncrementTurn.*States\\.MathAdd\\(\\$\\.turnState\\.turn, 1\\).*" +
@@ -450,13 +396,13 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
                 "NegotiationTurns.*InvokeNegotiationTurn.*BedrockThrottlingError.*States.ALL.*WriteNegotiationInfraFailure.*",
             ),
             Match.stringLikeRegexp(
-              ".*harnessArn.*gameId.*power.*modelId.*gameState.*round.*config.*WriteNegotiationInfraFailure.*",
+              ".*runtimeArn.*gameId.*power.*modelId.*gameState.*round.*config.*WriteNegotiationInfraFailure.*",
             ),
             Match.stringLikeRegexp(
               ".*TIMEOUT.*SKIP.*NEGOTIATION.*MarkNegotiationInfraFailureNotReady.*MaxConcurrency.*IncrementNegotiationRound.*States.MathAdd.*EvaluateNegotiation.*ready.*NumericGreaterThanEqualsPath.*FinishNegotiation.*OrdersPhase.*InvokeOrdersTurn.*BedrockThrottlingError.*States.ALL.*WriteOrdersInfraFailure.*",
             ),
             Match.stringLikeRegexp(
-              ".*harnessArn.*gameId.*power.*modelId.*gameState.*config.*WriteOrdersInfraFailure.*",
+              ".*runtimeArn.*gameId.*power.*modelId.*gameState.*config.*WriteOrdersInfraFailure.*",
             ),
             Match.stringLikeRegexp(
               ".*TIMEOUT.*HOLD.*ORDERS.*MarkOrdersInfraFailureFallback.*MaxConcurrency.*AdjudicateOrders.*",
@@ -466,10 +412,12 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
             ),
             Match.stringLikeRegexp(
               ".*RESOLUTION.*gameState\\.orderOutcomes.*BOARD_STATE.*CheckNeedsRetreats.*" +
-                "DiaryPhase.*CheckNeedsAdjustments.*harnesses.*InvokeDiaryTurn.*" +
+                "DiaryPhase.*CheckNeedsAdjustments.*runtimes.*InvokeDiaryTurn.*" +
                 "BedrockThrottlingError.*States.ALL.*WriteDiaryInfraFailure.*",
             ),
-            Match.stringLikeRegexp(".*TIMEOUT.*SKIP.*DIARY.*WriteRetreatsResolutionFrames.*DiaryPhase.*"),
+            Match.stringLikeRegexp(
+              ".*TIMEOUT.*SKIP.*DIARY.*WriteRetreatsResolutionFrames.*DiaryPhase.*",
+            ),
             Match.stringLikeRegexp(
               ".*RESOLUTION.*gameState\\.orderOutcomes.*BOARD_STATE.*AdjudicateRetreats.*" +
                 "WriteRetreatsResolutionFrames.*",
@@ -480,7 +428,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
             ),
             Match.stringLikeRegexp(
               ".*select_retreat_powers.*CheckNeedsAdjustments.*WINTER-ADJUSTMENT.*" +
-                "SelectAdjustmentHarnesses.*MarkSeasonNarrator.*",
+                "SelectAdjustmentRuntimes.*MarkSeasonNarrator.*",
             ),
             Match.stringLikeRegexp(
               ".*select_adjustment_powers.*BuildTurns.*adjustmentSelection\\.items.*" +
@@ -495,11 +443,11 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
             ),
             Match.stringLikeRegexp(
               ".*select_active_powers.*CheckEliminations.*activePowers\\.eliminated\\[0\\].*" +
-                "UpdateActiveHarnesses.*BuildsDiaryPhase.*",
+                "UpdateActiveRuntimes.*BuildsDiaryPhase.*",
             ),
             Match.stringLikeRegexp(
               ".*ELIMINATION.*activePowers\\.eliminated.*BuildsDiaryPhase.*CheckWinCondition.*" +
-                "harnesses.*InvokeBuildsDiaryTurn.*BedrockThrottlingError.*States.ALL.*" +
+                "runtimes.*InvokeBuildsDiaryTurn.*BedrockThrottlingError.*States.ALL.*" +
                 "WriteBuildsDiaryInfraFailure.*",
             ),
             Match.stringLikeRegexp(

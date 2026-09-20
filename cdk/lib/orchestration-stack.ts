@@ -16,8 +16,8 @@ export interface OrchestrationStackProps extends StageStackProps {
   readonly engineFunction: lambda.IFunction;
   readonly framesTable: dynamodb.ITable;
   readonly gamesTable: dynamodb.ITable;
-  readonly harnessArns: Readonly<Record<string, string>>;
-  readonly narratorHarnessArn: string;
+  readonly runtimeArns: Readonly<Record<string, string>>;
+  readonly narratorRuntimeArn: string;
 }
 
 export class OrchestrationStack extends StageStack {
@@ -25,6 +25,17 @@ export class OrchestrationStack extends StageStack {
 
   public constructor(scope: Construct, id: string, props: OrchestrationStackProps) {
     super(scope, id, props);
+    const defaultEndpointArn = (runtimeArn: string): string =>
+      `${runtimeArn}/runtime-endpoint/DEFAULT`;
+    const runtimeInvocationResources = (runtimeArns: readonly string[]): string[] =>
+      runtimeArns.flatMap((runtimeArn) => [runtimeArn, defaultEndpointArn(runtimeArn)]);
+    const powerRuntimeInvocationResources = runtimeInvocationResources(
+      Object.values(props.runtimeArns),
+    );
+    const allRuntimeInvocationResources = runtimeInvocationResources([
+      ...Object.values(props.runtimeArns),
+      props.narratorRuntimeArn,
+    ]);
 
     // Shared across every Lambda below: fromAsset/PythonLayerVersion fingerprint their source
     // tree on every call, so computing these once (instead of per-Lambda) avoids redundantly
@@ -70,8 +81,8 @@ export class OrchestrationStack extends StageStack {
       runtime: lambda.Runtime.PYTHON_3_14,
       handler: "agents.harness_bridge.negotiation_turn_handler",
       code: repoCode,
-      // Same pinned-boto3 layer as HarnessBridge (agent-stack.ts) - the preinstalled runtime
-      // boto3/botocore predates InvokeHarness's additionalParams/apiFormat fields.
+      // Same pinned-boto3 layer as the Runtime client (agent-stack.ts) - the preinstalled runtime
+      // boto3/botocore predates InvokeAgentRuntime's additionalParams/apiFormat fields.
       layers: [agentsLayer],
       timeout: Duration.seconds(240),
       environment: {
@@ -86,16 +97,16 @@ export class OrchestrationStack extends StageStack {
     props.gamesTable.grant(negotiationTurn, "dynamodb:UpdateItem");
     negotiationTurn.addToRolePolicy(
       new iam.PolicyStatement({
-        actions: ["bedrock-agentcore:InvokeHarness", "bedrock-agentcore:InvokeAgentRuntime"],
-        resources: [...Object.values(props.harnessArns), props.narratorHarnessArn],
+        actions: ["bedrock-agentcore:InvokeAgentRuntime"],
+        resources: allRuntimeInvocationResources,
       }),
     );
     const ordersTurn = new lambda.Function(this, "OrdersTurn", {
       runtime: lambda.Runtime.PYTHON_3_14,
       handler: "agents.harness_bridge.orders_turn_handler",
       code: repoCode,
-      // Same pinned-boto3 layer as HarnessBridge/NegotiationTurn - the preinstalled runtime
-      // boto3/botocore predates InvokeHarness's additionalParams/apiFormat fields.
+      // Same pinned-boto3 layer as the Runtime client/NegotiationTurn - the preinstalled runtime
+      // boto3/botocore predates InvokeAgentRuntime's additionalParams/apiFormat fields.
       layers: [agentsLayer],
       timeout: Duration.seconds(240),
       environment: {
@@ -111,8 +122,8 @@ export class OrchestrationStack extends StageStack {
     props.gamesTable.grant(ordersTurn, "dynamodb:UpdateItem");
     ordersTurn.addToRolePolicy(
       new iam.PolicyStatement({
-        actions: ["bedrock-agentcore:InvokeHarness", "bedrock-agentcore:InvokeAgentRuntime"],
-        resources: [...Object.values(props.harnessArns), props.narratorHarnessArn],
+        actions: ["bedrock-agentcore:InvokeAgentRuntime"],
+        resources: allRuntimeInvocationResources,
       }),
     );
     props.engineFunction.grantInvoke(ordersTurn);
@@ -135,8 +146,8 @@ export class OrchestrationStack extends StageStack {
     props.gamesTable.grant(retreatsTurn, "dynamodb:UpdateItem");
     retreatsTurn.addToRolePolicy(
       new iam.PolicyStatement({
-        actions: ["bedrock-agentcore:InvokeHarness", "bedrock-agentcore:InvokeAgentRuntime"],
-        resources: [...Object.values(props.harnessArns), props.narratorHarnessArn],
+        actions: ["bedrock-agentcore:InvokeAgentRuntime"],
+        resources: allRuntimeInvocationResources,
       }),
     );
     props.engineFunction.grantInvoke(retreatsTurn);
@@ -159,8 +170,8 @@ export class OrchestrationStack extends StageStack {
     props.gamesTable.grant(buildsTurn, "dynamodb:UpdateItem");
     buildsTurn.addToRolePolicy(
       new iam.PolicyStatement({
-        actions: ["bedrock-agentcore:InvokeHarness", "bedrock-agentcore:InvokeAgentRuntime"],
-        resources: [...Object.values(props.harnessArns), props.narratorHarnessArn],
+        actions: ["bedrock-agentcore:InvokeAgentRuntime"],
+        resources: allRuntimeInvocationResources,
       }),
     );
     props.engineFunction.grantInvoke(buildsTurn);
@@ -168,8 +179,8 @@ export class OrchestrationStack extends StageStack {
       runtime: lambda.Runtime.PYTHON_3_14,
       handler: "agents.harness_bridge.narrator_turn_handler",
       code: repoCode,
-      // Same pinned-boto3 layer as HarnessBridge/NegotiationTurn - the preinstalled runtime
-      // boto3/botocore predates InvokeHarness's additionalParams/apiFormat fields.
+      // Same pinned-boto3 layer as the Runtime client/NegotiationTurn - the preinstalled runtime
+      // boto3/botocore predates InvokeAgentRuntime's additionalParams/apiFormat fields.
       layers: [agentsLayer],
       timeout: Duration.seconds(240),
       environment: {
@@ -184,8 +195,8 @@ export class OrchestrationStack extends StageStack {
     props.gamesTable.grant(narratorTurn, "dynamodb:UpdateItem");
     narratorTurn.addToRolePolicy(
       new iam.PolicyStatement({
-        actions: ["bedrock-agentcore:InvokeHarness", "bedrock-agentcore:InvokeAgentRuntime"],
-        resources: [props.narratorHarnessArn],
+        actions: ["bedrock-agentcore:InvokeAgentRuntime"],
+        resources: runtimeInvocationResources([props.narratorRuntimeArn]),
       }),
     );
     const diaryTurn = new lambda.Function(this, "DiaryTurn", {
@@ -206,8 +217,8 @@ export class OrchestrationStack extends StageStack {
     props.gamesTable.grant(diaryTurn, "dynamodb:UpdateItem");
     diaryTurn.addToRolePolicy(
       new iam.PolicyStatement({
-        actions: ["bedrock-agentcore:InvokeHarness", "bedrock-agentcore:InvokeAgentRuntime"],
-        resources: [...Object.values(props.harnessArns)],
+        actions: ["bedrock-agentcore:InvokeAgentRuntime"],
+        resources: powerRuntimeInvocationResources,
       }),
     );
     const writeInitialBoardState = new sfnTasks.LambdaInvoke(this, "WriteInitialBoardState", {
@@ -228,19 +239,19 @@ export class OrchestrationStack extends StageStack {
     // time) so that changing a power's model only requires redeploying Agent/Data, never
     // Orchestration too — each power name is still known at synth, so the JSONPath per entry
     // below is a static literal, not a runtime-computed key lookup.
-    const computeHarnessModels = new sfn.Pass(this, "ComputeHarnessModels", {
+    const computeRuntimeModels = new sfn.Pass(this, "ComputeRuntimeModels", {
       parameters: {
-        harnesses: Object.entries(props.harnessArns).map(([power, harnessArn]) => ({
+        runtimes: Object.entries(props.runtimeArns).map(([power, runtimeArn]) => ({
           power,
-          harnessArn,
+          runtimeArn,
           "modelId.$": `$.config.powers.${power}.modelId`,
         })),
       },
-      resultPath: "$.harnessModels",
+      resultPath: "$.runtimeModels",
     });
     const prepareNegotiation = new sfn.Pass(this, "PrepareNegotiation", {
-      inputPath: "$.harnessModels.harnesses",
-      resultPath: "$.harnesses",
+      inputPath: "$.runtimeModels.runtimes",
+      resultPath: "$.runtimes",
     });
     const initializeTurnState = new sfn.Pass(this, "InitializeTurnState", {
       result: sfn.Result.fromObject({ turn: 1 }),
@@ -278,9 +289,9 @@ export class OrchestrationStack extends StageStack {
       resultPath: "$.negotiation",
     });
     const negotiationTurns = new sfn.Map(this, "NegotiationTurns", {
-      itemsPath: "$.harnesses",
+      itemsPath: "$.runtimes",
       itemSelector: {
-        "harnessArn.$": "$$.Map.Item.Value.harnessArn",
+        "runtimeArn.$": "$$.Map.Item.Value.runtimeArn",
         "power.$": "$$.Map.Item.Value.power",
         "modelId.$": "$$.Map.Item.Value.modelId",
         "gameId.$": "$.gameId",
@@ -292,7 +303,7 @@ export class OrchestrationStack extends StageStack {
       maxConcurrency: 7,
       resultPath: "$.negotiationTurns",
     });
-    // Consolidates what used to be three chained Tasks (load inbox, invoke Harness, write
+    // Consolidates what used to be three chained Tasks (load inbox, invoke Runtime, write
     // messages) into one Lambda invocation - collapses the Map's per-power span count from
     // ~7 states to 1, and the Lambda now resolves malformed tool calls itself via an in-session
     // toolResult correction loop instead of raising and hitting a Step Functions Catch. Only a
@@ -301,7 +312,7 @@ export class OrchestrationStack extends StageStack {
     const invokeNegotiationTurn = new sfnTasks.LambdaInvoke(this, "InvokeNegotiationTurn", {
       lambdaFunction: negotiationTurn,
       payload: sfn.TaskInput.fromObject({
-        "harnessArn.$": "$.harnessArn",
+        "runtimeArn.$": "$.runtimeArn",
         "gameId.$": "$.gameId",
         "power.$": "$.power",
         "modelId.$": "$.modelId",
@@ -363,7 +374,7 @@ export class OrchestrationStack extends StageStack {
       resultPath: "$.negotiationComplete",
     });
     const allPowersReady = sfn.Condition.and(
-      ...Object.keys(props.harnessArns).map((_, index) =>
+      ...Object.keys(props.runtimeArns).map((_, index) =>
         sfn.Condition.booleanEquals(`$.negotiationTurns[${index}].result.ready`, true),
       ),
     );
@@ -390,9 +401,9 @@ export class OrchestrationStack extends StageStack {
     initializeNegotiationRound.next(negotiationTurns);
 
     const ordersPhase = new sfn.Map(this, "OrdersPhase", {
-      itemsPath: "$.harnesses",
+      itemsPath: "$.runtimes",
       itemSelector: {
-        "harnessArn.$": "$$.Map.Item.Value.harnessArn",
+        "runtimeArn.$": "$$.Map.Item.Value.runtimeArn",
         "power.$": "$$.Map.Item.Value.power",
         "modelId.$": "$$.Map.Item.Value.modelId",
         "gameId.$": "$.gameId",
@@ -402,9 +413,9 @@ export class OrchestrationStack extends StageStack {
       maxConcurrency: 7,
       resultPath: "$.orderResults",
     });
-    // Consolidates what used to be a chained Map itemProcessor (invoke Harness, extract orders,
+    // Consolidates what used to be a chained Map itemProcessor (invoke Runtime, extract orders,
     // validate via the engine Lambda, write frames - retried by starting a brand new,
-    // disconnected Harness invocation) into one Lambda invocation. The Lambda now resolves a
+    // disconnected Runtime invocation) into one Lambda invocation. The Lambda now resolves a
     // missing/illegal submit_orders call itself via an in-session toolResult correction loop, so
     // the model actually learns whether its call succeeded or failed instead of starting a new
     // turn with no memory of the rejection. Only a genuine infra-level failure (Lambda/task
@@ -412,7 +423,7 @@ export class OrchestrationStack extends StageStack {
     const invokeOrdersTurn = new sfnTasks.LambdaInvoke(this, "InvokeOrdersTurn", {
       lambdaFunction: ordersTurn,
       payload: sfn.TaskInput.fromObject({
-        "harnessArn.$": "$.harnessArn",
+        "runtimeArn.$": "$.runtimeArn",
         "gameId.$": "$.gameId",
         "power.$": "$.power",
         "modelId.$": "$.modelId",
@@ -492,7 +503,7 @@ export class OrchestrationStack extends StageStack {
     const invokeNarratorTurn = new sfnTasks.LambdaInvoke(this, "InvokeNarratorTurn", {
       lambdaFunction: narratorTurn,
       payload: sfn.TaskInput.fromObject({
-        harnessArn: props.narratorHarnessArn,
+        runtimeArn: props.narratorRuntimeArn,
         "gameId.$": "$.gameId",
         "gameState.$": "$.gameState",
         "isWelcome.$": "$.isWelcome",
@@ -546,9 +557,9 @@ export class OrchestrationStack extends StageStack {
       .next(initializeNegotiationRound);
     writeNarratorInfraFailure.next(clearNarration).next(initializeNegotiationRound);
     const diaryPhase = new sfn.Map(this, "DiaryPhase", {
-      itemsPath: "$.harnesses",
+      itemsPath: "$.runtimes",
       itemSelector: {
-        "harnessArn.$": "$$.Map.Item.Value.harnessArn",
+        "runtimeArn.$": "$$.Map.Item.Value.runtimeArn",
         "power.$": "$$.Map.Item.Value.power",
         "modelId.$": "$$.Map.Item.Value.modelId",
         "gameId.$": "$.gameId",
@@ -561,7 +572,7 @@ export class OrchestrationStack extends StageStack {
     const invokeDiaryTurn = new sfnTasks.LambdaInvoke(this, "InvokeDiaryTurn", {
       lambdaFunction: diaryTurn,
       payload: sfn.TaskInput.fromObject({
-        "harnessArn.$": "$.harnessArn",
+        "runtimeArn.$": "$.runtimeArn",
         "gameId.$": "$.gameId",
         "power.$": "$.power",
         "modelId.$": "$.modelId",
@@ -608,9 +619,9 @@ export class OrchestrationStack extends StageStack {
     // season's movement (and any retreats), so every phase that can produce order outcomes
     // gets its own diary entry before $.gameState.orderOutcomes moves on to the next one.
     const buildsDiaryPhase = new sfn.Map(this, "BuildsDiaryPhase", {
-      itemsPath: "$.harnesses",
+      itemsPath: "$.runtimes",
       itemSelector: {
-        "harnessArn.$": "$$.Map.Item.Value.harnessArn",
+        "runtimeArn.$": "$$.Map.Item.Value.runtimeArn",
         "power.$": "$$.Map.Item.Value.power",
         "modelId.$": "$$.Map.Item.Value.modelId",
         "gameId.$": "$.gameId",
@@ -623,7 +634,7 @@ export class OrchestrationStack extends StageStack {
     const invokeBuildsDiaryTurn = new sfnTasks.LambdaInvoke(this, "InvokeBuildsDiaryTurn", {
       lambdaFunction: diaryTurn,
       payload: sfn.TaskInput.fromObject({
-        "harnessArn.$": "$.harnessArn",
+        "runtimeArn.$": "$.runtimeArn",
         "gameId.$": "$.gameId",
         "power.$": "$.power",
         "modelId.$": "$.modelId",
@@ -672,12 +683,12 @@ export class OrchestrationStack extends StageStack {
     // --- Season loop: retreats, then winter builds, then diary + win-condition check ---
     const checkNeedsAdjustments = new sfn.Choice(this, "CheckNeedsAdjustments");
 
-    const selectRetreatHarnesses = new sfnTasks.LambdaInvoke(this, "SelectRetreatHarnesses", {
+    const selectRetreatRuntimes = new sfnTasks.LambdaInvoke(this, "SelectRetreatRuntimes", {
       lambdaFunction: props.engineFunction,
       payload: sfn.TaskInput.fromObject({
         action: "select_retreat_powers",
         "state.$": "$.gameState",
-        "harnesses.$": "$.harnesses",
+        "runtimes.$": "$.runtimes",
       }),
       payloadResponseOnly: true,
       resultPath: "$.retreatSelection",
@@ -685,7 +696,7 @@ export class OrchestrationStack extends StageStack {
     const retreatTurns = new sfn.Map(this, "RetreatTurns", {
       itemsPath: "$.retreatSelection.items",
       itemSelector: {
-        "harnessArn.$": "$$.Map.Item.Value.harnessArn",
+        "runtimeArn.$": "$$.Map.Item.Value.runtimeArn",
         "power.$": "$$.Map.Item.Value.power",
         "modelId.$": "$$.Map.Item.Value.modelId",
         "gameId.$": "$.gameId",
@@ -698,7 +709,7 @@ export class OrchestrationStack extends StageStack {
     const invokeRetreatTurn = new sfnTasks.LambdaInvoke(this, "InvokeRetreatTurn", {
       lambdaFunction: retreatsTurn,
       payload: sfn.TaskInput.fromObject({
-        "harnessArn.$": "$.harnessArn",
+        "runtimeArn.$": "$.runtimeArn",
         "gameId.$": "$.gameId",
         "power.$": "$.power",
         "modelId.$": "$.modelId",
@@ -783,7 +794,7 @@ export class OrchestrationStack extends StageStack {
         resultPath: sfn.JsonPath.DISCARD,
       },
     );
-    selectRetreatHarnesses
+    selectRetreatRuntimes
       .next(retreatTurns)
       .next(adjudicateRetreats)
       .next(writeRetreatsResolutionFrames)
@@ -791,16 +802,16 @@ export class OrchestrationStack extends StageStack {
     // DiaryPhase now fires unconditionally after movement (and any retreats) resolve, before
     // Winter Adjustments would otherwise overwrite $.gameState.orderOutcomes out from under it.
     const checkNeedsRetreats = new sfn.Choice(this, "CheckNeedsRetreats")
-      .when(sfn.Condition.stringMatches("$.gameState.phase", "*-RETREAT"), selectRetreatHarnesses)
+      .when(sfn.Condition.stringMatches("$.gameState.phase", "*-RETREAT"), selectRetreatRuntimes)
       .otherwise(diaryPhase);
     diaryPhase.next(checkNeedsAdjustments);
 
-    const selectAdjustmentHarnesses = new sfnTasks.LambdaInvoke(this, "SelectAdjustmentHarnesses", {
+    const selectAdjustmentRuntimes = new sfnTasks.LambdaInvoke(this, "SelectAdjustmentRuntimes", {
       lambdaFunction: props.engineFunction,
       payload: sfn.TaskInput.fromObject({
         action: "select_adjustment_powers",
         "state.$": "$.gameState",
-        "harnesses.$": "$.harnesses",
+        "runtimes.$": "$.runtimes",
       }),
       payloadResponseOnly: true,
       resultPath: "$.adjustmentSelection",
@@ -808,7 +819,7 @@ export class OrchestrationStack extends StageStack {
     const buildTurns = new sfn.Map(this, "BuildTurns", {
       itemsPath: "$.adjustmentSelection.items",
       itemSelector: {
-        "harnessArn.$": "$$.Map.Item.Value.harnessArn",
+        "runtimeArn.$": "$$.Map.Item.Value.runtimeArn",
         "power.$": "$$.Map.Item.Value.power",
         "modelId.$": "$$.Map.Item.Value.modelId",
         "requiredCount.$": "$$.Map.Item.Value.requiredCount",
@@ -823,7 +834,7 @@ export class OrchestrationStack extends StageStack {
     const invokeBuildTurn = new sfnTasks.LambdaInvoke(this, "InvokeBuildTurn", {
       lambdaFunction: buildsTurn,
       payload: sfn.TaskInput.fromObject({
-        "harnessArn.$": "$.harnessArn",
+        "runtimeArn.$": "$.runtimeArn",
         "gameId.$": "$.gameId",
         "power.$": "$.power",
         "modelId.$": "$.modelId",
@@ -911,7 +922,7 @@ export class OrchestrationStack extends StageStack {
       payload: sfn.TaskInput.fromObject({
         action: "select_active_powers",
         "state.$": "$.gameState",
-        "harnesses.$": "$.harnesses",
+        "runtimes.$": "$.runtimes",
       }),
       payloadResponseOnly: true,
       resultPath: "$.activePowers",
@@ -930,16 +941,16 @@ export class OrchestrationStack extends StageStack {
       payloadResponseOnly: true,
       resultPath: sfn.JsonPath.DISCARD,
     });
-    const updateActiveHarnesses = new sfn.Pass(this, "UpdateActiveHarnesses", {
+    const updateActiveRuntimes = new sfn.Pass(this, "UpdateActiveRuntimes", {
       inputPath: "$.activePowers.items",
-      resultPath: "$.harnesses",
+      resultPath: "$.runtimes",
     });
     const checkEliminations = new sfn.Choice(this, "CheckEliminations")
       .when(sfn.Condition.isPresent("$.activePowers.eliminated[0]"), writeEliminationFrame)
-      .otherwise(updateActiveHarnesses);
-    writeEliminationFrame.next(updateActiveHarnesses);
+      .otherwise(updateActiveRuntimes);
+    writeEliminationFrame.next(updateActiveRuntimes);
     selectActivePowers.next(checkEliminations);
-    selectAdjustmentHarnesses
+    selectAdjustmentRuntimes
       .next(buildTurns)
       .next(adjudicateAdjustments)
       .next(writeAdjustmentsResolutionFrames)
@@ -949,14 +960,14 @@ export class OrchestrationStack extends StageStack {
     checkNeedsAdjustments
       .when(
         sfn.Condition.stringMatches("$.gameState.phase", "*-WINTER-ADJUSTMENT"),
-        selectAdjustmentHarnesses,
+        selectAdjustmentRuntimes,
       )
       .otherwise(markSeasonNarrator);
 
-    // A power's supply-center count can only reach 18 while it still has a harness entry
-    // (eliminated powers were already dropped from $.harnesses by SelectActivePowers above).
+    // A power's supply-center count can only reach 18 while it still has a Runtime entry
+    // (eliminated powers were already dropped from $.runtimes by SelectActivePowers above).
     const soloVictory = sfn.Condition.or(
-      ...Object.keys(props.harnessArns).map((power) =>
+      ...Object.keys(props.runtimeArns).map((power) =>
         sfn.Condition.isPresent(`$.gameState.supplyCenters.${power}[17]`),
       ),
     );
@@ -1015,7 +1026,7 @@ export class OrchestrationStack extends StageStack {
     // conditions and advances the turn counter; the non-adjustment path already went straight
     // from CheckNeedsAdjustments to markSeasonNarrator above. Both boundaries fire the season
     // narrator (recapping the season that just ended) right before negotiation begins.
-    updateActiveHarnesses.next(buildsDiaryPhase).next(checkWinCondition);
+    updateActiveRuntimes.next(buildsDiaryPhase).next(checkWinCondition);
     markSeasonNarrator.next(invokeNarratorTurn);
 
     // The narrator no longer fires after movement. It now fires once per season, right before
@@ -1040,7 +1051,7 @@ export class OrchestrationStack extends StageStack {
       definitionBody: sfn.DefinitionBody.fromChainable(
         initializeBoard
           .next(writeInitialBoardState)
-          .next(computeHarnessModels)
+          .next(computeRuntimeModels)
           .next(prepareNegotiation)
           .next(initializeTurnState)
           .next(initializeNarrative)

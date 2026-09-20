@@ -12,11 +12,15 @@ ENV UV_SYSTEM_PYTHON=1 \
 
 RUN useradd -m -u 1000 bedrock_agentcore
 
-COPY pyproject.toml uv.lock ./
+COPY runtime/diplomacy_turn_agent/pyproject.toml runtime/diplomacy_turn_agent/uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
-COPY --chown=bedrock_agentcore:bedrock_agentcore . .
-RUN uv sync --frozen --no-dev
+COPY --chown=bedrock_agentcore:bedrock_agentcore runtime/diplomacy_turn_agent/ ./
+COPY --chown=bedrock_agentcore:bedrock_agentcore engine/ ./engine/
+COPY --chown=bedrock_agentcore:bedrock_agentcore lib/agents/prompts/ ./prompts/
+COPY --chown=bedrock_agentcore:bedrock_agentcore lib/agents/schema/ ./schemas/
+RUN uv sync --frozen --no-dev \
+    && uv pip install --python /app/.venv/bin/python ./engine/vendor/pydip
 
 USER bedrock_agentcore
 

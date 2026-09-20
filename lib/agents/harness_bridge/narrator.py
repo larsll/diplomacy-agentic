@@ -33,7 +33,7 @@ def _narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
     the same picture a viewer just saw.
     """
     event = {**event, "harnessArn": event.get("runtimeArn") or event["harnessArn"]}
-    stateless = "runtimeArn" in event
+    stateless = False
     game_id = event["gameId"]
     phase = event["gameState"]["phase"]
     timeout_s = event["config"]["timing"]["modelCallTimeoutSeconds"]

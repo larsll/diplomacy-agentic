@@ -27,7 +27,7 @@ def _diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     before degrading. A missed diary entry never blocks the game.
     """
     event = {**event, "harnessArn": event.get("runtimeArn") or event["harnessArn"]}
-    stateless = "runtimeArn" in event
+    stateless = False
     game_id = event["gameId"]
     power = event["power"]
     phase = event["gameState"]["phase"]

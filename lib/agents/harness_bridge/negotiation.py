@@ -30,7 +30,7 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
     correct itself, instead of failing the whole turn on the first mistake.
     """
     event = {**event, "harnessArn": event.get("runtimeArn") or event["harnessArn"]}
-    stateless = "runtimeArn" in event
+    stateless = False
     game_id = event["gameId"]
     power = event["power"]
     phase = event["gameState"]["phase"]

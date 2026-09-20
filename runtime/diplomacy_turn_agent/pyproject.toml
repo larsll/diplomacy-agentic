@@ -5,12 +5,12 @@ build-backend = "hatchling.build"
 [project]
 name = "diplomacy-turn-agent"
 version = "0.1.0"
-description = "Stateless Strands Runtime for AI Diplomacy turns"
+description = "Session-backed Strands Runtime for AI Diplomacy turns"
 requires-python = ">=3.12"
 dependencies = [
     "aws-opentelemetry-distro~=0.18.0",
     "bedrock-agentcore>=1.9.1",
-    "strands-agents>=1.15.0",
+    "strands-agents[openai]>=1.15.0",
 ]
 
 [tool.hatch.build.targets.wheel]

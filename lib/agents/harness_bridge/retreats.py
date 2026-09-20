@@ -33,7 +33,7 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
     toolResult correction loop, mirroring negotiation_turn_handler.
     """
     event = {**event, "harnessArn": event.get("runtimeArn") or event["harnessArn"]}
-    stateless = "runtimeArn" in event
+    stateless = False
     game_id = event["gameId"]
     power = event["power"]
     game_state = event["gameState"]

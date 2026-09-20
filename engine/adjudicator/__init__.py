@@ -91,11 +91,11 @@ def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, Any]:
     if action == "adjudicate_adjustments":
         return adjudicate_adjustments(event["state"], event["orders"])
     if action == "select_retreat_powers":
-        return {"items": select_retreat_powers(event["state"], event["harnesses"])}
+        return {"items": select_retreat_powers(event["state"], event["runtimes"])}
     if action == "select_adjustment_powers":
-        return {"items": select_adjustment_powers(event["state"], event["harnesses"])}
+        return {"items": select_adjustment_powers(event["state"], event["runtimes"])}
     if action == "select_active_powers":
-        return select_active_powers(event["state"], event["harnesses"])
+        return select_active_powers(event["state"], event["runtimes"])
     if action == "compute_standings":
         return compute_standings(event["state"])
     if action == "validate_retreat_orders":

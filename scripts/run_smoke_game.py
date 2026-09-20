@@ -109,7 +109,11 @@ def _frame_summary(frames_table_name: str, game_id: str) -> dict[str, Any]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", default="dev", choices=["dev", "demo"])
+    parser.add_argument(
+        "--stage",
+        default="dev",
+        help="Deployed namespace to target, such as dev, demo, or a personal sandbox.",
+    )
     parser.add_argument("--region", default="eu-central-1")
     parser.add_argument("--max-negotiation-rounds", type=int, default=1)
     parser.add_argument("--max-messages-per-round", type=int, default=8)

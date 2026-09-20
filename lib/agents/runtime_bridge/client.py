@@ -56,19 +56,17 @@ def invoke_runtime_once(
     power: str,
     stage: str,
     logical_turn_id: str,
-    prompt: str,
+    messages: list[dict[str, Any]],
     timeout_s: int,
 ) -> RuntimeInvocation:
     """Invoke the Runtime once and validate its JSON protocol response."""
-    if not isinstance(prompt, str):
-        raise TypeError("prompt must be a string")
-
     payload = {
         "schemaVersion": _SCHEMA_VERSION,
         "logicalTurnId": logical_turn_id,
-        "prompt": prompt,
+        "messages": messages,
         "role": power,
         "stage": stage,
+        "actorId": _runtime_actor_id(game_id, power),
     }
     try:
         response = _agentcore_runtime_client(timeout_s).invoke_agent_runtime(
@@ -181,6 +179,11 @@ def _parse_model_invocation(value: object) -> RuntimeModelInvocation:
 
 def _runtime_session_id(game_id: str, power: str) -> str:
     value = f"GAME-{_sanitize_runtime_id(game_id)}-{_sanitize_runtime_id(power)}"
+    return value if len(value) >= 33 else f"{value}-{('X' * (33 - len(value)))}"
+
+
+def _runtime_actor_id(game_id: str, power: str) -> str:
+    value = f"GAME-{_sanitize_runtime_id(game_id)}-POWER-{_sanitize_runtime_id(power)}"
     return value if len(value) >= 33 else f"{value}-{('X' * (33 - len(value)))}"
 
 
