@@ -10,7 +10,12 @@ from ._common import _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS, _MIN_DIARY_SUMMARY_LENG
 from .client import _invoke_once
 from .context import _render_turn_context
 from .degrade import _write_diary_degraded
-from .messages import _no_tool_use_correction_message, _tool_result_message, _uniform_error_results
+from .messages import (
+    _continue_messages,
+    _no_tool_use_correction_message,
+    _tool_result_message,
+    _uniform_error_results,
+)
 
 
 def _diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -21,6 +26,8 @@ def _diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     than _MIN_DIARY_SUMMARY_LENGTH) is re-asked up to _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS times
     before degrading. A missed diary entry never blocks the game.
     """
+    event = {**event, "harnessArn": event.get("runtimeArn") or event["harnessArn"]}
+    stateless = "runtimeArn" in event
     game_id = event["gameId"]
     power = event["power"]
     phase = event["gameState"]["phase"]
@@ -44,7 +51,9 @@ def _diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         except AgentMalformedOutputError as error:
             if attempt == _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS:
                 return _write_diary_degraded(game_id, power, phase, "MALFORMED_OUTPUT", str(error))
-            messages = _no_tool_use_correction_message(str(error))
+            messages = _continue_messages(
+                messages, _no_tool_use_correction_message(str(error)), stateless=stateless
+            )
             continue
 
         diary_call = next((call for call in tool_calls if call["name"] == "diary_entry"), None)
@@ -55,7 +64,11 @@ def _diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             )
             if attempt == _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS:
                 return _write_diary_degraded(game_id, power, phase, "MALFORMED_OUTPUT", detail)
-            messages = _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail))
+            messages = _continue_messages(
+                messages,
+                _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail)),
+                stateless=stateless,
+            )
             continue
 
         # Reject a degenerate near-empty summary (e.g. "." / ":") so it is not persisted as an
@@ -70,7 +83,11 @@ def _diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             )
             if attempt == _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS:
                 return _write_diary_degraded(game_id, power, phase, "MALFORMED_OUTPUT", detail)
-            messages = _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail))
+            messages = _continue_messages(
+                messages,
+                _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail)),
+                stateless=stateless,
+            )
             continue
 
         write_frames(

@@ -99,6 +99,18 @@ def _no_tool_use_correction_message(detail: str) -> list[dict[str, Any]]:
     ]
 
 
+def _continue_messages(
+    current_messages: list[dict[str, Any]],
+    correction_messages: list[dict[str, Any]],
+    *,
+    stateless: bool,
+) -> list[dict[str, Any]]:
+    """Retain context for Runtime retries while preserving Harness session behavior."""
+    if stateless:
+        return [*current_messages, *correction_messages]
+    return correction_messages
+
+
 def _tool_result_message(
     tool_calls: list[dict[str, Any]], tool_results: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:

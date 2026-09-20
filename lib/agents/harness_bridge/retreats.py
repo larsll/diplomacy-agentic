@@ -12,6 +12,7 @@ from .client import _invoke_once
 from .context import _render_turn_context
 from .degrade import _write_retreats_degraded
 from .messages import (
+    _continue_messages,
     _no_tool_use_correction_message,
     _send_confirmation,
     _tool_result_message,
@@ -31,6 +32,8 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
     invocation) into one Lambda invocation with an in-session Converse
     toolResult correction loop, mirroring negotiation_turn_handler.
     """
+    event = {**event, "harnessArn": event.get("runtimeArn") or event["harnessArn"]}
+    stateless = "runtimeArn" in event
     game_id = event["gameId"]
     power = event["power"]
     game_state = event["gameState"]
@@ -61,7 +64,9 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
                 return _write_retreats_degraded(
                     game_id, power, phase, "MALFORMED_OUTPUT", str(error)
                 )
-            messages = _no_tool_use_correction_message(str(error))
+            messages = _continue_messages(
+                messages, _no_tool_use_correction_message(str(error)), stateless=stateless
+            )
             continue
 
         # Check for submit_orders call
@@ -75,7 +80,11 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
             )
             if attempt == retry_limit:
                 return _write_retreats_degraded(game_id, power, phase, "MALFORMED_OUTPUT", detail)
-            messages = _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail))
+            messages = _continue_messages(
+                messages,
+                _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail)),
+                stateless=stateless,
+            )
             continue
 
         orders = submit_orders_call["input"]["orders"]
@@ -137,20 +146,26 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
             if salvaged is not None:
                 return salvaged
             return _write_retreats_degraded(game_id, power, phase, "ILLEGAL_ORDER", error_detail)
-        messages = _tool_result_message(
-            tool_calls,
-            [
-                {
-                    "toolUseId": call["id"],
-                    "status": "error",
-                    "content": [
-                        {"text": error_detail}
-                        if call["id"] == submit_orders_call["id"]
-                        else {"text": "Not evaluated: retreat order for this turn was rejected."}
-                    ],
-                }
-                for call in tool_calls
-            ],
+        messages = _continue_messages(
+            messages,
+            _tool_result_message(
+                tool_calls,
+                [
+                    {
+                        "toolUseId": call["id"],
+                        "status": "error",
+                        "content": [
+                            {"text": error_detail}
+                            if call["id"] == submit_orders_call["id"]
+                            else {
+                                "text": "Not evaluated: retreat order for this turn was rejected."
+                            }
+                        ],
+                    }
+                    for call in tool_calls
+                ],
+            ),
+            stateless=stateless,
         )
     # Unreachable: the loop above always returns on or before the final attempt.
     raise AssertionError("retreats_turn_handler loop exited without returning")

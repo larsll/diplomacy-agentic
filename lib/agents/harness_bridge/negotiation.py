@@ -12,7 +12,12 @@ from ._common import _MAX_TOOL_CORRECTION_ATTEMPTS
 from .client import _invoke_once
 from .context import _render_turn_context
 from .degrade import _write_negotiation_degraded
-from .messages import _no_tool_use_correction_message, _send_confirmation, _tool_result_message
+from .messages import (
+    _continue_messages,
+    _no_tool_use_correction_message,
+    _send_confirmation,
+    _tool_result_message,
+)
 
 
 def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -24,6 +29,8 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
     send_messages/unknown tool call gets fed back to the Harness in the same session so it can
     correct itself, instead of failing the whole turn on the first mistake.
     """
+    event = {**event, "harnessArn": event.get("runtimeArn") or event["harnessArn"]}
+    stateless = "runtimeArn" in event
     game_id = event["gameId"]
     power = event["power"]
     phase = event["gameState"]["phase"]
@@ -56,7 +63,9 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
                     "MALFORMED_OUTPUT",
                     str(error),
                 )
-            messages = _no_tool_use_correction_message(str(error))
+            messages = _continue_messages(
+                messages, _no_tool_use_correction_message(str(error)), stateless=stateless
+            )
             continue
 
         timestamp = datetime.now(UTC).isoformat()
@@ -89,16 +98,20 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
         # The Harness/strands session doesn't reliably persist the assistant's toolUse turn
         # before this immediately-following invoke, so it must be replayed alongside the
         # toolResult - but not the earlier context/history, which the session does retain.
-        messages = _tool_result_message(
-            tool_calls,
-            [
-                {
-                    "toolUseId": tool_result.tool_use_id,
-                    "status": tool_result.status,
-                    "content": [{"text": tool_result.text}],
-                }
-                for tool_result in result.tool_results
-            ],
+        messages = _continue_messages(
+            messages,
+            _tool_result_message(
+                tool_calls,
+                [
+                    {
+                        "toolUseId": tool_result.tool_use_id,
+                        "status": tool_result.status,
+                        "content": [{"text": tool_result.text}],
+                    }
+                    for tool_result in result.tool_results
+                ],
+            ),
+            stateless=stateless,
         )
     # Unreachable: the loop above always returns on or before the final attempt.
     raise AssertionError("negotiation_turn_handler loop exited without returning")

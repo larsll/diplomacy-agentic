@@ -18,6 +18,7 @@ from agents.harness_bridge import (
     retreats_turn_handler,
 )
 from agents.harness_bridge import lambda_handler as harness_lambda_handler
+from agents.runtime_bridge.client import RuntimeInvocation
 
 
 @pytest.fixture(autouse=True)
@@ -84,6 +85,33 @@ def test_harness_bridge_uses_private_actor_and_session_identity(
     assert "GERMANY -> PUBLIC: Germany seeks peace." in prompt
     assert "Call end_negotiation once you have nothing more to say" in prompt
     assert "model" not in harness_client.invoke_harness.call_args.kwargs
+
+
+def test_harness_bridge_dispatches_runtime_arns_to_the_direct_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_call = Mock(
+        return_value=RuntimeInvocation(
+            tool_calls=[{"id": "tool-1", "name": "submit_orders", "input": {"orders": []}}],
+            text_output="",
+            model_invocations=[],
+        )
+    )
+    monkeypatch.setattr("agents.harness_bridge.client.invoke_runtime_once", runtime_call)
+
+    response = harness_lambda_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:runtime/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "phase": "orders",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+        },
+        None,
+    )
+
+    assert response["submitOrders"]["name"] == "submit_orders"
+    assert runtime_call.call_args.kwargs["runtime_arn"].endswith("runtime/france")
 
 
 def test_harness_bridge_passes_thinking_config_when_model_id_given(

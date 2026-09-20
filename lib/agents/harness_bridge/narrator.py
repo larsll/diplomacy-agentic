@@ -10,7 +10,12 @@ from ._common import _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS, _MIN_NARRATION_FIELD_LE
 from .client import _invoke_once
 from .context import _render_narration_recap, _render_turn_context
 from .degrade import _write_narrator_degraded
-from .messages import _no_tool_use_correction_message, _tool_result_message, _uniform_error_results
+from .messages import (
+    _continue_messages,
+    _no_tool_use_correction_message,
+    _tool_result_message,
+    _uniform_error_results,
+)
 
 
 def _narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -27,6 +32,8 @@ def _narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
     negotiation turns for the new season inject into each power's context, so agents plan with
     the same picture a viewer just saw.
     """
+    event = {**event, "harnessArn": event.get("runtimeArn") or event["harnessArn"]}
+    stateless = "runtimeArn" in event
     game_id = event["gameId"]
     phase = event["gameState"]["phase"]
     timeout_s = event["config"]["timing"]["modelCallTimeoutSeconds"]
@@ -52,7 +59,9 @@ def _narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
                 return _write_narrator_degraded(
                     game_id, phase, "MALFORMED_OUTPUT", previous_summary, str(error)
                 )
-            messages = _no_tool_use_correction_message(str(error))
+            messages = _continue_messages(
+                messages, _no_tool_use_correction_message(str(error)), stateless=stateless
+            )
             continue
 
         narrate_call = next((call for call in tool_calls if call["name"] == "narrate"), None)
@@ -65,7 +74,11 @@ def _narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
                 return _write_narrator_degraded(
                     game_id, phase, "MALFORMED_OUTPUT", previous_summary, detail
                 )
-            messages = _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail))
+            messages = _continue_messages(
+                messages,
+                _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail)),
+                stateless=stateless,
+            )
             continue
 
         narrate_input = narrate_call["input"]
@@ -87,7 +100,11 @@ def _narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
                 return _write_narrator_degraded(
                     game_id, phase, "MALFORMED_OUTPUT", previous_summary, detail
                 )
-            messages = _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail))
+            messages = _continue_messages(
+                messages,
+                _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail)),
+                stateless=stateless,
+            )
             continue
 
         payload = {

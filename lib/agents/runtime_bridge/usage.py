@@ -1,0 +1,108 @@
+"""Aggregate Runtime telemetry and account for a logical turn exactly once."""
+
+from __future__ import annotations
+
+import json
+import os
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import boto3
+from botocore.exceptions import ClientError
+
+from .client import RuntimeModelInvocation
+
+_CATALOG_PATH = Path(__file__).parents[2] / "config" / "model-catalog.json"
+
+
+def aggregate_usage(invocations: list[RuntimeModelInvocation]) -> dict[str, Any]:
+    """Build the embedded frame payload for one logical turn."""
+    invocation_payloads = [
+        {
+            "invocationId": invocation.invocation_id,
+            "modelId": invocation.model_id,
+            "inputTokens": invocation.input_tokens,
+            "outputTokens": invocation.output_tokens,
+            "cacheReadInputTokens": invocation.cache_read_input_tokens,
+            "cacheWriteInputTokens": invocation.cache_write_input_tokens,
+            "latencyMs": invocation.latency_ms,
+        }
+        for invocation in invocations
+    ]
+    total_cost, assumptions = compute_cost_usd(invocations)
+    return {
+        "invocations": invocation_payloads,
+        "inputTokens": sum(item.input_tokens for item in invocations),
+        "outputTokens": sum(item.output_tokens for item in invocations),
+        "cacheReadInputTokens": sum(item.cache_read_input_tokens for item in invocations),
+        "cacheWriteInputTokens": sum(item.cache_write_input_tokens for item in invocations),
+        "latencyMs": sum(item.latency_ms for item in invocations),
+        "costUsd": float(total_cost) if total_cost is not None else None,
+        "assumptions": assumptions,
+    }
+
+
+def compute_cost_usd(
+    invocations: list[RuntimeModelInvocation],
+) -> tuple[Decimal | None, list[str]]:
+    """Calculate measured usage cost from the versioned local model catalog."""
+    catalog = {entry["modelId"]: entry for entry in json.loads(_CATALOG_PATH.read_text())}
+    total = Decimal("0")
+    assumptions: list[str] = []
+    for invocation in invocations:
+        entry = catalog.get(invocation.model_id)
+        if entry is None or "inputPricePer1k" not in entry or "outputPricePer1k" not in entry:
+            return None, [f"No complete pricing is configured for {invocation.model_id}."]
+        input_price = Decimal(str(entry["inputPricePer1k"]))
+        output_price = Decimal(str(entry["outputPricePer1k"]))
+        cache_read_price = Decimal(str(entry.get("cacheReadPricePer1k", input_price)))
+        cache_write_price = Decimal(str(entry.get("cacheWritePricePer1k", input_price)))
+        if "cacheReadPricePer1k" not in entry and invocation.cache_read_input_tokens:
+            assumptions.append(f"{invocation.model_id}: cache-read tokens billed at input rate.")
+        if "cacheWritePricePer1k" not in entry and invocation.cache_write_input_tokens:
+            assumptions.append(f"{invocation.model_id}: cache-write tokens billed at input rate.")
+        total += (
+            Decimal(invocation.input_tokens) * input_price
+            + Decimal(invocation.output_tokens) * output_price
+            + Decimal(invocation.cache_read_input_tokens) * cache_read_price
+            + Decimal(invocation.cache_write_input_tokens) * cache_write_price
+        ) / Decimal("1000")
+    return total, assumptions
+
+
+def account_turn_cost(game_id: str, logical_turn_id: str, cost_usd: Decimal | None) -> bool:
+    """Atomically add a turn's cost once, returning false for an already-accounted turn."""
+    if cost_usd is None:
+        return False
+    table_name = os.environ["GAMES_TABLE_NAME"]
+    game_key = f"GAME#{game_id}"
+    try:
+        boto3.client("dynamodb").transact_write_items(
+            TransactItems=[
+                {
+                    "Put": {
+                        "TableName": table_name,
+                        "Item": {
+                            "PK": {"S": game_key},
+                            "SK": {"S": f"USAGE#{logical_turn_id}"},
+                            "costUsd": {"N": str(cost_usd)},
+                        },
+                        "ConditionExpression": "attribute_not_exists(PK)",
+                    }
+                },
+                {
+                    "Update": {
+                        "TableName": table_name,
+                        "Key": {"PK": {"S": game_key}, "SK": {"S": "META"}},
+                        "UpdateExpression": "ADD totalSpendUsd :cost",
+                        "ExpressionAttributeValues": {":cost": {"N": str(cost_usd)}},
+                    }
+                },
+            ]
+        )
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "TransactionCanceledException":
+            return False
+        raise
+    return True

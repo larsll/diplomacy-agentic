@@ -15,6 +15,7 @@ from agents.adapter_types import (
     AgentTimeoutError,
     BedrockThrottlingError,
 )
+from agents.runtime_bridge.client import invoke_runtime_once
 
 from ._common import _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS, _log_event, _model_catalog_by_id
 
@@ -59,6 +60,21 @@ def _invoke_once(
     timeout_s: int = _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS,
 ) -> list[dict[str, Any]]:
     """Call invoke_harness once and return its tool calls, raising on infra/protocol failures."""
+    if ":runtime/" in harness_arn:
+        result = invoke_runtime_once(
+            runtime_arn=harness_arn,
+            game_id=game_id,
+            power=power,
+            stage="TURN",
+            logical_turn_id=f"{game_id}:{power}:runtime-call",
+            prompt=_runtime_prompt(messages),
+            timeout_s=timeout_s,
+        )
+        if not result.tool_calls:
+            raise AgentMalformedOutputError(
+                f"Runtime returned no tool use. Output was: {result.text_output or '(empty)'!r}"
+            )
+        return result.tool_calls
     invoke_kwargs: dict[str, Any] = {
         "harnessArn": harness_arn,
         "runtimeSessionId": _agentcore_session_id(game_id, power),
@@ -122,6 +138,16 @@ def _invoke_once(
         textOutput=text_output,
     )
     return tool_calls
+
+
+def _runtime_prompt(messages: list[dict[str, Any]]) -> str:
+    """Represent the complete authoritative correction history as plain prompt text.
+
+    The Runtime accepts only a string prompt. Serializing the Lambda-created messages keeps the
+    assistant's prior tool call and the validation feedback visible on a stateless re-ask without
+    allowing a caller to provide Bedrock content blocks directly to the Runtime entrypoint.
+    """
+    return json.dumps(messages, ensure_ascii=True, sort_keys=True)
 
 
 def _agentcore_session_id(game_id: str, power: str) -> str:
