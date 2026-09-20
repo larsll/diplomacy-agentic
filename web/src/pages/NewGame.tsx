@@ -27,6 +27,7 @@ export default function NewGame() {
   const [timing, setTiming] = useState<GameConfig["timing"] | null>(null);
   const [maxSpendUsd, setMaxSpendUsd] = useState("5");
   const [promptOverrides, setPromptOverrides] = useState<Record<string, string>>({});
+  const [debugTrace, setDebugTrace] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -72,7 +73,7 @@ export default function NewGame() {
         timing: timing!,
         budget: { maxSpendUsd: Number(maxSpendUsd) },
         ...(Object.keys(powers).length > 0 ? { powers } : {}),
-      });
+      }, { debugTrace });
       setResult(response);
     } catch (err) {
       setError((err as Error).message);
@@ -187,6 +188,9 @@ export default function NewGame() {
             }
           >
             Negotiate during retreats/builds phases
+          </Checkbox>
+          <Checkbox checked={debugTrace} onChange={({ detail }) => setDebugTrace(detail.checked)}>
+            Debug trace this game
           </Checkbox>
         </Container>
       </SpaceBetween>

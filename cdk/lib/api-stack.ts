@@ -7,7 +7,6 @@ import * as logs from "aws-cdk-lib/aws-logs";
 import { PythonLayerVersion } from "@aws-cdk/aws-lambda-python-alpha";
 import * as ssm from "aws-cdk-lib/aws-ssm";
 import * as sfn from "aws-cdk-lib/aws-stepfunctions";
-import * as xray from "aws-cdk-lib/aws-xray";
 import { Construct } from "constructs";
 import { join } from "node:path";
 
@@ -150,23 +149,8 @@ export class ApiStack extends StageStack {
       defaultCorsPreflightOptions: {
         allowOrigins: allowedOrigins,
         allowMethods: apigateway.Cors.ALL_METHODS,
-        allowHeaders: [...apigateway.Cors.DEFAULT_HEADERS, "Authorization"],
+        allowHeaders: [...apigateway.Cors.DEFAULT_HEADERS, "Authorization", "X-Amzn-Trace-Id"],
         allowCredentials: true,
-      },
-    });
-    new xray.CfnSamplingRule(this, "RestApiTraceSampling", {
-      samplingRule: {
-        ruleName: `AiDip-${props.namespace}-Api-TraceAll`,
-        version: 1,
-        priority: 1,
-        fixedRate: 1,
-        reservoirSize: 0,
-        serviceName: `ai-diplomacy-${props.namespace}/${props.namespace}`,
-        serviceType: "AWS::APIGateway::Stage",
-        host: "*",
-        httpMethod: "*",
-        urlPath: "*",
-        resourceArn: "*",
       },
     });
 
@@ -176,7 +160,7 @@ export class ApiStack extends StageStack {
     // both the deployed webOriginUrl and localhost dev keep working.
     const corsGatewayResponseHeaders = {
       "Access-Control-Allow-Origin": "method.request.header.origin",
-      "Access-Control-Allow-Headers": "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token,X-Amz-User-Agent'",
+      "Access-Control-Allow-Headers": "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token,X-Amz-User-Agent,X-Amzn-Trace-Id'",
     };
     this.api.addGatewayResponse("Default4xx", {
       type: apigateway.ResponseType.DEFAULT_4XX,
