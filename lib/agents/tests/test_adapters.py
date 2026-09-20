@@ -90,14 +90,19 @@ def test_harness_bridge_uses_private_actor_and_session_identity(
 def test_harness_bridge_dispatches_runtime_arns_to_the_direct_runtime(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    invocation = RuntimeModelInvocation("call-1", "model-1", 100, 20, 30, 40, 1)
     runtime_call = Mock(
         return_value=RuntimeInvocation(
             tool_calls=[{"id": "tool-1", "name": "submit_orders", "input": {"orders": []}}],
             text_output="",
-            model_invocations=[],
+            model_invocations=[invocation],
         )
     )
+    account_invocations = Mock(return_value=[])
     monkeypatch.setattr("agents.harness_bridge.client.invoke_runtime_once", runtime_call)
+    monkeypatch.setattr(
+        "agents.runtime_bridge.usage.account_invocation_costs", account_invocations
+    )
 
     response = harness_lambda_handler(
         {
@@ -112,6 +117,7 @@ def test_harness_bridge_dispatches_runtime_arns_to_the_direct_runtime(
 
     assert response["submitOrders"]["name"] == "submit_orders"
     assert runtime_call.call_args.kwargs["runtime_arn"].endswith("runtime/france")
+    account_invocations.assert_called_once_with("game-123", [invocation])
 
 
 def test_harness_bridge_passes_thinking_config_when_model_id_given(

@@ -27,6 +27,8 @@ export interface ModelCatalogEntry {
   displayName: string;
   inputPricePer1k: number;
   outputPricePer1k: number;
+  cacheReadPricePer1k?: number;
+  cacheWritePricePer1k?: number;
 }
 
 export interface GameSummary {

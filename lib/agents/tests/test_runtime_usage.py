@@ -6,7 +6,12 @@ from botocore.exceptions import ClientError
 
 from agents.harness_bridge.token_usage import aggregate_token_usage
 from agents.runtime_bridge.client import RuntimeModelInvocation
-from agents.runtime_bridge.usage import account_turn_cost, aggregate_usage, compute_cost_usd
+from agents.runtime_bridge.usage import (
+    account_invocation_costs,
+    account_turn_cost,
+    aggregate_usage,
+    compute_cost_usd,
+)
 
 
 def _invocation(**overrides: object) -> RuntimeModelInvocation:
@@ -26,7 +31,7 @@ def _invocation(**overrides: object) -> RuntimeModelInvocation:
 def test_computes_cost_from_measured_usage_with_explicit_cache_fallback() -> None:
     cost, assumptions = compute_cost_usd([_invocation()])
 
-    assert cost == Decimal("0.00328125")
+    assert cost == Decimal("0.00315000")
     assert assumptions == [
         "eu.amazon.nova-pro-v1:0: cache-read tokens billed at input rate.",
         "eu.amazon.nova-pro-v1:0: cache-write tokens billed at input rate.",
@@ -38,7 +43,7 @@ def test_aggregate_usage_embeds_invocation_detail() -> None:
 
     assert usage["inputTokens"] == 1000
     assert usage["outputTokens"] == 500
-    assert usage["costUsd"] == 0.00328125
+    assert usage["costUsd"] == 0.00315
     assert usage["invocations"][0]["invocationId"] == "call-1"
 
 
@@ -70,6 +75,28 @@ def test_unknown_model_has_no_computed_cost() -> None:
 
     assert cost is None
     assert assumptions == ["No complete pricing is configured for unknown-model."]
+
+
+def test_accounts_each_runtime_invocation_by_its_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    dynamodb = Mock()
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setattr("agents.runtime_bridge.usage.boto3.client", Mock(return_value=dynamodb))
+
+    assumptions = account_invocation_costs(
+        "game-1", [_invocation(), _invocation(invocation_id="call-2")]
+    )
+
+    assert assumptions == [
+        "eu.amazon.nova-pro-v1:0: cache-read tokens billed at input rate.",
+        "eu.amazon.nova-pro-v1:0: cache-write tokens billed at input rate.",
+        "eu.amazon.nova-pro-v1:0: cache-read tokens billed at input rate.",
+        "eu.amazon.nova-pro-v1:0: cache-write tokens billed at input rate.",
+    ]
+    assert dynamodb.transact_write_items.call_count == 2
+    first_transaction = dynamodb.transact_write_items.call_args_list[0].kwargs["TransactItems"]
+    second_transaction = dynamodb.transact_write_items.call_args_list[1].kwargs["TransactItems"]
+    assert first_transaction[0]["Put"]["Item"]["SK"] == {"S": "USAGE#invocation:call-1"}
+    assert second_transaction[0]["Put"]["Item"]["SK"] == {"S": "USAGE#invocation:call-2"}
 
 
 def test_accounts_a_logical_turn_once(monkeypatch: pytest.MonkeyPatch) -> None:

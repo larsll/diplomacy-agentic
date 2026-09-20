@@ -15,11 +15,12 @@ import Divider from "@cloudscape-design/components/divider";
 import Steps from "@cloudscape-design/components/steps";
 import { useNavigate, useParams } from "react-router-dom";
 
-import type { Frame, GameDetail } from "../api";
+import type { Frame, GameDetail, ModelCatalogEntry } from "../api";
 import {
   GAME_STATUS_INDICATOR_TYPE,
   abortGame,
   frameCursorAfter,
+  getConfig,
   getFrames,
   getGame,
 } from "../api";
@@ -30,6 +31,7 @@ import { POWER_COLORS } from "../replayMapData";
 import {
   aggregateTokenUsage,
   buildSeasonSteps,
+  calculateTokenUsageCost,
   groupByPhase,
   latestBoard,
   latestNarration,
@@ -39,11 +41,13 @@ import {
 import { useSplitPanel } from "../splitPanelContext";
 
 const POLL_INTERVAL_MS = 4000;
+const NARRATOR_MODEL_ID = "openai.gpt-oss-120b";
 
 export default function Replay() {
   const { gameId = "" } = useParams();
   const navigate = useNavigate();
   const [game, setGame] = useState<GameDetail | null>(null);
+  const [modelCatalog, setModelCatalog] = useState<ModelCatalogEntry[]>([]);
   const [frames, setFrames] = useState<Frame[]>([]);
   const [loading, setLoading] = useState(true);
   const [aborting, setAborting] = useState(false);
@@ -59,7 +63,7 @@ export default function Replay() {
   useEffect(() => {
     let cancelled = false;
     async function load() {
-      const detail = await getGame(gameId);
+      const [detail, config] = await Promise.all([getGame(gameId), getConfig().catch(() => null)]);
       const allFrames: Frame[] = [];
       let cursor: string | undefined;
       do {
@@ -69,6 +73,7 @@ export default function Replay() {
       } while (cursor && allFrames.length < 5000);
       if (!cancelled) {
         setGame(detail);
+        setModelCatalog(config?.modelCatalog ?? []);
         setFrames(allFrames);
         setLoading(false);
       }
@@ -103,6 +108,18 @@ export default function Replay() {
 
   const powers = useMemo(
     () => (game ? Object.keys(game.resolvedConfig.powers).sort() : []),
+    [game],
+  );
+  const powerModelIds = useMemo(
+    () =>
+      game
+        ? Object.fromEntries(
+            Object.entries(game.resolvedConfig.powers).map(([power, selection]) => [
+              power,
+              selection.modelId,
+            ]),
+          )
+        : {},
     [game],
   );
 
@@ -166,6 +183,8 @@ export default function Replay() {
           selectedPhase={selectedPhase}
           onSelectPhase={setSelectedPhase}
           powers={powers}
+          powerModelIds={powerModelIds}
+          modelCatalog={modelCatalog}
         />
       )}
     </ContentLayout>
@@ -237,16 +256,60 @@ function formatAverageInputPerCall(inputTokens: number, modelCallCount: number):
     : formatTokenCount(Math.round(inputTokens / modelCallCount));
 }
 
+function formatCost(value: number | null): string {
+  return value === null
+    ? "-"
+    : value.toLocaleString("en-US", {
+        style: "currency",
+        currency: "USD",
+        minimumFractionDigits: 4,
+        maximumFractionDigits: 4,
+      });
+}
+
 function TokenUsagePanel({
   frames,
   selectedPhase,
   powers,
+  powerModelIds,
+  modelCatalog,
 }: {
   frames: Frame[];
   selectedPhase: string;
   powers: string[];
+  powerModelIds: Record<string, string>;
+  modelCatalog: ModelCatalogEntry[];
 }) {
   const rows = aggregateTokenUsage(frames, selectedPhase, powers);
+  const pricingByModel = new Map(modelCatalog.map((entry) => [entry.modelId, entry]));
+  const costForActor = (actor: string, usage: (typeof rows)[number]["thisTurn"]): number | null => {
+    const modelId = actor === "NARRATOR" ? NARRATOR_MODEL_ID : powerModelIds[actor];
+    const pricing = modelId ? pricingByModel.get(modelId) : undefined;
+    return pricing ? calculateTokenUsageCost(usage, pricing) : null;
+  };
+  const totalCost = (costs: Array<number | null>): number | null =>
+    costs.every((cost) => cost !== null)
+      ? costs.reduce((total, cost) => total + (cost ?? 0), 0)
+      : null;
+  const costRows = rows.map((row) => {
+    if (row.actor !== "TOTAL") {
+      return {
+        ...row,
+        thisTurnCost: costForActor(row.actor, row.thisTurn),
+        accumulatedCost: costForActor(row.actor, row.accumulated),
+      };
+    }
+    const actorRows = rows.filter((candidate) => candidate.actor !== "TOTAL");
+    return {
+      ...row,
+      thisTurnCost: totalCost(
+        actorRows.map((candidate) => costForActor(candidate.actor, candidate.thisTurn)),
+      ),
+      accumulatedCost: totalCost(
+        actorRows.map((candidate) => costForActor(candidate.actor, candidate.accumulated)),
+      ),
+    };
+  });
   const hasUsage = rows.some(
     (row) => row.accumulated.inputTokens + row.accumulated.outputTokens > 0,
   );
@@ -277,6 +340,16 @@ function TokenUsagePanel({
           id: "callsAccumulated",
           header: "Calls accumulated",
           cell: (item) => formatTokenCount(item.accumulated.modelCallCount),
+        },
+        {
+          id: "costThisTurn",
+          header: "Cost this turn",
+          cell: (item) => formatCost(item.thisTurnCost),
+        },
+        {
+          id: "costAccumulated",
+          header: "Cost accumulated",
+          cell: (item) => formatCost(item.accumulatedCost),
         },
         {
           id: "inputThisTurn",
@@ -337,7 +410,7 @@ function TokenUsagePanel({
           cell: (item) => formatTokenCount(item.accumulated.cacheWriteInputTokens),
         },
       ]}
-      items={rows}
+      items={costRows}
       trackBy="actor"
       variant="embedded"
     />
@@ -652,11 +725,15 @@ function CompletedGameGrid({
   selectedPhase,
   onSelectPhase,
   powers,
+  powerModelIds,
+  modelCatalog,
 }: {
   frames: Frame[];
   selectedPhase: string | null;
   onSelectPhase: (phase: string | null) => void;
   powers: string[];
+  powerModelIds: Record<string, string>;
+  modelCatalog: ModelCatalogEntry[];
 }) {
   const turns = useMemo(() => {
     const byPhase = new Map<string, TurnSummary>();
@@ -784,6 +861,8 @@ function CompletedGameGrid({
                     frames={frames.slice(0, selectedTurn.endIndex + 1)}
                     selectedPhase={selectedTurn.phase}
                     powers={powers}
+                    powerModelIds={powerModelIds}
+                    modelCatalog={modelCatalog}
                   />
                 ),
               },
@@ -796,7 +875,7 @@ function CompletedGameGrid({
       setPanel(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedTurn, notableEvents, frames, powers]);
+  }, [selectedTurn, notableEvents, frames, powers, powerModelIds, modelCatalog]);
 
   return (
     <Grid gridDefinition={[{ colspan: 2 }, { colspan: 6 }, { colspan: 4 }]}>

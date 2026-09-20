@@ -3,6 +3,7 @@ import type { Frame } from "./api";
 import {
   aggregateTokenUsage,
   buildSeasonSteps,
+  calculateTokenUsageCost,
   groupByPhase,
   latestBoard,
   latestNarration,
@@ -204,6 +205,23 @@ describe("aggregateTokenUsage", () => {
       },
     });
     expect(result.find((row) => row.actor === "TOTAL")?.accumulated.inputTokens).toBe(50);
+  });
+});
+
+describe("calculateTokenUsageCost", () => {
+  it("prices only uncached input at the normal input rate", () => {
+    expect(
+      calculateTokenUsageCost(
+        {
+          modelCallCount: 1,
+          inputTokens: 1_000,
+          outputTokens: 500,
+          cacheReadInputTokens: 100,
+          cacheWriteInputTokens: 25,
+        },
+        { inputPricePer1k: 0.00105, outputPricePer1k: 0.0042 },
+      ),
+    ).toBeCloseTo(0.00315);
   });
 });
 

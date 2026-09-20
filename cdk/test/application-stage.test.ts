@@ -344,7 +344,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
             Resource: Match.anyValue(),
           },
           {
-            Action: "dynamodb:UpdateItem",
+            Action: Match.arrayWith(["dynamodb:UpdateItem", "dynamodb:TransactWriteItems"]),
             Effect: "Allow",
             Resource: Match.anyValue(),
           },

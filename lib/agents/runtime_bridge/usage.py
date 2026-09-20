@@ -62,13 +62,32 @@ def compute_cost_usd(
             assumptions.append(f"{invocation.model_id}: cache-read tokens billed at input rate.")
         if "cacheWritePricePer1k" not in entry and invocation.cache_write_input_tokens:
             assumptions.append(f"{invocation.model_id}: cache-write tokens billed at input rate.")
+        uncached_input_tokens = max(
+            0,
+            invocation.input_tokens
+            - invocation.cache_read_input_tokens
+            - invocation.cache_write_input_tokens,
+        )
         total += (
-            Decimal(invocation.input_tokens) * input_price
+            Decimal(uncached_input_tokens) * input_price
             + Decimal(invocation.output_tokens) * output_price
             + Decimal(invocation.cache_read_input_tokens) * cache_read_price
             + Decimal(invocation.cache_write_input_tokens) * cache_write_price
         ) / Decimal("1000")
     return total, assumptions
+
+
+def account_invocation_costs(
+    game_id: str, invocations: list[RuntimeModelInvocation]
+) -> list[str]:
+    """Atomically account each measured Runtime call exactly once by invocation ID."""
+    assumptions: list[str] = []
+    for invocation in invocations:
+        cost_usd, invocation_assumptions = compute_cost_usd([invocation])
+        assumptions.extend(invocation_assumptions)
+        if cost_usd is not None:
+            account_turn_cost(game_id, f"invocation:{invocation.invocation_id}", cost_usd)
+    return assumptions
 
 
 def account_turn_cost(game_id: str, logical_turn_id: str, cost_usd: Decimal | None) -> bool:

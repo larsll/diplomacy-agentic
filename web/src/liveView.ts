@@ -28,6 +28,13 @@ export interface TokenUsageRow {
   accumulated: TokenUsageTotals;
 }
 
+export interface TokenUsagePricing {
+  inputPricePer1k: number;
+  outputPricePer1k: number;
+  cacheReadPricePer1k?: number;
+  cacheWritePricePer1k?: number;
+}
+
 const EMPTY_TOKEN_USAGE: TokenUsageTotals = {
   modelCallCount: 0,
   inputTokens: 0,
@@ -65,6 +72,25 @@ function addTokenUsage(total: TokenUsageTotals, usage: TokenUsageTotals): TokenU
     cacheReadInputTokens: total.cacheReadInputTokens + usage.cacheReadInputTokens,
     cacheWriteInputTokens: total.cacheWriteInputTokens + usage.cacheWriteInputTokens,
   };
+}
+
+/** Match backend spend accounting: cache usage is a subset of input tokens. */
+export function calculateTokenUsageCost(
+  usage: TokenUsageTotals,
+  pricing: TokenUsagePricing,
+): number {
+  const cacheReadPrice = pricing.cacheReadPricePer1k ?? pricing.inputPricePer1k;
+  const cacheWritePrice = pricing.cacheWritePricePer1k ?? pricing.inputPricePer1k;
+  const uncachedInputTokens = Math.max(
+    0,
+    usage.inputTokens - usage.cacheReadInputTokens - usage.cacheWriteInputTokens,
+  );
+  return (
+    uncachedInputTokens * pricing.inputPricePer1k +
+    usage.outputTokens * pricing.outputPricePer1k +
+    usage.cacheReadInputTokens * cacheReadPrice +
+    usage.cacheWriteInputTokens * cacheWritePrice
+  ) / 1_000;
 }
 
 function tokenUsageActor(frame: Frame, payload: Record<string, unknown>): string {

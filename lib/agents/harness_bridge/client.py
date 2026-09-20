@@ -71,6 +71,19 @@ def _invoke_once(
             messages=messages,
             timeout_s=timeout_s,
         )
+        if result.model_invocations:
+            # Import locally to avoid a client <-> usage module import cycle.
+            from agents.runtime_bridge.usage import account_invocation_costs
+
+            assumptions = account_invocation_costs(game_id, result.model_invocations)
+            if assumptions:
+                _log_event(
+                    logging.WARNING,
+                    "Runtime usage cost assumptions applied",
+                    gameId=game_id,
+                    power=power,
+                    assumptions=assumptions,
+                )
         if model_invocations is not None:
             model_invocations.extend(result.model_invocations)
         if not result.tool_calls:
