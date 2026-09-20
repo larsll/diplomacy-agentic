@@ -21,8 +21,10 @@ export interface TokenUsageTotals {
   cacheWriteInputTokens: number;
 }
 
-export interface TokenUsageByPhase extends TokenUsageTotals {
-  phase: string;
+export interface TokenUsageRow {
+  actor: string;
+  thisTurn: TokenUsageTotals;
+  accumulated: TokenUsageTotals;
 }
 
 const EMPTY_TOKEN_USAGE: TokenUsageTotals = {
@@ -61,12 +63,22 @@ function addTokenUsage(total: TokenUsageTotals, usage: TokenUsageTotals): TokenU
   };
 }
 
-/** Aggregate token telemetry once per logical turn, rather than once per output frame. */
-export function aggregateTokenUsage(frames: Frame[]): {
-  total: TokenUsageTotals;
-  byPhase: TokenUsageByPhase[];
-} {
-  const usageByTurn = new Map<string, { phase: string; usage: TokenUsageTotals }>();
+function tokenUsageActor(frame: Frame, payload: Record<string, unknown>): string {
+  if (frame.type === "NARRATION") return "NARRATOR";
+  if (frame.type === "MESSAGE") return String(payload.from ?? "NARRATOR");
+  return typeof payload.power === "string" ? payload.power : "NARRATOR";
+}
+
+/** Aggregate token telemetry once per logical turn, with per-actor turn and cumulative totals. */
+export function aggregateTokenUsage(
+  frames: Frame[],
+  selectedPhase: string,
+  powers: string[],
+): TokenUsageRow[] {
+  const usageByTurn = new Map<
+    string,
+    { phase: string; actor: string; usage: TokenUsageTotals }
+  >();
   for (const frame of frames) {
     const usage = tokenUsage(frame.payload);
     if (!usage) continue;
@@ -77,18 +89,39 @@ export function aggregateTokenUsage(frames: Frame[]): {
         : frame.type === "NEGOTIATION_READY"
           ? `${frame.phase}:NEGOTIATION_READY:${payload.power}`
           : frame.sequence;
-    usageByTurn.set(turnId, { phase: frame.phase, usage });
+    usageByTurn.set(turnId, {
+      phase: frame.phase,
+      actor: tokenUsageActor(frame, payload),
+      usage,
+    });
   }
 
-  const byPhase = new Map<string, TokenUsageTotals>();
-  for (const { phase, usage } of usageByTurn.values()) {
-    byPhase.set(phase, addTokenUsage(byPhase.get(phase) ?? EMPTY_TOKEN_USAGE, usage));
+  const rows = new Map<string, TokenUsageRow>(
+    [...powers, "NARRATOR", "TOTAL"].map((actor) => [
+      actor,
+      { actor, thisTurn: EMPTY_TOKEN_USAGE, accumulated: EMPTY_TOKEN_USAGE },
+    ]),
+  );
+  for (const { phase, actor, usage } of usageByTurn.values()) {
+    const row = rows.get(actor) ?? {
+      actor,
+      thisTurn: EMPTY_TOKEN_USAGE,
+      accumulated: EMPTY_TOKEN_USAGE,
+    };
+    row.accumulated = addTokenUsage(row.accumulated, usage);
+    if (phase === selectedPhase) row.thisTurn = addTokenUsage(row.thisTurn, usage);
+    rows.set(actor, row);
   }
-  const phaseTotals = [...byPhase.entries()].map(([phase, usage]) => ({ phase, ...usage }));
-  return {
-    total: phaseTotals.reduce(addTokenUsage, EMPTY_TOKEN_USAGE),
-    byPhase: phaseTotals,
-  };
+  const actorRows = [...rows.values()].filter((row) => row.actor !== "TOTAL");
+  const total = actorRows.reduce<TokenUsageRow>(
+    (totalRow, row) => ({
+      actor: "TOTAL",
+      thisTurn: addTokenUsage(totalRow.thisTurn, row.thisTurn),
+      accumulated: addTokenUsage(totalRow.accumulated, row.accumulated),
+    }),
+    { actor: "TOTAL", thisTurn: EMPTY_TOKEN_USAGE, accumulated: EMPTY_TOKEN_USAGE },
+  );
+  return [...actorRows, total];
 }
 
 // ---------------------------------------------------------------------------

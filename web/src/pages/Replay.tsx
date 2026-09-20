@@ -101,6 +101,11 @@ export default function Replay() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameId, game?.status, liveEnabled]);
 
+  const powers = useMemo(
+    () => (game ? Object.keys(game.resolvedConfig.powers).sort() : []),
+    [game],
+  );
+
   if (loading || !game) return <Box padding="l">Loading…</Box>;
 
   const isRunning = game.status === "RUNNING";
@@ -160,6 +165,7 @@ export default function Replay() {
           frames={frames}
           selectedPhase={selectedPhase}
           onSelectPhase={setSelectedPhase}
+          powers={powers}
         />
       )}
     </ContentLayout>
@@ -225,13 +231,19 @@ function formatTokenCount(value: number): string {
   return value.toLocaleString();
 }
 
-function TokenUsagePanel({ frames }: { frames: Frame[] }) {
-  const usage = aggregateTokenUsage(frames);
-  const hasUsage = usage.byPhase.length > 0;
-  const rows = [
-    ...usage.byPhase,
-    { phase: "Total", ...usage.total },
-  ];
+function TokenUsagePanel({
+  frames,
+  selectedPhase,
+  powers,
+}: {
+  frames: Frame[];
+  selectedPhase: string;
+  powers: string[];
+}) {
+  const rows = aggregateTokenUsage(frames, selectedPhase, powers);
+  const hasUsage = rows.some(
+    (row) => row.accumulated.inputTokens + row.accumulated.outputTokens > 0,
+  );
 
   if (!hasUsage) {
     return <Box>No token usage recorded.</Box>;
@@ -240,30 +252,59 @@ function TokenUsagePanel({ frames }: { frames: Frame[] }) {
   return (
     <Table
       columnDefinitions={[
-        { id: "phase", header: "Phase", cell: (item) => item.phase },
         {
-          id: "input",
-          header: "Input",
-          cell: (item) => formatTokenCount(item.inputTokens),
+          id: "actor",
+          header: "Power",
+          cell: (item) =>
+            item.actor === "NARRATOR" || item.actor === "TOTAL" ? (
+              <b>{item.actor === "NARRATOR" ? "Narrator" : "Total"}</b>
+            ) : (
+              <PowerBadge power={item.actor} />
+            ),
         },
         {
-          id: "output",
-          header: "Output",
-          cell: (item) => formatTokenCount(item.outputTokens),
+          id: "inputThisTurn",
+          header: "Input this turn",
+          cell: (item) => formatTokenCount(item.thisTurn.inputTokens),
         },
         {
-          id: "cacheRead",
-          header: "Cache reads",
-          cell: (item) => formatTokenCount(item.cacheReadInputTokens),
+          id: "inputAccumulated",
+          header: "Input accumulated",
+          cell: (item) => formatTokenCount(item.accumulated.inputTokens),
         },
         {
-          id: "cacheWrite",
-          header: "Cache writes",
-          cell: (item) => formatTokenCount(item.cacheWriteInputTokens),
+          id: "outputThisTurn",
+          header: "Output this turn",
+          cell: (item) => formatTokenCount(item.thisTurn.outputTokens),
+        },
+        {
+          id: "outputAccumulated",
+          header: "Output accumulated",
+          cell: (item) => formatTokenCount(item.accumulated.outputTokens),
+        },
+        {
+          id: "cacheReadsThisTurn",
+          header: "Cache reads this turn",
+          cell: (item) => formatTokenCount(item.thisTurn.cacheReadInputTokens),
+        },
+        {
+          id: "cacheReadsAccumulated",
+          header: "Cache reads accumulated",
+          cell: (item) => formatTokenCount(item.accumulated.cacheReadInputTokens),
+        },
+        {
+          id: "cacheWritesThisTurn",
+          header: "Cache writes this turn",
+          cell: (item) => formatTokenCount(item.thisTurn.cacheWriteInputTokens),
+        },
+        {
+          id: "cacheWritesAccumulated",
+          header: "Cache writes accumulated",
+          cell: (item) => formatTokenCount(item.accumulated.cacheWriteInputTokens),
         },
       ]}
       items={rows}
-      trackBy="phase"
+      trackBy="actor"
       variant="embedded"
     />
   );
@@ -576,10 +617,12 @@ function CompletedGameGrid({
   frames,
   selectedPhase,
   onSelectPhase,
+  powers,
 }: {
   frames: Frame[];
   selectedPhase: string | null;
   onSelectPhase: (phase: string | null) => void;
+  powers: string[];
 }) {
   const turns = useMemo(() => {
     const byPhase = new Map<string, TurnSummary>();
@@ -650,8 +693,6 @@ function CompletedGameGrid({
         ),
     [turns],
   );
-  const tokenUsage = useMemo(() => aggregateTokenUsage(frames), [frames]);
-
   useEffect(() => {
     const board = selectedTurn?.board;
     if (board) {
@@ -704,7 +745,13 @@ function CompletedGameGrid({
               {
                 id: "tokens",
                 label: "Tokens",
-                content: <TokenUsagePanel frames={frames} />,
+                content: (
+                  <TokenUsagePanel
+                    frames={frames.slice(0, selectedTurn.endIndex + 1)}
+                    selectedPhase={selectedTurn.phase}
+                    powers={powers}
+                  />
+                ),
               },
             ]}
           />
@@ -715,7 +762,7 @@ function CompletedGameGrid({
       setPanel(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedTurn, notableEvents, tokenUsage, frames]);
+  }, [selectedTurn, notableEvents, frames, powers]);
 
   return (
     <Grid gridDefinition={[{ colspan: 2 }, { colspan: 6 }, { colspan: 4 }]}>

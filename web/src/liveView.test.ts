@@ -71,7 +71,7 @@ describe("parsePhase", () => {
 });
 
 describe("aggregateTokenUsage", () => {
-  it("deduplicates negotiation messages while retaining cache token totals", () => {
+  it("deduplicates negotiation messages into actor turn and accumulated totals", () => {
     const usage = {
       inputTokens: 100,
       outputTokens: 20,
@@ -105,17 +105,95 @@ describe("aggregateTokenUsage", () => {
           },
         },
       }),
-    ]);
+    ], "1901-SPRING-MOVEMENT", ["FRANCE", "GERMANY"]);
 
-    expect(result.total).toEqual({
-      inputTokens: 140,
-      outputTokens: 30,
-      cacheReadInputTokens: 50,
-      cacheWriteInputTokens: 5,
-    });
-    expect(result.byPhase).toEqual([
-      { phase: "1901-SPRING-MOVEMENT", ...result.total },
+    expect(result).toEqual([
+      {
+        actor: "FRANCE",
+        thisTurn: {
+          inputTokens: 140,
+          outputTokens: 30,
+          cacheReadInputTokens: 50,
+          cacheWriteInputTokens: 5,
+        },
+        accumulated: {
+          inputTokens: 140,
+          outputTokens: 30,
+          cacheReadInputTokens: 50,
+          cacheWriteInputTokens: 5,
+        },
+      },
+      { actor: "GERMANY", thisTurn: { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 }, accumulated: { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 } },
+      { actor: "NARRATOR", thisTurn: { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 }, accumulated: { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 } },
+      {
+        actor: "TOTAL",
+        thisTurn: {
+          inputTokens: 140,
+          outputTokens: 30,
+          cacheReadInputTokens: 50,
+          cacheWriteInputTokens: 5,
+        },
+        accumulated: {
+          inputTokens: 140,
+          outputTokens: 30,
+          cacheReadInputTokens: 50,
+          cacheWriteInputTokens: 5,
+        },
+      },
     ]);
+  });
+
+  it("keeps earlier narrator usage out of this-turn totals", () => {
+    const result = aggregateTokenUsage(
+      [
+        frame({
+          sequence: "1",
+          phase: "1901-SPRING-MOVEMENT",
+          type: "NARRATION",
+          payload: {
+            tokenUsage: {
+              inputTokens: 20,
+              outputTokens: 5,
+              cacheReadInputTokens: 10,
+              cacheWriteInputTokens: 0,
+            },
+          },
+        }),
+        frame({
+          sequence: "2",
+          phase: "1901-FALL-MOVEMENT",
+          type: "ORDER_SUBMITTED",
+          payload: {
+            power: "FRANCE",
+            tokenUsage: {
+              inputTokens: 30,
+              outputTokens: 6,
+              cacheReadInputTokens: 0,
+              cacheWriteInputTokens: 0,
+            },
+          },
+        }),
+      ],
+      "1901-FALL-MOVEMENT",
+      ["FRANCE"],
+    );
+
+    expect(result.find((row) => row.actor === "NARRATOR")).toEqual({
+      actor: "NARRATOR",
+      thisTurn: {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadInputTokens: 0,
+        cacheWriteInputTokens: 0,
+      },
+      accumulated: {
+        inputTokens: 20,
+        outputTokens: 5,
+        cacheReadInputTokens: 10,
+        cacheWriteInputTokens: 0,
+      },
+    });
+    expect(result.find((row) => row.actor === "TOTAL")?.accumulated.inputTokens).toBe(50);
   });
 });
 
