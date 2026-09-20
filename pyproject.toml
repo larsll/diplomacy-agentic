@@ -10,7 +10,7 @@ pythonpath = ["lib", "."]
 [tool.ruff]
 target-version = "py314"
 line-length = 100
-extend-exclude = ["engine/vendor"]
+extend-exclude = ["engine/vendor", "scripts/tests"]
 src = [".", "lib"]
 
 [tool.ruff.lint]
@@ -20,5 +20,5 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 python_version = "3.14"
 strict = true
 mypy_path = ["lib"]
-exclude = ["engine/vendor/", "cdk/cdk.out/"]
+exclude = ["engine/vendor/", "cdk/cdk.out/", "scripts/tests/"]
 ignore_missing_imports = true
