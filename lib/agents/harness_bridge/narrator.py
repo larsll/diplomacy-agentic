@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from agents.adapter_types import AgentMalformedOutputError, AgentTimeoutError
+from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
 
 from ._common import _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS, _MIN_NARRATION_FIELD_LENGTH
@@ -16,6 +17,7 @@ from .messages import (
     _tool_result_message,
     _uniform_error_results,
 )
+from .token_usage import add_token_usage
 
 
 def _narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -41,6 +43,7 @@ def _narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": [{"text": _render_turn_context({**event, "phase": "narrate"})}]}
     ]
+    model_invocations: list[RuntimeModelInvocation] = []
 
     for attempt in range(_MAX_DIARY_NARRATOR_RETRY_ATTEMPTS + 1):
         try:
@@ -51,13 +54,25 @@ def _narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
                 model_id=event.get("modelId"),
                 messages=messages,
                 timeout_s=timeout_s,
+                model_invocations=model_invocations,
             )
         except AgentTimeoutError:
-            return _write_narrator_degraded(game_id, phase, "TIMEOUT", previous_summary)
+            return _write_narrator_degraded(
+                game_id,
+                phase,
+                "TIMEOUT",
+                previous_summary,
+                model_invocations=model_invocations,
+            )
         except AgentMalformedOutputError as error:
             if attempt == _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS:
                 return _write_narrator_degraded(
-                    game_id, phase, "MALFORMED_OUTPUT", previous_summary, str(error)
+                    game_id,
+                    phase,
+                    "MALFORMED_OUTPUT",
+                    previous_summary,
+                    str(error),
+                    model_invocations=model_invocations,
                 )
             messages = _continue_messages(
                 messages, _no_tool_use_correction_message(str(error)), stateless=stateless
@@ -72,7 +87,12 @@ def _narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
             )
             if attempt == _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS:
                 return _write_narrator_degraded(
-                    game_id, phase, "MALFORMED_OUTPUT", previous_summary, detail
+                    game_id,
+                    phase,
+                    "MALFORMED_OUTPUT",
+                    previous_summary,
+                    detail,
+                    model_invocations=model_invocations,
                 )
             messages = _continue_messages(
                 messages,
@@ -98,7 +118,12 @@ def _narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
             )
             if attempt == _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS:
                 return _write_narrator_degraded(
-                    game_id, phase, "MALFORMED_OUTPUT", previous_summary, detail
+                    game_id,
+                    phase,
+                    "MALFORMED_OUTPUT",
+                    previous_summary,
+                    detail,
+                    model_invocations=model_invocations,
                 )
             messages = _continue_messages(
                 messages,
@@ -113,6 +138,7 @@ def _narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
             "opportunities": narrate_input.get("opportunities", []),
             "summary": narrate_input.get("summary"),
         }
+        add_token_usage(payload, model_invocations)
         write_frames(
             game_id,
             [
@@ -129,4 +155,10 @@ def _narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
             "narration": _render_narration_recap(payload),
         }
     # Unreachable: the loop above always returns on or before the final attempt.
-    return _write_narrator_degraded(game_id, phase, "MALFORMED_OUTPUT", previous_summary)
+    return _write_narrator_degraded(
+        game_id,
+        phase,
+        "MALFORMED_OUTPUT",
+        previous_summary,
+        model_invocations=model_invocations,
+    )

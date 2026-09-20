@@ -6,9 +6,17 @@ from datetime import UTC, datetime
 from typing import Any
 
 from agents.adapter_types import AgentTimeoutError, BedrockThrottlingError
+from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
 
 from ._common import _log_event
+from .token_usage import add_token_usage, aggregate_token_usage
+
+
+def _token_usage(
+    model_invocations: list[RuntimeModelInvocation] | None,
+) -> dict[str, int] | None:
+    return aggregate_token_usage(model_invocations or [])
 
 
 def _safety_net(
@@ -68,6 +76,7 @@ def _write_orders_degraded(
     reason: str,
     detail: str = "",
     warnings: list[str] | None = None,
+    model_invocations: list[RuntimeModelInvocation] | None = None,
 ) -> dict[str, Any]:
     _log_event(
         logging.WARNING,
@@ -88,6 +97,7 @@ def _write_orders_degraded(
     }
     if warnings:
         payload["warnings"] = warnings
+    add_token_usage(payload, model_invocations or [])
     write_frames(
         game_id,
         [
@@ -103,7 +113,12 @@ def _write_orders_degraded(
 
 
 def _write_negotiation_degraded(
-    game_id: str, power: str, phase: str, reason: str, detail: str = ""
+    game_id: str,
+    power: str,
+    phase: str,
+    reason: str,
+    detail: str = "",
+    model_invocations: list[RuntimeModelInvocation] | None = None,
 ) -> dict[str, Any]:
     _log_event(
         logging.WARNING,
@@ -127,6 +142,7 @@ def _write_negotiation_degraded(
                     "fallback": "SKIP",
                     "stage": "NEGOTIATION",
                     "detail": detail,
+                    **({"tokenUsage": usage} if (usage := _token_usage(model_invocations)) else {}),
                 },
             }
         ],
@@ -135,7 +151,12 @@ def _write_negotiation_degraded(
 
 
 def _write_retreats_degraded(
-    game_id: str, power: str, phase: str, reason: str, detail: str = ""
+    game_id: str,
+    power: str,
+    phase: str,
+    reason: str,
+    detail: str = "",
+    model_invocations: list[RuntimeModelInvocation] | None = None,
 ) -> dict[str, Any]:
     _log_event(
         logging.WARNING,
@@ -159,6 +180,7 @@ def _write_retreats_degraded(
                     "fallback": "DISBAND",
                     "stage": "RETREATS",
                     "detail": detail,
+                    **({"tokenUsage": usage} if (usage := _token_usage(model_invocations)) else {}),
                 },
             }
         ],
@@ -173,6 +195,7 @@ def _write_builds_degraded(
     reason: str,
     detail: str = "",
     warnings: list[str] | None = None,
+    model_invocations: list[RuntimeModelInvocation] | None = None,
 ) -> dict[str, Any]:
     _log_event(
         logging.WARNING,
@@ -193,6 +216,7 @@ def _write_builds_degraded(
     }
     if warnings:
         payload["warnings"] = warnings
+    add_token_usage(payload, model_invocations or [])
     write_frames(
         game_id,
         [
@@ -208,7 +232,12 @@ def _write_builds_degraded(
 
 
 def _write_narrator_degraded(
-    game_id: str, phase: str, reason: str, previous_summary: str, detail: str = ""
+    game_id: str,
+    phase: str,
+    reason: str,
+    previous_summary: str,
+    detail: str = "",
+    model_invocations: list[RuntimeModelInvocation] | None = None,
 ) -> dict[str, Any]:
     _log_event(
         logging.WARNING,
@@ -231,6 +260,7 @@ def _write_narrator_degraded(
                     "fallback": "SKIP",
                     "stage": "NARRATION",
                     "detail": detail,
+                    **({"tokenUsage": usage} if (usage := _token_usage(model_invocations)) else {}),
                 },
             }
         ],
@@ -239,7 +269,12 @@ def _write_narrator_degraded(
 
 
 def _write_diary_degraded(
-    game_id: str, power: str, phase: str, reason: str, detail: str = ""
+    game_id: str,
+    power: str,
+    phase: str,
+    reason: str,
+    detail: str = "",
+    model_invocations: list[RuntimeModelInvocation] | None = None,
 ) -> dict[str, Any]:
     _log_event(
         logging.WARNING,
@@ -263,6 +298,7 @@ def _write_diary_degraded(
                     "fallback": "SKIP",
                     "stage": "DIARY",
                     "detail": detail,
+                    **({"tokenUsage": usage} if (usage := _token_usage(model_invocations)) else {}),
                 },
             }
         ],

@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from agents.adapter_types import AgentMalformedOutputError, AgentTimeoutError
+from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
 from orchestration.negotiation_context import load_inbox
 from orchestration.negotiation_writer import evaluate_negotiation_turn
@@ -18,6 +19,7 @@ from .messages import (
     _send_confirmation,
     _tool_result_message,
 )
+from .token_usage import add_token_usage
 
 
 def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -41,6 +43,7 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": [{"text": _render_turn_context({**event, "inbox": inbox})}]}
     ]
+    model_invocations: list[RuntimeModelInvocation] = []
 
     for attempt in range(_MAX_TOOL_CORRECTION_ATTEMPTS + 1):
         try:
@@ -51,9 +54,12 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
                 model_id=event.get("modelId"),
                 messages=messages,
                 timeout_s=timeout_s,
+                model_invocations=model_invocations,
             )
         except AgentTimeoutError:
-            return _write_negotiation_degraded(game_id, power, phase, "TIMEOUT")
+            return _write_negotiation_degraded(
+                game_id, power, phase, "TIMEOUT", model_invocations=model_invocations
+            )
         except AgentMalformedOutputError as error:
             if attempt == _MAX_TOOL_CORRECTION_ATTEMPTS:
                 return _write_negotiation_degraded(
@@ -62,6 +68,7 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
                     phase,
                     "MALFORMED_OUTPUT",
                     str(error),
+                    model_invocations=model_invocations,
                 )
             messages = _continue_messages(
                 messages, _no_tool_use_correction_message(str(error)), stateless=stateless
@@ -73,8 +80,6 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
             power, phase, round_number, timestamp, tool_calls, max_messages
         )
         if result.all_valid:
-            write_frames(game_id, result.frames)
-            written = sum(1 for frame in result.frames if frame["type"] == "MESSAGE")
             _send_confirmation(
                 harness_arn=event["harnessArn"],
                 game_id=game_id,
@@ -90,11 +95,23 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
                     }
                     for tool_result in result.tool_results
                 ],
+                model_invocations=model_invocations,
             )
+            for frame in result.frames:
+                add_token_usage(frame["payload"], model_invocations)
+            write_frames(game_id, result.frames)
+            written = sum(1 for frame in result.frames if frame["type"] == "MESSAGE")
             return {"written": written, "ready": result.ready}
         if attempt == _MAX_TOOL_CORRECTION_ATTEMPTS:
             detail = "; ".join(r.text for r in result.tool_results if r.status == "error")
-            return _write_negotiation_degraded(game_id, power, phase, "MALFORMED_OUTPUT", detail)
+            return _write_negotiation_degraded(
+                game_id,
+                power,
+                phase,
+                "MALFORMED_OUTPUT",
+                detail,
+                model_invocations=model_invocations,
+            )
         # The Harness/strands session doesn't reliably persist the assistant's toolUse turn
         # before this immediately-following invoke, so it must be replayed alongside the
         # toolResult - but not the earlier context/history, which the session does retain.

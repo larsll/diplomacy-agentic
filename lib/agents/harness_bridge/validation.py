@@ -9,10 +9,12 @@ from typing import Any
 
 import boto3
 
+from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
 
 from ._common import _log_event
 from .messages import _send_confirmation, _uniform_success_results
+from .token_usage import add_token_usage
 
 
 def _validate_orders(game_state: Mapping[str, Any], power: str, orders: Any) -> str | None:
@@ -113,6 +115,7 @@ def _salvage_valid_orders(
     tool_calls: list[dict[str, Any]],
     submit_orders_tool_id: str,
     warnings: list[str] | None = None,
+    model_invocations: list[RuntimeModelInvocation] | None = None,
 ) -> dict[str, Any] | None:
     """Split a rejected order sheet into valid/rejected and, if anything survives, return a
     salvage result for the caller to adjudicate.
@@ -148,26 +151,17 @@ def _salvage_valid_orders(
         salvagedCount=len(salvaged),
         rejectedCount=len(rejected),
     )
-    write_frames(
-        game_id,
-        [
-            {
-                "type": "DEGRADED_EVENT",
-                "phase": phase,
-                "timestamp": datetime.now(UTC).isoformat(),
-                "payload": {
-                    "power": power,
-                    "reason": "ILLEGAL_ORDER",
-                    "fallback": "SALVAGE",
-                    "stage": stage,
-                    "detail": (f"{len(salvaged)} order(s) salvaged, {len(rejected)} rejected."),
-                    "orders": salvaged,
-                    "rejected": rejected,
-                    **({"warnings": warnings} if warnings else {}),
-                },
-            }
-        ],
-    )
+    payload: dict[str, Any] = {
+        "power": power,
+        "reason": "ILLEGAL_ORDER",
+        "fallback": "SALVAGE",
+        "stage": stage,
+        "detail": (f"{len(salvaged)} order(s) salvaged, {len(rejected)} rejected."),
+        "orders": salvaged,
+        "rejected": rejected,
+        **({"warnings": warnings} if warnings else {}),
+    }
+    add_token_usage(payload, model_invocations or [])
     confirmation_text = (
         f"Partial sheet accepted: {len(salvaged)} order(s) salvaged, {len(rejected)} rejected."
     )
@@ -179,5 +173,18 @@ def _salvage_valid_orders(
         timeout_s=timeout_s,
         tool_calls=tool_calls,
         tool_results=_uniform_success_results(tool_calls, submit_orders_tool_id, confirmation_text),
+        model_invocations=model_invocations,
+    )
+    add_token_usage(payload, model_invocations or [])
+    write_frames(
+        game_id,
+        [
+            {
+                "type": "DEGRADED_EVENT",
+                "phase": phase,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "payload": payload,
+            }
+        ],
     )
     return {"power": power, "orders": salvaged, "rejected": rejected}

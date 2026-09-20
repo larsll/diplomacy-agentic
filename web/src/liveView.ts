@@ -14,6 +14,83 @@ import type { Frame } from "./api";
 import { isBoardPayload } from "./components/replayMapSvg";
 import type { BoardPayload } from "./components/replayMapSvg";
 
+export interface TokenUsageTotals {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadInputTokens: number;
+  cacheWriteInputTokens: number;
+}
+
+export interface TokenUsageByPhase extends TokenUsageTotals {
+  phase: string;
+}
+
+const EMPTY_TOKEN_USAGE: TokenUsageTotals = {
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheReadInputTokens: 0,
+  cacheWriteInputTokens: 0,
+};
+
+function tokenUsage(payload: unknown): TokenUsageTotals | null {
+  if (!payload || typeof payload !== "object") return null;
+  const value = (payload as Record<string, unknown>).tokenUsage;
+  if (!value || typeof value !== "object") return null;
+  const usage = value as Record<string, unknown>;
+  const fields = [
+    "inputTokens",
+    "outputTokens",
+    "cacheReadInputTokens",
+    "cacheWriteInputTokens",
+  ] as const;
+  if (!fields.every((field) => typeof usage[field] === "number")) return null;
+  return {
+    inputTokens: usage.inputTokens as number,
+    outputTokens: usage.outputTokens as number,
+    cacheReadInputTokens: usage.cacheReadInputTokens as number,
+    cacheWriteInputTokens: usage.cacheWriteInputTokens as number,
+  };
+}
+
+function addTokenUsage(total: TokenUsageTotals, usage: TokenUsageTotals): TokenUsageTotals {
+  return {
+    inputTokens: total.inputTokens + usage.inputTokens,
+    outputTokens: total.outputTokens + usage.outputTokens,
+    cacheReadInputTokens: total.cacheReadInputTokens + usage.cacheReadInputTokens,
+    cacheWriteInputTokens: total.cacheWriteInputTokens + usage.cacheWriteInputTokens,
+  };
+}
+
+/** Aggregate token telemetry once per logical turn, rather than once per output frame. */
+export function aggregateTokenUsage(frames: Frame[]): {
+  total: TokenUsageTotals;
+  byPhase: TokenUsageByPhase[];
+} {
+  const usageByTurn = new Map<string, { phase: string; usage: TokenUsageTotals }>();
+  for (const frame of frames) {
+    const usage = tokenUsage(frame.payload);
+    if (!usage) continue;
+    const payload = frame.payload as Record<string, unknown>;
+    const turnId =
+      frame.type === "MESSAGE"
+        ? `${frame.phase}:NEGOTIATION:${payload.from}:${payload.round}`
+        : frame.type === "NEGOTIATION_READY"
+          ? `${frame.phase}:NEGOTIATION_READY:${payload.power}`
+          : frame.sequence;
+    usageByTurn.set(turnId, { phase: frame.phase, usage });
+  }
+
+  const byPhase = new Map<string, TokenUsageTotals>();
+  for (const { phase, usage } of usageByTurn.values()) {
+    byPhase.set(phase, addTokenUsage(byPhase.get(phase) ?? EMPTY_TOKEN_USAGE, usage));
+  }
+  const phaseTotals = [...byPhase.entries()].map(([phase, usage]) => ({ phase, ...usage }));
+  return {
+    total: phaseTotals.reduce(addTokenUsage, EMPTY_TOKEN_USAGE),
+    byPhase: phaseTotals,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Phase model
 // ---------------------------------------------------------------------------

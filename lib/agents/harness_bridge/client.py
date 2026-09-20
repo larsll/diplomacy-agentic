@@ -15,7 +15,7 @@ from agents.adapter_types import (
     AgentTimeoutError,
     BedrockThrottlingError,
 )
-from agents.runtime_bridge.client import invoke_runtime_once
+from agents.runtime_bridge.client import RuntimeModelInvocation, invoke_runtime_once
 
 from ._common import _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS, _log_event, _model_catalog_by_id
 
@@ -58,6 +58,7 @@ def _invoke_once(
     model_id: str | None,
     messages: list[dict[str, Any]],
     timeout_s: int = _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS,
+    model_invocations: list[RuntimeModelInvocation] | None = None,
 ) -> list[dict[str, Any]]:
     """Call invoke_harness once and return its tool calls, raising on infra/protocol failures."""
     if ":runtime/" in harness_arn:
@@ -70,6 +71,8 @@ def _invoke_once(
             messages=messages,
             timeout_s=timeout_s,
         )
+        if model_invocations is not None:
+            model_invocations.extend(result.model_invocations)
         if not result.tool_calls:
             raise AgentMalformedOutputError(
                 f"Runtime returned no tool use. Output was: {result.text_output or '(empty)'!r}"

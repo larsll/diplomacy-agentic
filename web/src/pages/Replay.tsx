@@ -28,6 +28,7 @@ import { isBoardPayload } from "../components/replayMapSvg";
 import type { BoardPayload } from "../components/replayMapSvg";
 import { POWER_COLORS } from "../replayMapData";
 import {
+  aggregateTokenUsage,
   buildSeasonSteps,
   groupByPhase,
   latestBoard,
@@ -217,6 +218,54 @@ function buildScorePanel(board: BoardPayload) {
         trackBy={(item) => item}
       />
     </SpaceBetween>
+  );
+}
+
+function formatTokenCount(value: number): string {
+  return value.toLocaleString();
+}
+
+function TokenUsagePanel({ frames }: { frames: Frame[] }) {
+  const usage = aggregateTokenUsage(frames);
+  const hasUsage = usage.byPhase.length > 0;
+  const rows = [
+    ...usage.byPhase,
+    { phase: "Total", ...usage.total },
+  ];
+
+  if (!hasUsage) {
+    return <Box>No token usage recorded.</Box>;
+  }
+
+  return (
+    <Table
+      columnDefinitions={[
+        { id: "phase", header: "Phase", cell: (item) => item.phase },
+        {
+          id: "input",
+          header: "Input",
+          cell: (item) => formatTokenCount(item.inputTokens),
+        },
+        {
+          id: "output",
+          header: "Output",
+          cell: (item) => formatTokenCount(item.outputTokens),
+        },
+        {
+          id: "cacheRead",
+          header: "Cache reads",
+          cell: (item) => formatTokenCount(item.cacheReadInputTokens),
+        },
+        {
+          id: "cacheWrite",
+          header: "Cache writes",
+          cell: (item) => formatTokenCount(item.cacheWriteInputTokens),
+        },
+      ]}
+      items={rows}
+      trackBy="phase"
+      variant="embedded"
+    />
   );
 }
 
@@ -601,6 +650,7 @@ function CompletedGameGrid({
         ),
     [turns],
   );
+  const tokenUsage = useMemo(() => aggregateTokenUsage(frames), [frames]);
 
   useEffect(() => {
     const board = selectedTurn?.board;
@@ -608,43 +658,56 @@ function CompletedGameGrid({
       setPanel({
         header: "Score and Statistics",
         body: (
-          <SpaceBetween size="l">
-            {buildScorePanel(board)}
-            <SpaceBetween size="xs">
-              <Header variant="h3">Notable events</Header>
-              {notableEvents.length === 0 ? (
-                <Box>No notable events yet.</Box>
-              ) : (
-                <Table
-                  columnDefinitions={[
-                    { id: "phase", header: "Phase", cell: (item) => item.phase },
-                    {
-                      id: "events",
-                      header: "Events",
-                      cell: (item) => (
-                        <SpaceBetween direction="horizontal" size="xs">
-                          {item.degraded > 0 && (
-                            <Badge color="red">
-                              {item.degraded} degraded
-                            </Badge>
-                          )}
-                          {item.eliminated && (
-                            <Badge color="red">Elimination</Badge>
-                          )}
-                          {item.gameEnd && (
-                            <Badge color="green">Game end</Badge>
-                          )}
-                        </SpaceBetween>
-                      ),
-                    },
-                  ]}
-                  items={notableEvents}
-                  trackBy={(item) => item.phase}
-                  variant="embedded"
-                />
-              )}
-            </SpaceBetween>
-          </SpaceBetween>
+          <Tabs
+            tabs={[
+              {
+                id: "score",
+                label: "Score",
+                content: buildScorePanel(board),
+              },
+              {
+                id: "notable-events",
+                label: "Notable Events",
+                content:
+                  notableEvents.length === 0 ? (
+                    <Box>No notable events yet.</Box>
+                  ) : (
+                    <Table
+                      columnDefinitions={[
+                        { id: "phase", header: "Phase", cell: (item) => item.phase },
+                        {
+                          id: "events",
+                          header: "Events",
+                          cell: (item) => (
+                            <SpaceBetween direction="horizontal" size="xs">
+                              {item.degraded > 0 && (
+                                <Badge color="red">
+                                  {item.degraded} degraded
+                                </Badge>
+                              )}
+                              {item.eliminated && (
+                                <Badge color="red">Elimination</Badge>
+                              )}
+                              {item.gameEnd && (
+                                <Badge color="green">Game end</Badge>
+                              )}
+                            </SpaceBetween>
+                          ),
+                        },
+                      ]}
+                      items={notableEvents}
+                      trackBy={(item) => item.phase}
+                      variant="embedded"
+                    />
+                  ),
+              },
+              {
+                id: "tokens",
+                label: "Tokens",
+                content: <TokenUsagePanel frames={frames} />,
+              },
+            ]}
+          />
         ),
       });
     }
@@ -652,7 +715,7 @@ function CompletedGameGrid({
       setPanel(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedTurn]);
+  }, [selectedTurn, notableEvents, tokenUsage, frames]);
 
   return (
     <Grid gridDefinition={[{ colspan: 2 }, { colspan: 6 }, { colspan: 4 }]}>

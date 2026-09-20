@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Frame } from "./api";
 import {
+  aggregateTokenUsage,
   buildSeasonSteps,
   groupByPhase,
   latestBoard,
@@ -66,6 +67,55 @@ describe("parsePhase", () => {
     expect(parsePhase("not-a-phase")).toBeNull();
     expect(parsePhase("1901-NEUTRAL-MOVEMENT")).toBeNull();
     expect(parsePhase("")).toBeNull();
+  });
+});
+
+describe("aggregateTokenUsage", () => {
+  it("deduplicates negotiation messages while retaining cache token totals", () => {
+    const usage = {
+      inputTokens: 100,
+      outputTokens: 20,
+      cacheReadInputTokens: 50,
+      cacheWriteInputTokens: 5,
+    };
+    const result = aggregateTokenUsage([
+      frame({
+        sequence: "1",
+        phase: "1901-SPRING-MOVEMENT",
+        type: "MESSAGE",
+        payload: { from: "FRANCE", round: 1, tokenUsage: usage },
+      }),
+      frame({
+        sequence: "2",
+        phase: "1901-SPRING-MOVEMENT",
+        type: "MESSAGE",
+        payload: { from: "FRANCE", round: 1, tokenUsage: usage },
+      }),
+      frame({
+        sequence: "3",
+        phase: "1901-SPRING-MOVEMENT",
+        type: "ORDER_SUBMITTED",
+        payload: {
+          power: "FRANCE",
+          tokenUsage: {
+            inputTokens: 40,
+            outputTokens: 10,
+            cacheReadInputTokens: 0,
+            cacheWriteInputTokens: 0,
+          },
+        },
+      }),
+    ]);
+
+    expect(result.total).toEqual({
+      inputTokens: 140,
+      outputTokens: 30,
+      cacheReadInputTokens: 50,
+      cacheWriteInputTokens: 5,
+    });
+    expect(result.byPhase).toEqual([
+      { phase: "1901-SPRING-MOVEMENT", ...result.total },
+    ]);
   });
 });
 

@@ -6,6 +6,7 @@ from typing import Any
 from botocore.exceptions import ClientError
 
 from agents.adapter_types import AgentMalformedOutputError, AgentTimeoutError
+from agents.runtime_bridge.client import RuntimeModelInvocation
 
 from ._common import _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS, _log_event
 from .client import _invoke_once
@@ -46,6 +47,7 @@ def _send_confirmation(
     tool_calls: list[dict[str, Any]],
     tool_results: list[dict[str, Any]],
     timeout_s: int = _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS,
+    model_invocations: list[RuntimeModelInvocation] | None = None,
 ) -> None:
     """Send a final toolResult turn so the Harness session records this turn's outcome.
 
@@ -61,6 +63,7 @@ def _send_confirmation(
             model_id=model_id,
             messages=_tool_result_message(tool_calls, tool_results),
             timeout_s=timeout_s,
+            model_invocations=model_invocations,
         )
     except (AgentTimeoutError, AgentMalformedOutputError, ClientError) as error:
         # Any failure here (including the harness's streaming "maximum token limit"

@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from agents.adapter_types import AgentMalformedOutputError, AgentTimeoutError
+from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
 
 from ._common import _log_event
@@ -21,6 +22,7 @@ from .messages import (
     _uniform_success_results,
 )
 from .recovery import _recover_build_unit_type, _recover_missing_build_type, _recover_orders_fixed
+from .token_usage import add_token_usage
 from .validation import _salvage_valid_orders, _validate_builds_orders
 
 
@@ -44,7 +46,11 @@ class _ForfeitFailure:
 
 
 def _maybe_confirm_build_forfeiture(
-    event: dict[str, Any], game_id: str, power: str, phase: str
+    event: dict[str, Any],
+    game_id: str,
+    power: str,
+    phase: str,
+    model_invocations: list[RuntimeModelInvocation],
 ) -> dict[str, Any] | _ForfeitOutcome | _ForfeitFailure | None:
     """Issue #33: gate the build-forfeit re-ask on a non-empty quota before delegating.
 
@@ -54,11 +60,15 @@ def _maybe_confirm_build_forfeiture(
     required_count = event.get("requiredCount")
     if not (isinstance(required_count, int) and required_count > 0):
         return None
-    return _confirm_build_forfeiture(event, game_id, power, phase)
+    return _confirm_build_forfeiture(event, game_id, power, phase, model_invocations)
 
 
 def _confirm_build_forfeiture(
-    event: dict[str, Any], game_id: str, power: str, phase: str
+    event: dict[str, Any],
+    game_id: str,
+    power: str,
+    phase: str,
+    model_invocations: list[RuntimeModelInvocation],
 ) -> dict[str, Any] | _ForfeitOutcome | _ForfeitFailure:
     """Issue #33: make one confirmation ask before silently forfeiting a build quota.
 
@@ -100,6 +110,7 @@ def _confirm_build_forfeiture(
             model_id=event.get("modelId"),
             messages=messages,
             timeout_s=event["config"]["timing"]["modelCallTimeoutSeconds"],
+            model_invocations=model_invocations,
         )
     except (AgentTimeoutError, AgentMalformedOutputError):
         return _ForfeitFailure("Build forfeiture could not be confirmed; the re-ask failed.")
@@ -124,21 +135,12 @@ def _confirm_build_forfeiture(
             tool_results=_uniform_success_results(
                 tool_calls, submit_orders_call["id"], "Forfeiture confirmed; no builds submitted."
             ),
+            model_invocations=model_invocations,
         )
         return _ForfeitOutcome.CONFIRMED
     error_detail = _validate_builds_orders(event["gameState"], power, orders)
     if error_detail is None:
-        write_frames(
-            game_id,
-            [
-                {
-                    "type": "ORDER_SUBMITTED",
-                    "phase": phase,
-                    "timestamp": datetime.now(UTC).isoformat(),
-                    "payload": {"power": power, "orders": orders},
-                }
-            ],
-        )
+        payload: dict[str, Any] = {"power": power, "orders": orders}
         _send_confirmation(
             harness_arn=event["harnessArn"],
             game_id=game_id,
@@ -149,6 +151,19 @@ def _confirm_build_forfeiture(
             tool_results=_uniform_success_results(
                 tool_calls, submit_orders_call["id"], "Build orders accepted and applied."
             ),
+            model_invocations=model_invocations,
+        )
+        add_token_usage(payload, model_invocations)
+        write_frames(
+            game_id,
+            [
+                {
+                    "type": "ORDER_SUBMITTED",
+                    "phase": phase,
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    "payload": payload,
+                }
+            ],
         )
         return {"power": power, "orders": orders}
     salvaged = _salvage_valid_orders(
@@ -165,6 +180,7 @@ def _confirm_build_forfeiture(
         tool_calls=tool_calls,
         submit_orders_tool_id=submit_orders_call["id"],
         warnings=order_warnings,
+        model_invocations=model_invocations,
     )
     if salvaged is not None:
         return salvaged
@@ -184,6 +200,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": [{"text": _render_turn_context({**event, "phase": "builds"})}]}
     ]
+    model_invocations: list[RuntimeModelInvocation] = []
 
     for attempt in range(retry_limit + 1):
         try:
@@ -194,20 +211,34 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 model_id=event.get("modelId"),
                 messages=messages,
                 timeout_s=timeout_s,
+                model_invocations=model_invocations,
             )
         except AgentTimeoutError:
             # Issue #33: a timeout forfeits the build quota; make one confirmation ask first.
-            confirmed = _maybe_confirm_build_forfeiture(event, game_id, power, phase)
+            confirmed = _maybe_confirm_build_forfeiture(
+                event, game_id, power, phase, model_invocations
+            )
             if isinstance(confirmed, dict):
                 return confirmed
-            return _write_builds_degraded(game_id, power, phase, "TIMEOUT")
+            return _write_builds_degraded(
+                game_id, power, phase, "TIMEOUT", model_invocations=model_invocations
+            )
         except AgentMalformedOutputError as error:
             if attempt == retry_limit:
                 # Issue #33: a final malformed output forfeits the build quota.
-                confirmed = _maybe_confirm_build_forfeiture(event, game_id, power, phase)
+                confirmed = _maybe_confirm_build_forfeiture(
+                    event, game_id, power, phase, model_invocations
+                )
                 if isinstance(confirmed, dict):
                     return confirmed
-                return _write_builds_degraded(game_id, power, phase, "MALFORMED_OUTPUT", str(error))
+                return _write_builds_degraded(
+                    game_id,
+                    power,
+                    phase,
+                    "MALFORMED_OUTPUT",
+                    str(error),
+                    model_invocations=model_invocations,
+                )
             messages = _continue_messages(
                 messages, _no_tool_use_correction_message(str(error)), stateless=stateless
             )
@@ -224,10 +255,19 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             )
             if attempt == retry_limit:
                 # Issue #33: a final no-tool sheet forfeits the build quota.
-                confirmed = _maybe_confirm_build_forfeiture(event, game_id, power, phase)
+                confirmed = _maybe_confirm_build_forfeiture(
+                    event, game_id, power, phase, model_invocations
+                )
                 if isinstance(confirmed, dict):
                     return confirmed
-                return _write_builds_degraded(game_id, power, phase, "MALFORMED_OUTPUT", detail)
+                return _write_builds_degraded(
+                    game_id,
+                    power,
+                    phase,
+                    "MALFORMED_OUTPUT",
+                    detail,
+                    model_invocations=model_invocations,
+                )
             messages = _continue_messages(
                 messages,
                 _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail)),
@@ -263,7 +303,9 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             # mistaken for an explicit confirmation.
             forfeiture_already_confirmed = False
             if not orders:
-                confirmed = _maybe_confirm_build_forfeiture(event, game_id, power, phase)
+                confirmed = _maybe_confirm_build_forfeiture(
+                    event, game_id, power, phase, model_invocations
+                )
                 if isinstance(confirmed, dict):
                     return confirmed
                 if isinstance(confirmed, _ForfeitFailure):
@@ -274,6 +316,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                         "MALFORMED_OUTPUT",
                         confirmed.detail,
                         warnings=confirmed.warnings,
+                        model_invocations=model_invocations,
                     )
                 # _confirm_build_forfeiture already resolved the re-ask's own toolUse; do not
                 # send a second, stale confirmation replaying the original tool_calls below.
@@ -281,17 +324,6 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             payload: dict[str, Any] = {"power": power, "orders": orders}
             if order_warnings:
                 payload["warnings"] = order_warnings
-            write_frames(
-                game_id,
-                [
-                    {
-                        "type": "ORDER_SUBMITTED",
-                        "phase": phase,
-                        "timestamp": datetime.now(UTC).isoformat(),
-                        "payload": payload,
-                    }
-                ],
-            )
             if not forfeiture_already_confirmed:
                 _send_confirmation(
                     harness_arn=event["harnessArn"],
@@ -303,7 +335,20 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                     tool_results=_uniform_success_results(
                         tool_calls, submit_orders_call["id"], "Build orders accepted and applied."
                     ),
+                    model_invocations=model_invocations,
                 )
+            add_token_usage(payload, model_invocations)
+            write_frames(
+                game_id,
+                [
+                    {
+                        "type": "ORDER_SUBMITTED",
+                        "phase": phase,
+                        "timestamp": datetime.now(UTC).isoformat(),
+                        "payload": payload,
+                    }
+                ],
+            )
             return {"power": power, "orders": orders}
         if attempt == retry_limit:
             salvaged = _salvage_valid_orders(
@@ -320,12 +365,15 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 tool_calls=tool_calls,
                 submit_orders_tool_id=submit_orders_call["id"],
                 warnings=order_warnings,
+                model_invocations=model_invocations,
             )
             if salvaged is not None:
                 return salvaged
             # Issue #33: before silently forfeiting a non-empty build quota, make one
             # confirmation ask so the agent can re-submit a legal subset or confirm.
-            confirmed = _maybe_confirm_build_forfeiture(event, game_id, power, phase)
+            confirmed = _maybe_confirm_build_forfeiture(
+                event, game_id, power, phase, model_invocations
+            )
             if isinstance(confirmed, dict):
                 return confirmed
             # Issue #53 follow-up: a re-ask's own illegal resubmission must degrade with its own
@@ -339,9 +387,16 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                     "ILLEGAL_ORDER",
                     confirmed.detail,
                     warnings=confirmed.warnings,
+                    model_invocations=model_invocations,
                 )
             return _write_builds_degraded(
-                game_id, power, phase, "ILLEGAL_ORDER", error_detail, warnings=order_warnings
+                game_id,
+                power,
+                phase,
+                "ILLEGAL_ORDER",
+                error_detail,
+                warnings=order_warnings,
+                model_invocations=model_invocations,
             )
         messages = _continue_messages(
             messages,

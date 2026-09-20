@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from agents.adapter_types import AgentMalformedOutputError, AgentTimeoutError
+from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
 
 from ._common import _log_event
@@ -20,6 +21,7 @@ from .messages import (
     _uniform_success_results,
 )
 from .recovery import _recover_move_destination, _recover_orders_fixed
+from .token_usage import add_token_usage
 from .validation import _salvage_valid_orders, _validate_orders
 
 
@@ -44,6 +46,7 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": [{"text": _render_turn_context({**event, "phase": "orders"})}]}
     ]
+    model_invocations: list[RuntimeModelInvocation] = []
 
     for attempt in range(retry_limit + 1):
         try:
@@ -54,12 +57,22 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 model_id=event.get("modelId"),
                 messages=messages,
                 timeout_s=timeout_s,
+                model_invocations=model_invocations,
             )
         except AgentTimeoutError:
-            return _write_orders_degraded(game_id, power, phase, "TIMEOUT")
+            return _write_orders_degraded(
+                game_id, power, phase, "TIMEOUT", model_invocations=model_invocations
+            )
         except AgentMalformedOutputError as error:
             if attempt == retry_limit:
-                return _write_orders_degraded(game_id, power, phase, "MALFORMED_OUTPUT", str(error))
+                return _write_orders_degraded(
+                    game_id,
+                    power,
+                    phase,
+                    "MALFORMED_OUTPUT",
+                    str(error),
+                    model_invocations=model_invocations,
+                )
             messages = _continue_messages(
                 messages, _no_tool_use_correction_message(str(error)), stateless=stateless
             )
@@ -74,7 +87,14 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 "order for every unit you control."
             )
             if attempt == retry_limit:
-                return _write_orders_degraded(game_id, power, phase, "MALFORMED_OUTPUT", detail)
+                return _write_orders_degraded(
+                    game_id,
+                    power,
+                    phase,
+                    "MALFORMED_OUTPUT",
+                    detail,
+                    model_invocations=model_invocations,
+                )
             messages = _continue_messages(
                 messages,
                 _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail)),
@@ -112,17 +132,6 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 orders=orders,
                 warnings=order_warnings,
             )
-            write_frames(
-                game_id,
-                [
-                    {
-                        "type": "ORDER_SUBMITTED",
-                        "phase": phase,
-                        "timestamp": datetime.now(UTC).isoformat(),
-                        "payload": payload,
-                    }
-                ],
-            )
             confirmation_text = "Orders accepted and applied."
             if order_warnings:
                 confirmation_text += " " + " ".join(order_warnings)
@@ -136,6 +145,19 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 tool_results=_uniform_success_results(
                     tool_calls, submit_orders_call["id"], confirmation_text
                 ),
+                model_invocations=model_invocations,
+            )
+            add_token_usage(payload, model_invocations)
+            write_frames(
+                game_id,
+                [
+                    {
+                        "type": "ORDER_SUBMITTED",
+                        "phase": phase,
+                        "timestamp": datetime.now(UTC).isoformat(),
+                        "payload": payload,
+                    }
+                ],
             )
             return {"power": power, "orders": orders}
         if attempt == retry_limit:
@@ -153,11 +175,18 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 tool_calls=tool_calls,
                 submit_orders_tool_id=submit_orders_call["id"],
                 warnings=order_warnings,
+                model_invocations=model_invocations,
             )
             if salvaged is not None:
                 return salvaged
             return _write_orders_degraded(
-                game_id, power, phase, "ILLEGAL_ORDER", error_detail, warnings=order_warnings
+                game_id,
+                power,
+                phase,
+                "ILLEGAL_ORDER",
+                error_detail,
+                warnings=order_warnings,
+                model_invocations=model_invocations,
             )
         messages = _continue_messages(
             messages,

@@ -4,6 +4,7 @@ from unittest.mock import Mock
 import pytest
 from botocore.exceptions import ClientError
 
+from agents.harness_bridge.token_usage import aggregate_token_usage
 from agents.runtime_bridge.client import RuntimeModelInvocation
 from agents.runtime_bridge.usage import account_turn_cost, aggregate_usage, compute_cost_usd
 
@@ -39,6 +40,28 @@ def test_aggregate_usage_embeds_invocation_detail() -> None:
     assert usage["outputTokens"] == 500
     assert usage["costUsd"] == 0.00328125
     assert usage["invocations"][0]["invocationId"] == "call-1"
+
+
+def test_aggregates_all_runtime_calls_into_token_usage_including_cache_tokens() -> None:
+    usage = aggregate_token_usage(
+        [
+            _invocation(),
+            _invocation(
+                invocation_id="call-2",
+                input_tokens=200,
+                output_tokens=75,
+                cache_read_input_tokens=50,
+                cache_write_input_tokens=10,
+            ),
+        ]
+    )
+
+    assert usage == {
+        "inputTokens": 1200,
+        "outputTokens": 575,
+        "cacheReadInputTokens": 150,
+        "cacheWriteInputTokens": 35,
+    }
 
 
 def test_unknown_model_has_no_computed_cost() -> None:
