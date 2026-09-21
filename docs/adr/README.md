@@ -16,3 +16,4 @@ documentation lives in [../architecture/](../architecture/) instead.
 | [0007](0007-distinct-tool-names-per-phase.md) | Give phase-specific signals their own tool name instead of overloading one | Accepted |
 | [0008](0008-config-merge-once-in-api-layer.md) | Config merge/validation happens once, in the API layer | Accepted |
 | [0009](0009-degraded-and-compliance-are-one-signal.md) | Degraded behavior and rules compliance are one reason-coded signal | Accepted |
+| [0010](0010-end-of-game-scoring-and-move-classification.md) | End-of-game scoring is a deterministic engine scorecard; per-move records separate intent, outcome, and source | Accepted (design, pre-implementation) |
