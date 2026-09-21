@@ -97,6 +97,7 @@ export class OrchestrationStack extends StageStack {
     props.gamesTable.grant(
       negotiationTurn,
       "dynamodb:UpdateItem",
+      "dynamodb:PutItem",
       "dynamodb:TransactWriteItems",
     );
     negotiationTurn.addToRolePolicy(
@@ -123,7 +124,12 @@ export class OrchestrationStack extends StageStack {
       }),
     });
     props.framesTable.grant(ordersTurn, "dynamodb:BatchWriteItem");
-    props.gamesTable.grant(ordersTurn, "dynamodb:UpdateItem", "dynamodb:TransactWriteItems");
+    props.gamesTable.grant(
+      ordersTurn,
+      "dynamodb:UpdateItem",
+      "dynamodb:PutItem",
+      "dynamodb:TransactWriteItems",
+    );
     ordersTurn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ["bedrock-agentcore:InvokeAgentRuntime"],
@@ -147,7 +153,12 @@ export class OrchestrationStack extends StageStack {
       }),
     });
     props.framesTable.grant(retreatsTurn, "dynamodb:BatchWriteItem");
-    props.gamesTable.grant(retreatsTurn, "dynamodb:UpdateItem", "dynamodb:TransactWriteItems");
+    props.gamesTable.grant(
+      retreatsTurn,
+      "dynamodb:UpdateItem",
+      "dynamodb:PutItem",
+      "dynamodb:TransactWriteItems",
+    );
     retreatsTurn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ["bedrock-agentcore:InvokeAgentRuntime"],
@@ -171,7 +182,12 @@ export class OrchestrationStack extends StageStack {
       }),
     });
     props.framesTable.grant(buildsTurn, "dynamodb:BatchWriteItem");
-    props.gamesTable.grant(buildsTurn, "dynamodb:UpdateItem", "dynamodb:TransactWriteItems");
+    props.gamesTable.grant(
+      buildsTurn,
+      "dynamodb:UpdateItem",
+      "dynamodb:PutItem",
+      "dynamodb:TransactWriteItems",
+    );
     buildsTurn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ["bedrock-agentcore:InvokeAgentRuntime"],
@@ -196,7 +212,12 @@ export class OrchestrationStack extends StageStack {
       }),
     });
     props.framesTable.grant(narratorTurn, "dynamodb:BatchWriteItem");
-    props.gamesTable.grant(narratorTurn, "dynamodb:UpdateItem", "dynamodb:TransactWriteItems");
+    props.gamesTable.grant(
+      narratorTurn,
+      "dynamodb:UpdateItem",
+      "dynamodb:PutItem",
+      "dynamodb:TransactWriteItems",
+    );
     narratorTurn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ["bedrock-agentcore:InvokeAgentRuntime"],
@@ -218,7 +239,12 @@ export class OrchestrationStack extends StageStack {
       }),
     });
     props.framesTable.grant(diaryTurn, "dynamodb:BatchWriteItem");
-    props.gamesTable.grant(diaryTurn, "dynamodb:UpdateItem", "dynamodb:TransactWriteItems");
+    props.gamesTable.grant(
+      diaryTurn,
+      "dynamodb:UpdateItem",
+      "dynamodb:PutItem",
+      "dynamodb:TransactWriteItems",
+    );
     diaryTurn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ["bedrock-agentcore:InvokeAgentRuntime"],
