@@ -75,6 +75,11 @@ def _describe_line(frame: dict[str, Any]) -> str:
             f"-- GAME END ({payload_map.get('reason', '')}): "
             f"winner(s) {', '.join(payload_map.get('winners', []))}"
         )
+    if frame_type == "BUDGET_STOPPED":
+        return (
+            f"-- BUDGET STOPPED (${payload_map.get('totalSpendUsd', '')} of "
+            f"${payload_map.get('maxSpendUsd', '')})"
+        )
     return f"  [{frame_type}] {payload_map}"
 
 

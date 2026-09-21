@@ -234,6 +234,11 @@ def build_report(frames: Sequence[Mapping[str, Any]]) -> str:
                 f"-- GAME END ({payload.get('reason', '')}): winner(s) "
                 f"{', '.join(payload.get('winners', []))} -- final standings: {standings_text}"
             )
+        elif frame_type == "BUDGET_STOPPED":
+            lines.append(
+                f"-- BUDGET STOPPED (${payload.get('totalSpendUsd', '')} of "
+                f"${payload.get('maxSpendUsd', '')})"
+            )
     return "\n".join(lines)
 
 

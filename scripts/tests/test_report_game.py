@@ -121,6 +121,20 @@ def test_build_report_renders_elimination_and_game_end() -> None:
     )
 
 
+def test_build_report_renders_budget_stop() -> None:
+    report = build_report(
+        [
+            _INITIAL_BOARD,
+            {
+                "type": "BUDGET_STOPPED",
+                "payload": {"totalSpendUsd": 0.11, "maxSpendUsd": 0.1},
+            },
+        ]
+    )
+
+    assert "-- BUDGET STOPPED ($0.11 of $0.1)" in report
+
+
 def test_build_report_summarizes_successful_move_and_bounce() -> None:
     resolved_board = {
         "type": "BOARD_STATE",

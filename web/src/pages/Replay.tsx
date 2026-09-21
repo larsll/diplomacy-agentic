@@ -1203,6 +1203,12 @@ function FrameLine({ frame }: { frame: Frame }) {
       );
     case "ABORTED":
       return <Alert type="warning">Aborted — {str(payload, "reason")}</Alert>;
+    case "BUDGET_STOPPED":
+      return (
+        <Alert type="warning">
+          Budget reached (${str(payload, "totalSpendUsd")} of ${str(payload, "maxSpendUsd")})
+        </Alert>
+      );
     case "BOARD_STATE":
       return (
         <Box>
