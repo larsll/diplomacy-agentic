@@ -77,6 +77,21 @@ export class OrchestrationStack extends StageStack {
     });
     props.framesTable.grant(frameWriter, "dynamodb:BatchWriteItem");
     props.gamesTable.grant(frameWriter, "dynamodb:UpdateItem");
+    const budgetStop = new lambda.Function(this, "BudgetStop", {
+      runtime: lambda.Runtime.PYTHON_3_14,
+      handler: "orchestration.budget_stop.lambda_handler",
+      timeout: Duration.seconds(30),
+      code: repoCode,
+      environment: {
+        FRAMES_TABLE_NAME: props.framesTable.tableName,
+        GAMES_TABLE_NAME: props.gamesTable.tableName,
+      },
+      logGroup: new logs.LogGroup(this, "BudgetStopLogs", {
+        retention: logs.RetentionDays.ONE_WEEK,
+      }),
+    });
+    props.framesTable.grant(budgetStop, "dynamodb:BatchWriteItem");
+    props.gamesTable.grant(budgetStop, "dynamodb:GetItem", "dynamodb:UpdateItem");
     const negotiationTurn = new lambda.Function(this, "NegotiationTurn", {
       runtime: lambda.Runtime.PYTHON_3_14,
       handler: "agents.harness_bridge.negotiation_turn_handler",
@@ -711,7 +726,6 @@ export class OrchestrationStack extends StageStack {
     buildsDiaryPhase.itemProcessor(invokeBuildsDiaryTurn);
 
     // --- Season loop: retreats, then winter builds, then diary + win-condition check ---
-    const checkNeedsAdjustments = new sfn.Choice(this, "CheckNeedsAdjustments");
 
     const selectRetreatRuntimes = new sfnTasks.LambdaInvoke(this, "SelectRetreatRuntimes", {
       lambdaFunction: props.engineFunction,
@@ -831,11 +845,6 @@ export class OrchestrationStack extends StageStack {
       .next(diaryPhase);
     // DiaryPhase now fires unconditionally after movement (and any retreats) resolve, before
     // Winter Adjustments would otherwise overwrite $.gameState.orderOutcomes out from under it.
-    const checkNeedsRetreats = new sfn.Choice(this, "CheckNeedsRetreats")
-      .when(sfn.Condition.stringMatches("$.gameState.phase", "*-RETREAT"), selectRetreatRuntimes)
-      .otherwise(diaryPhase);
-    diaryPhase.next(checkNeedsAdjustments);
-
     const selectAdjustmentRuntimes = new sfnTasks.LambdaInvoke(this, "SelectAdjustmentRuntimes", {
       lambdaFunction: props.engineFunction,
       payload: sfn.TaskInput.fromObject({
@@ -985,15 +994,6 @@ export class OrchestrationStack extends StageStack {
       .next(adjudicateAdjustments)
       .next(writeAdjustmentsResolutionFrames)
       .next(selectActivePowers);
-    // No adjustments this season - the movement DiaryPhase above already recapped it, and only
-    // a Winter Adjustments turn needs the win-condition/turn-counter check.
-    checkNeedsAdjustments
-      .when(
-        sfn.Condition.stringMatches("$.gameState.phase", "*-WINTER-ADJUSTMENT"),
-        selectAdjustmentRuntimes,
-      )
-      .otherwise(markSeasonNarrator);
-
     // A power's supply-center count can only reach 18 while it still has a Runtime entry
     // (eliminated powers were already dropped from $.runtimes by SelectActivePowers above).
     const soloVictory = sfn.Condition.or(
@@ -1052,11 +1052,39 @@ export class OrchestrationStack extends StageStack {
       .when(lastPowerStanding, markLastPowerStanding)
       .when(turnLimitReached, markTurnLimit)
       .otherwise(incrementTurn);
+    const checkSpend = new sfnTasks.LambdaInvoke(this, "CheckSpend", {
+      lambdaFunction: budgetStop,
+      payload: sfn.TaskInput.fromObject({
+        "gameId.$": "$.gameId",
+        "phase.$": "$.gameState.phase",
+        "timestamp.$": "$$.State.EnteredTime",
+      }),
+      payloadResponseOnly: true,
+      resultPath: "$.spendCheck",
+    });
+    const budgetStopped = new sfn.Succeed(this, "BudgetStopped");
+    const continueAfterSpendCheck = new sfn.Choice(this, "ContinueAfterSpendCheck")
+      .when(sfn.Condition.booleanEquals("$.spendCheck.budgetStopped", true), budgetStopped)
+      .when(
+        sfn.Condition.stringMatches("$.gameState.phase", "*-WINTER-ADJUSTMENT"),
+        checkWinCondition,
+      )
+      .otherwise(markSeasonNarrator);
+    checkSpend.next(continueAfterSpendCheck);
+    const checkNeedsAdjustments = new sfn.Choice(this, "CheckNeedsAdjustments")
+      .when(
+        sfn.Condition.stringMatches("$.gameState.phase", "*-WINTER-ADJUSTMENT"),
+        selectAdjustmentRuntimes,
+      )
+      .otherwise(checkSpend);
+    const checkNeedsRetreats = new sfn.Choice(this, "CheckNeedsRetreats")
+      .when(sfn.Condition.stringMatches("$.gameState.phase", "*-RETREAT"), selectRetreatRuntimes)
+      .otherwise(diaryPhase);
+    diaryPhase.next(checkNeedsAdjustments);
     // Only Winter Adjustments (year-end) reaches BuildsDiaryPhase, so only that path checks win
-    // conditions and advances the turn counter; the non-adjustment path already went straight
-    // from CheckNeedsAdjustments to markSeasonNarrator above. Both boundaries fire the season
-    // narrator (recapping the season that just ended) right before negotiation begins.
-    updateActiveRuntimes.next(buildsDiaryPhase).next(checkWinCondition);
+    // conditions and advances the turn counter. Both paths check spend after their turn completes,
+    // then fire the season narrator (recapping the season that just ended) before negotiation.
+    updateActiveRuntimes.next(buildsDiaryPhase).next(checkSpend);
     markSeasonNarrator.next(invokeNarratorTurn);
 
     // The narrator no longer fires after movement. It now fires once per season, right before

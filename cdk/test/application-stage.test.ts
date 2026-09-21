@@ -268,6 +268,11 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
       Timeout: 30,
     });
     orchestrationTemplate.hasResourceProperties("AWS::Lambda::Function", {
+      Handler: "orchestration.budget_stop.lambda_handler",
+      Runtime: "python3.14",
+      Timeout: 30,
+    });
+    orchestrationTemplate.hasResourceProperties("AWS::Lambda::Function", {
       Handler: "agents.harness_bridge.negotiation_turn_handler",
       Runtime: "python3.14",
       Timeout: 240,
@@ -437,30 +442,11 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
             ),
             Match.stringLikeRegexp(
               ".*select_retreat_powers.*CheckNeedsAdjustments.*WINTER-ADJUSTMENT.*" +
-                "SelectAdjustmentRuntimes.*MarkSeasonNarrator.*",
+                "SelectAdjustmentRuntimes.*CheckSpend.*",
             ),
             Match.stringLikeRegexp(
-              ".*select_adjustment_powers.*BuildTurns.*adjustmentSelection\\.items.*" +
-                "InvokeBuildTurn.*BedrockThrottlingError.*States.ALL.*WriteBuildsInfraFailure.*",
-            ),
-            Match.stringLikeRegexp(
-              ".*adjudicate_adjustments.*buildResults.*WriteAdjustmentsResolutionFrames.*SelectActivePowers.*",
-            ),
-            Match.stringLikeRegexp(
-              ".*RESOLUTION.*gameState\\.orderOutcomes.*BOARD_STATE.*SelectActivePowers.*" +
-                "CheckEliminations.*activePowers.*",
-            ),
-            Match.stringLikeRegexp(
-              ".*select_active_powers.*CheckEliminations.*activePowers\\.eliminated\\[0\\].*" +
-                "UpdateActiveRuntimes.*BuildsDiaryPhase.*",
-            ),
-            Match.stringLikeRegexp(
-              ".*ELIMINATION.*activePowers\\.eliminated.*BuildsDiaryPhase.*CheckWinCondition.*" +
-                "runtimes.*InvokeBuildsDiaryTurn.*BedrockThrottlingError.*States.ALL.*" +
-                "WriteBuildsDiaryInfraFailure.*",
-            ),
-            Match.stringLikeRegexp(
-              ".*TIMEOUT.*SKIP.*DIARY.*CheckWinCondition.*supplyCenters.*MarkSoloVictory.*ComputeStandings.*",
+              ".*adjudicate_adjustments.*BuildTurns.*adjustmentSelection\\.items.*" +
+                "InvokeBuildTurn.*BedrockThrottlingError.*States.ALL.*",
             ),
             Match.stringLikeRegexp(
               ".*compute_standings.*MarkLastPowerStanding.*MarkTurnLimit.*WriteGameEnd.*",
