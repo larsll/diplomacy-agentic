@@ -10,6 +10,7 @@ from pydip.turn.resolve import _init_resolution, _resolve, compute_retreats
 
 from ._shared import _normalize_orders_by_power, _per_order_result
 from ._types import _POWER_FROM_PYDIP, IllegalOrderError
+from .classification import classify_order
 from .commands import _build_command
 from .serialization import (
     _phase_after_movement,
@@ -59,8 +60,10 @@ def validate_orders_partial(
 ) -> list[dict[str, Any]]:
     """Validate movement orders one at a time, returning a per-order outcome.
 
-    Returns a list (same order as input) of ``{"order": ..., "error": <str | None>}``;
-    ``error`` is ``None`` for a legal, non-duplicate order. Duplicate-unit policy is
+    Returns a list (same order as input) of ``{"order": ..., "error": <str | None>,
+    "classification": <OFFENSIVE | DEFENSIVE | UNKNOWN>}``; ``error`` is ``None`` for a
+    legal, non-duplicate order. ``classification`` records the order's intent per ADR 0010
+    (a function of the order's shape, not its legality). Duplicate-unit policy is
     keep-first-drop-second: the first order for a unit is legal, any later order for the
     same unit is rejected with a "Multiple orders submitted" error.
     """
@@ -79,7 +82,9 @@ def validate_orders_partial(
             seen_units.add(command.unit)
             return command
 
-        results.append(_per_order_result(order, check))
+        result = _per_order_result(order, check)
+        result["classification"] = classify_order(order)
+        results.append(result)
     return results
 
 
@@ -213,14 +218,20 @@ def _movement_order_outcomes(
     prev_units = {(u["power"], u["type"], u["location"]) for u in state["units"]}
     new_unit_keys = {(u["power"], u["type"], u["location"]) for u in new_units}
     dislodged_by_key = {(d["power"], d["location"]): d for d in dislodged}
-    return [
-        {
-            **order,
-            "power": power,
-            "result": _order_outcome_text(
-                power, order, prev_units, new_unit_keys, dislodged_by_key, resolutions
-            ),
-        }
-        for power, orders in orders_by_power.items()
-        for order in orders
-    ]
+    outcomes: list[dict[str, Any]] = []
+    for power, orders in orders_by_power.items():
+        for order in orders:
+            outcomes.append(
+                {
+                    **order,
+                    "power": power,
+                    "result": _order_outcome_text(
+                        power, order, prev_units, new_unit_keys, dislodged_by_key, resolutions
+                    ),
+                    # Intent (ADR 0010): a pure function of the order's shape, independent of the
+                    # outcome stamped above. Lets stats separate "defensive orders that landed"
+                    # from "offensive ones that bounced" without re-deriving intent.
+                    "classification": classify_order(order),
+                }
+            )
+    return outcomes

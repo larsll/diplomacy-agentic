@@ -15,6 +15,7 @@ from .adjustments import (
     validate_adjustment_orders,
     validate_adjustment_orders_partial,
 )
+from .classification import DEFENSIVE, OFFENSIVE, UNKNOWN, classify_order
 from .movement import (
     adjudicate_movement,
     validate_order,
@@ -47,6 +48,10 @@ __all__ = [
     "validate_retreat_orders_partial",
     "validate_adjustment_orders",
     "validate_adjustment_orders_partial",
+    "classify_order",
+    "OFFENSIVE",
+    "DEFENSIVE",
+    "UNKNOWN",
     "adjudicate_movement",
     "adjudicate_retreats",
     "adjudicate_adjustments",
