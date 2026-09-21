@@ -1076,9 +1076,17 @@ function formatOrder(order: {
   location: string;
   destination?: string;
   unitType?: string;
+  source?: string;
 }): string {
   if (order.type === "BUILD") {
     return `BUILD ${order.unitType ?? "UNIT"} ${order.location}`;
+  }
+  // SUPPORT always names the supported unit's territory (`source`) so it's unambiguous
+  // whether this is a defensive hold-support or an offensive move-support, and of whom.
+  if (order.type === "SUPPORT" && order.source) {
+    return order.source === order.destination
+      ? `${order.location} SUPPORT HOLD ${order.source}`
+      : `${order.location} SUPPORT ${order.source} -> ${order.destination}`;
   }
   if (order.destination) {
     return `${order.type} ${order.location} -> ${order.destination}`;
@@ -1097,6 +1105,7 @@ function FrameLine({ frame }: { frame: Frame }) {
             location: string;
             destination?: string;
             unitType?: string;
+            source?: string;
           }[]) ?? [];
         const rejected =
           (payload.rejected as {
@@ -1105,6 +1114,7 @@ function FrameLine({ frame }: { frame: Frame }) {
               location: string;
               destination?: string;
               unitType?: string;
+              source?: string;
             };
             reason: string;
           }[]) ?? [];
@@ -1156,6 +1166,7 @@ function FrameLine({ frame }: { frame: Frame }) {
           location: string;
           destination?: string;
           unitType?: string;
+          source?: string;
         }[]) ?? [];
       return (
         <Box>
@@ -1205,6 +1216,7 @@ function FrameLine({ frame }: { frame: Frame }) {
           location: string;
           destination?: string;
           unitType?: string;
+          source?: string;
           power: string;
           result: string;
         }[]) ?? [];
