@@ -1,29 +1,24 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { CfnResource, Stack } from "aws-cdk-lib";
+import { DockerImageAsset, Platform } from "aws-cdk-lib/aws-ecr-assets";
 import * as iam from "aws-cdk-lib/aws-iam";
 import { Construct } from "constructs";
 
 import { StageStack, StageStackProps } from "./stage-stack";
 
 const POWERS = ["AUSTRIA", "ENGLAND", "FRANCE", "GERMANY", "ITALY", "RUSSIA", "TURKEY"];
+const POWER_TOOLS = "submit_orders,send_messages,end_negotiation,diary_entry";
+const NARRATOR_MODEL_ID = "openai.gpt-oss-120b";
 
 export interface AgentStackProps extends StageStackProps {
   readonly bundlePythonDependencies?: boolean;
-  // Overridable so CDK tests can point at a fixture instead of the real deployment config.
   readonly gameConfigPath?: string;
-}
-
-interface HarnessAction {
-  readonly description: string;
-  readonly inputSchema: Record<string, unknown>;
-  readonly name: string;
 }
 
 interface DeploymentPowerConfig {
   readonly modelId: string;
-  readonly provider: string;
 }
 
 interface DeploymentGameConfig {
@@ -31,19 +26,14 @@ interface DeploymentGameConfig {
 }
 
 interface ModelCatalogEntry {
-  readonly modelId: string;
-  readonly apiFormat?: string;
   readonly additionalParams?: Record<string, unknown>;
+  readonly apiFormat?: string;
+  readonly modelId: string;
 }
 
-// Fixed, cheap non-Anthropic model for the narrator role; not part of the per-game model
-// comparison. Already in the model catalog and proven with the Harness as a power model.
-const NARRATOR_MODEL_ID = "openai.gpt-oss-120b";
-
 export class AgentStack extends StageStack {
-  public readonly harnessArns: Record<string, string> = {};
-  public readonly harnessModelIds: Record<string, string> = {};
-  public readonly narratorHarnessArn: string;
+  public readonly runtimeArns: Record<string, string> = {};
+  public readonly narratorRuntimeArn: string;
 
   public constructor(scope: Construct, id: string, props: AgentStackProps) {
     super(scope, id, props);
@@ -58,67 +48,31 @@ export class AgentStack extends StageStack {
       readFileSync(`${__dirname}/../../lib/config/model-catalog.json`, "utf8"),
     ) as ModelCatalogEntry[];
     const modelCatalogById = new Map(modelCatalog.map((entry) => [entry.modelId, entry]));
-    // Mirrors agents/harness_bridge.py's per-call model override: non-Anthropic models (e.g.
-    // NVIDIA Nemotron) need apiFormat/additionalParams set explicitly, looked up from the same
-    // catalog so the baked-in Harness default doesn't drift from what's used at runtime.
-    const bedrockModelConfig = (modelId: string): Record<string, unknown> => {
-      const catalogEntry = modelCatalogById.get(modelId);
-      const config: Record<string, unknown> = { ModelId: modelId };
-      if (catalogEntry?.apiFormat) {
-        config.ApiFormat = catalogEntry.apiFormat;
-      }
-      // The catalog stores the exact object that belongs at bedrockModelConfig.additionalParams,
-      // already shaped per model's apiFormat; forward it with no re-wrapping (mirrors
-      // harness_bridge.py's _invoke_once).
-      if (catalogEntry?.additionalParams && Object.keys(catalogEntry.additionalParams).length > 0) {
-        config.AdditionalParams = catalogEntry.additionalParams;
-      }
-      return config;
-    };
-    const rulesLayer = readFileSync(
-      `${__dirname}/../../lib/agents/prompts/rules_layer.md`,
-      "utf8",
-    ).trim();
-    const personaTemplate = readFileSync(
-      `${__dirname}/../../lib/agents/prompts/persona_template.md`,
-      "utf8",
-    ).trim();
-    // Single source of truth for adjacency is the vendored pydip map; render it here so the
-    // Harness's baked-in system prompt never drifts from engine/map_render.py's own tests.
-    // Falls back to the PATH python3 (e.g. in CI, which installs deps into the system interpreter
-    // rather than a project-local .venv) when no .venv exists.
-    const venvPython = `${__dirname}/../../.venv/bin/python`;
-    const pythonExecutable = existsSync(venvPython) ? venvPython : "python3";
-    const mapAdjacency = execFileSync(
-      pythonExecutable,
-      ["-c", "from engine.map_render import render_static_map; print(render_static_map())"],
-      { cwd: `${__dirname}/../..`, encoding: "utf8" },
-    ).trim();
-    const actions = JSON.parse(
-      readFileSync(`${__dirname}/../../lib/agents/schema/actions.json`, "utf8"),
-    ) as HarnessAction[];
-    // AgentCore resource names are alphanumeric-only, so hyphens in the namespace are stripped;
-    // each hyphen-separated segment is capitalized instead (e.g. "pr-12" -> "Pr12").
     const stageLabel = props.namespace
       .split("-")
       .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
       .join("");
-    // Context override for testing a model without editing default-game-config.json, e.g.:
-    //   cdk deploy dev/Agent -c agentModelId=eu.google.gemma-4-26b-a4b-v1:0
-    //   cdk deploy dev/Agent -c agentModelId:FRANCE=eu.google.gemma-4-26b-a4b-v1:0
-    // Per-power keys take precedence over the blanket "agentModelId" key.
+    const memory = new CfnResource(this, "AgentMemory", {
+      type: "AWS::BedrockAgentCore::Memory",
+      properties: {
+        Name: `Diplomacy${stageLabel}Memory`,
+        Description: "Private per-power Diplomacy agent memory.",
+        EventExpiryDuration: 30,
+      },
+    });
+    const runtimeImage = new DockerImageAsset(this, "DiplomacyTurnRuntimeImage", {
+      directory: join(__dirname, "../.."),
+      file: "runtime/diplomacy_turn_agent/Dockerfile",
+      platform: Platform.LINUX_ARM64,
+    });
     const resolveModelId = (power: string, configuredModelId: string): string =>
       (this.node.tryGetContext(`agentModelId:${power}`) as string | undefined) ??
       (this.node.tryGetContext("agentModelId") as string | undefined) ??
       configuredModelId;
     const bedrockModelResources = (modelId: string): string[] => {
-      const foundationModelArn = (id: string, region: string): string =>
-        `arn:${Stack.of(this).partition}:bedrock:${region}::foundation-model/${id}`;
-      // Cross-region inference profile prefixes; each can route to any region within its
-      // geography (not just the stack's own region), so the underlying foundation-model
-      // grant must be wildcarded for all of them, not just "global.".
-      const crossRegionPrefixes = ["global.", "us.", "eu.", "apac."];
-      const prefix = crossRegionPrefixes.find((candidate) => modelId.startsWith(candidate));
+      const foundationModelArn = (model: string, region: string): string =>
+        `arn:${Stack.of(this).partition}:bedrock:${region}::foundation-model/${model}`;
+      const prefix = ["global.", "us.", "eu.", "apac."].find((item) => modelId.startsWith(item));
       if (!prefix) {
         return [foundationModelArn(modelId, Stack.of(this).region)];
       }
@@ -127,11 +81,13 @@ export class AgentStack extends StageStack {
         foundationModelArn(modelId.slice(prefix.length), "*"),
       ];
     };
-    // Models served over a non-Converse ApiFormat (e.g. NVIDIA Nemotron's chat_completions) are
-    // proxied through Bedrock's "Mantle" backend, which needs its own IAM grants distinct from
-    // bedrock:InvokeModel. CallWithBearerToken is only ever granted on "*" (Mantle rejects a
-    // scoped resource for it).
-    const grantMantleAccessIfNeeded = (role: iam.Role, modelId: string): void => {
+    const grantRuntimeModelAccess = (role: iam.Role, modelId: string): void => {
+      role.addToPolicy(
+        new iam.PolicyStatement({
+          actions: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+          resources: bedrockModelResources(modelId),
+        }),
+      );
       if (!modelCatalogById.get(modelId)?.apiFormat) {
         return;
       }
@@ -150,29 +106,13 @@ export class AgentStack extends StageStack {
         }),
       );
     };
-    const memory = new CfnResource(this, "AgentMemory", {
-      type: "AWS::BedrockAgentCore::Memory",
-      properties: {
-        Name: `Diplomacy${stageLabel}Memory`,
-        Description: "Private per-power Diplomacy agent memory.",
-        EventExpiryDuration: 30,
-      },
-    });
-    const harnessResources: CfnResource[] = [];
-    for (const power of POWERS) {
-      const powerConfig = deploymentConfig.powers[power];
-      const modelId = resolveModelId(power, powerConfig.modelId);
-      const harnessRole = new iam.Role(this, `${power}HarnessRole`, {
+    const createRuntimeRole = (resourceName: string, modelId: string): iam.Role => {
+      const role = new iam.Role(this, `${resourceName}RuntimeRole`, {
         assumedBy: new iam.ServicePrincipal("bedrock-agentcore.amazonaws.com"),
       });
-      harnessRole.addToPolicy(
-        new iam.PolicyStatement({
-          actions: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
-          resources: bedrockModelResources(modelId),
-        }),
-      );
-      grantMantleAccessIfNeeded(harnessRole, modelId);
-      harnessRole.addToPolicy(
+      runtimeImage.repository.grantPull(role);
+      grantRuntimeModelAccess(role, modelId);
+      role.addToPolicy(
         new iam.PolicyStatement({
           actions: [
             "bedrock-agentcore:ListEvents",
@@ -182,7 +122,7 @@ export class AgentStack extends StageStack {
           resources: [memory.getAtt("MemoryArn").toString()],
         }),
       );
-      harnessRole.addToPolicy(
+      role.addToPolicy(
         new iam.PolicyStatement({
           actions: [
             "logs:PutResourcePolicy",
@@ -195,7 +135,7 @@ export class AgentStack extends StageStack {
           resources: ["*"],
         }),
       );
-      harnessRole.addToPolicy(
+      role.addToPolicy(
         new iam.PolicyStatement({
           actions: [
             "xray:PutTraceSegments",
@@ -206,174 +146,52 @@ export class AgentStack extends StageStack {
           resources: ["*"],
         }),
       );
-      harnessRole.addToPolicy(
-        new iam.PolicyStatement({
-          actions: ["cloudwatch:PutMetricData"],
-          resources: ["*"],
-          conditions: {
-            StringEquals: {
-              "cloudwatch:namespace": "bedrock-agentcore",
-            },
-          },
-        }),
-      );
-      const harness = new CfnResource(this, `${power}Harness`, {
-        type: "AWS::BedrockAgentCore::Harness",
+      return role;
+    };
+    const createRuntime = (
+      resourceName: string,
+      role: iam.Role,
+      modelId: string,
+      toolNames: string,
+    ): CfnResource => {
+      const modelConfig = modelCatalogById.get(modelId);
+      const runtime = new CfnResource(this, `${resourceName}Runtime`, {
+        type: "AWS::BedrockAgentCore::Runtime",
         properties: {
-          HarnessName: `Diplomacy${stageLabel}${power}`,
-          ExecutionRoleArn: harnessRole.roleArn,
-          Model: {
-            BedrockModelConfig: bedrockModelConfig(modelId),
+          AgentRuntimeName: `Diplomacy${stageLabel}${resourceName}`,
+          AgentRuntimeArtifact: {
+            ContainerConfiguration: { ContainerUri: runtimeImage.imageUri },
           },
-          SystemPrompt: [
-            {
-              Text: `${rulesLayer}\n\n${personaTemplate.replace("{power}", power)}\n\nMap adjacency:\n${mapAdjacency}`,
-            },
-          ],
-          Memory: {
-            AgentCoreMemoryConfiguration: {
-              Arn: memory.getAtt("MemoryArn"),
-              MessagesCount: 20,
-            },
+          EnvironmentVariables: {
+            DIPLOMACY_MEMORY_ID: memory.ref,
+            DIPLOMACY_MODEL_ID: modelId,
+            DIPLOMACY_MODEL_API_FORMAT: modelConfig?.apiFormat ?? "converse_stream",
+            DIPLOMACY_MODEL_ADDITIONAL_PARAMS: JSON.stringify(modelConfig?.additionalParams ?? {}),
+            DIPLOMACY_ROLE: resourceName,
+            DIPLOMACY_TOOL_NAMES: toolNames,
           },
-          Truncation: {
-            Strategy: "summarization",
-            Config: {
-              Summarization: {
-                PreserveRecentMessages: 10,
-              },
-            },
-          },
-          Tools: actions.map((action) => ({
-            Type: "inline_function",
-            Name: action.name,
-            Config: {
-              InlineFunction: {
-                Description: action.description,
-                InputSchema: action.inputSchema,
-              },
-            },
-          })),
-          // ADR 0006: allowedTools in the static Harness definition is the sanctioned home for a
-          // tool allow-list. List each tool explicitly with the @*/ prefix (never bare names, and
-          // never pass allowedTools per-call in InvokeHarness — lib/agents/harness_bridge.py).
-          AllowedTools: [
-            "@*/submit_orders",
-            "@*/send_messages",
-            "@*/end_negotiation",
-            "@*/diary_entry",
-          ],
+          NetworkConfiguration: { NetworkMode: "PUBLIC" },
+          ProtocolConfiguration: "HTTP",
+          RoleArn: role.roleArn,
         },
       });
-      harness.addResourceDependency(memory);
-      this.harnessArns[power] = harness.getAtt("Arn").toString();
-      this.harnessModelIds[power] = modelId;
-      harnessResources.push(harness);
-    }
+      const defaultPolicy = role.node.findChild("DefaultPolicy").node.defaultChild as CfnResource;
+      runtime.addResourceDependency(defaultPolicy);
+      runtime.addResourceDependency(memory);
+      return runtime;
+    };
 
-    const narratorPrompt = readFileSync(
-      `${__dirname}/../../lib/agents/prompts/narrator_prompt.md`,
-      "utf8",
-    ).trim();
-    const narratorActions = JSON.parse(
-      readFileSync(`${__dirname}/../../lib/agents/schema/narrator_actions.json`, "utf8"),
-    ) as HarnessAction[];
-    const narratorRole = new iam.Role(this, "NarratorHarnessRole", {
-      assumedBy: new iam.ServicePrincipal("bedrock-agentcore.amazonaws.com"),
-    });
-    narratorRole.addToPolicy(
-      new iam.PolicyStatement({
-        actions: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
-        resources: bedrockModelResources(NARRATOR_MODEL_ID),
-      }),
+    for (const power of POWERS) {
+      const modelId = resolveModelId(power, deploymentConfig.powers[power].modelId);
+      const runtime = createRuntime(power, createRuntimeRole(power, modelId), modelId, POWER_TOOLS);
+      this.runtimeArns[power] = runtime.getAtt("AgentRuntimeArn").toString();
+    }
+    const narratorRuntime = createRuntime(
+      "NARRATOR",
+      createRuntimeRole("Narrator", NARRATOR_MODEL_ID),
+      NARRATOR_MODEL_ID,
+      "narrate",
     );
-    grantMantleAccessIfNeeded(narratorRole, NARRATOR_MODEL_ID);
-    narratorRole.addToPolicy(
-      new iam.PolicyStatement({
-        actions: [
-          "bedrock-agentcore:ListEvents",
-          "bedrock-agentcore:GetEvent",
-          "bedrock-agentcore:CreateEvent",
-        ],
-        resources: [memory.getAtt("MemoryArn").toString()],
-      }),
-    );
-    narratorRole.addToPolicy(
-      new iam.PolicyStatement({
-        actions: [
-          "logs:PutResourcePolicy",
-          "logs:CreateLogGroup",
-          "logs:CreateLogStream",
-          "logs:DescribeLogGroups",
-          "logs:DescribeLogStreams",
-          "logs:PutLogEvents",
-        ],
-        resources: ["*"],
-      }),
-    );
-    narratorRole.addToPolicy(
-      new iam.PolicyStatement({
-        actions: [
-          "xray:PutTraceSegments",
-          "xray:PutTelemetryRecords",
-          "xray:GetSamplingRules",
-          "xray:GetSamplingTargets",
-        ],
-        resources: ["*"],
-      }),
-    );
-    narratorRole.addToPolicy(
-      new iam.PolicyStatement({
-        actions: ["cloudwatch:PutMetricData"],
-        resources: ["*"],
-        conditions: {
-          StringEquals: {
-            "cloudwatch:namespace": "bedrock-agentcore",
-          },
-        },
-      }),
-    );
-    const narratorHarness = new CfnResource(this, "NarratorHarness", {
-      type: "AWS::BedrockAgentCore::Harness",
-      properties: {
-        HarnessName: `Diplomacy${stageLabel}NARRATOR`,
-        ExecutionRoleArn: narratorRole.roleArn,
-        Model: {
-          BedrockModelConfig: bedrockModelConfig(NARRATOR_MODEL_ID),
-        },
-        SystemPrompt: [{ Text: narratorPrompt }],
-        Memory: {
-          AgentCoreMemoryConfiguration: {
-            Arn: memory.getAtt("MemoryArn"),
-            MessagesCount: 20,
-          },
-        },
-        Truncation: {
-          Strategy: "summarization",
-          Config: {
-            Summarization: {
-              PreserveRecentMessages: 20,
-            },
-          },
-        },
-        Tools: narratorActions.map((action) => ({
-          Type: "inline_function",
-          Name: action.name,
-          Config: {
-            InlineFunction: {
-              Description: action.description,
-              InputSchema: action.inputSchema,
-            },
-          },
-        })),
-        // ADR 0006: the static allowedTools list is the sanctioned home for a tool allow-list.
-        // List each tool explicitly with the @*/ prefix (never bare names, and never per-call in
-        // InvokeHarness — lib/agents/harness_bridge.py).
-        AllowedTools: ["@*/narrate"],
-      },
-    });
-    narratorHarness.addResourceDependency(memory);
-    this.narratorHarnessArn = narratorHarness.getAtt("Arn").toString();
-    harnessResources.push(narratorHarness);
+    this.narratorRuntimeArn = narratorRuntime.getAtt("AgentRuntimeArn").toString();
   }
 }

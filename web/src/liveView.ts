@@ -14,6 +14,146 @@ import type { Frame } from "./api";
 import { isBoardPayload } from "./components/replayMapSvg";
 import type { BoardPayload } from "./components/replayMapSvg";
 
+export interface TokenUsageTotals {
+  modelCallCount: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadInputTokens: number;
+  cacheWriteInputTokens: number;
+}
+
+export interface TokenUsageRow {
+  actor: string;
+  thisTurn: TokenUsageTotals;
+  accumulated: TokenUsageTotals;
+}
+
+export interface TokenUsagePricing {
+  inputPricePer1k: number;
+  outputPricePer1k: number;
+  cacheReadPricePer1k?: number;
+  cacheWritePricePer1k?: number;
+}
+
+const EMPTY_TOKEN_USAGE: TokenUsageTotals = {
+  modelCallCount: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheReadInputTokens: 0,
+  cacheWriteInputTokens: 0,
+};
+
+function tokenUsage(payload: unknown): TokenUsageTotals | null {
+  if (!payload || typeof payload !== "object") return null;
+  const value = (payload as Record<string, unknown>).tokenUsage;
+  if (!value || typeof value !== "object") return null;
+  const usage = value as Record<string, unknown>;
+  const fields = [
+    "inputTokens",
+    "outputTokens",
+    "cacheReadInputTokens",
+    "cacheWriteInputTokens",
+  ] as const;
+  if (!fields.every((field) => typeof usage[field] === "number")) return null;
+  return {
+    modelCallCount: typeof usage.modelCallCount === "number" ? usage.modelCallCount : 0,
+    inputTokens: usage.inputTokens as number,
+    outputTokens: usage.outputTokens as number,
+    cacheReadInputTokens: usage.cacheReadInputTokens as number,
+    cacheWriteInputTokens: usage.cacheWriteInputTokens as number,
+  };
+}
+
+function addTokenUsage(total: TokenUsageTotals, usage: TokenUsageTotals): TokenUsageTotals {
+  return {
+    modelCallCount: total.modelCallCount + usage.modelCallCount,
+    inputTokens: total.inputTokens + usage.inputTokens,
+    outputTokens: total.outputTokens + usage.outputTokens,
+    cacheReadInputTokens: total.cacheReadInputTokens + usage.cacheReadInputTokens,
+    cacheWriteInputTokens: total.cacheWriteInputTokens + usage.cacheWriteInputTokens,
+  };
+}
+
+/** Match backend spend accounting: cache usage is a subset of input tokens. */
+export function calculateTokenUsageCost(
+  usage: TokenUsageTotals,
+  pricing: TokenUsagePricing,
+): number {
+  const cacheReadPrice = pricing.cacheReadPricePer1k ?? pricing.inputPricePer1k;
+  const cacheWritePrice = pricing.cacheWritePricePer1k ?? pricing.inputPricePer1k;
+  const uncachedInputTokens = Math.max(
+    0,
+    usage.inputTokens - usage.cacheReadInputTokens - usage.cacheWriteInputTokens,
+  );
+  return (
+    uncachedInputTokens * pricing.inputPricePer1k +
+    usage.outputTokens * pricing.outputPricePer1k +
+    usage.cacheReadInputTokens * cacheReadPrice +
+    usage.cacheWriteInputTokens * cacheWritePrice
+  ) / 1_000;
+}
+
+function tokenUsageActor(frame: Frame, payload: Record<string, unknown>): string {
+  if (frame.type === "NARRATION") return "NARRATOR";
+  if (frame.type === "MESSAGE") return String(payload.from ?? "NARRATOR");
+  return typeof payload.power === "string" ? payload.power : "NARRATOR";
+}
+
+/** Aggregate token telemetry once per logical turn, with per-actor turn and cumulative totals. */
+export function aggregateTokenUsage(
+  frames: Frame[],
+  selectedPhase: string,
+  powers: string[],
+): TokenUsageRow[] {
+  const usageByTurn = new Map<
+    string,
+    { phase: string; actor: string; usage: TokenUsageTotals }
+  >();
+  for (const frame of frames) {
+    const usage = tokenUsage(frame.payload);
+    if (!usage) continue;
+    const payload = frame.payload as Record<string, unknown>;
+    const turnId =
+      frame.type === "MESSAGE"
+        ? `${frame.phase}:NEGOTIATION:${payload.from}:${payload.round}`
+        : frame.type === "NEGOTIATION_READY"
+          ? `${frame.phase}:NEGOTIATION_READY:${payload.power}`
+          : frame.sequence;
+    usageByTurn.set(turnId, {
+      phase: frame.phase,
+      actor: tokenUsageActor(frame, payload),
+      usage,
+    });
+  }
+
+  const rows = new Map<string, TokenUsageRow>(
+    [...powers, "NARRATOR", "TOTAL"].map((actor) => [
+      actor,
+      { actor, thisTurn: EMPTY_TOKEN_USAGE, accumulated: EMPTY_TOKEN_USAGE },
+    ]),
+  );
+  for (const { phase, actor, usage } of usageByTurn.values()) {
+    const row = rows.get(actor) ?? {
+      actor,
+      thisTurn: EMPTY_TOKEN_USAGE,
+      accumulated: EMPTY_TOKEN_USAGE,
+    };
+    row.accumulated = addTokenUsage(row.accumulated, usage);
+    if (phase === selectedPhase) row.thisTurn = addTokenUsage(row.thisTurn, usage);
+    rows.set(actor, row);
+  }
+  const actorRows = [...rows.values()].filter((row) => row.actor !== "TOTAL");
+  const total = actorRows.reduce<TokenUsageRow>(
+    (totalRow, row) => ({
+      actor: "TOTAL",
+      thisTurn: addTokenUsage(totalRow.thisTurn, row.thisTurn),
+      accumulated: addTokenUsage(totalRow.accumulated, row.accumulated),
+    }),
+    { actor: "TOTAL", thisTurn: EMPTY_TOKEN_USAGE, accumulated: EMPTY_TOKEN_USAGE },
+  );
+  return [...actorRows, total];
+}
+
 // ---------------------------------------------------------------------------
 // Phase model
 // ---------------------------------------------------------------------------

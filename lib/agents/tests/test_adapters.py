@@ -18,6 +18,7 @@ from agents.harness_bridge import (
     retreats_turn_handler,
 )
 from agents.harness_bridge import lambda_handler as harness_lambda_handler
+from agents.runtime_bridge.client import RuntimeInvocation, RuntimeModelInvocation
 
 
 @pytest.fixture(autouse=True)
@@ -84,6 +85,39 @@ def test_harness_bridge_uses_private_actor_and_session_identity(
     assert "GERMANY -> PUBLIC: Germany seeks peace." in prompt
     assert "Call end_negotiation once you have nothing more to say" in prompt
     assert "model" not in harness_client.invoke_harness.call_args.kwargs
+
+
+def test_harness_bridge_dispatches_runtime_arns_to_the_direct_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    invocation = RuntimeModelInvocation("call-1", "model-1", 100, 20, 30, 40, 1)
+    runtime_call = Mock(
+        return_value=RuntimeInvocation(
+            tool_calls=[{"id": "tool-1", "name": "submit_orders", "input": {"orders": []}}],
+            text_output="",
+            model_invocations=[invocation],
+        )
+    )
+    account_invocations = Mock(return_value=[])
+    monkeypatch.setattr("agents.harness_bridge.client.invoke_runtime_once", runtime_call)
+    monkeypatch.setattr(
+        "agents.runtime_bridge.usage.account_invocation_costs", account_invocations
+    )
+
+    response = harness_lambda_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:runtime/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "phase": "orders",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+        },
+        None,
+    )
+
+    assert response["submitOrders"]["name"] == "submit_orders"
+    assert runtime_call.call_args.kwargs["runtime_arn"].endswith("runtime/france")
+    account_invocations.assert_called_once_with("game-123", [invocation])
 
 
 def test_harness_bridge_passes_thinking_config_when_model_id_given(
@@ -776,6 +810,67 @@ def test_orders_turn_handler_writes_order_submitted_frame_on_success(
     assert result == {"power": "FRANCE", "orders": [{"type": "HOLD", "location": "PAR"}]}
     frames = write_frames_mock.call_args.args[1]
     assert frames[0]["type"] == "ORDER_SUBMITTED"
+
+
+def test_orders_frame_aggregates_runtime_retry_token_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_call = Mock(
+        side_effect=[
+            RuntimeInvocation(
+                tool_calls=[{"id": "tool-1", "name": "end_negotiation", "input": {}}],
+                text_output="",
+                model_invocations=[
+                    RuntimeModelInvocation("call-1", "model-1", 100, 20, 30, 40, 1)
+                ],
+            ),
+            RuntimeInvocation(
+                tool_calls=[
+                    {
+                        "id": "tool-2",
+                        "name": "submit_orders",
+                        "input": {"orders": [{"type": "HOLD", "location": "PAR"}]},
+                    }
+                ],
+                text_output="",
+                model_invocations=[
+                    RuntimeModelInvocation("call-2", "model-1", 50, 10, 15, 5, 1)
+                ],
+            ),
+            RuntimeInvocation(
+                tool_calls=[],
+                text_output="Turn recorded.",
+                model_invocations=[
+                    RuntimeModelInvocation("call-3", "model-1", 10, 3, 2, 1, 1)
+                ],
+            ),
+        ]
+    )
+    monkeypatch.setattr("agents.harness_bridge.client.invoke_runtime_once", runtime_call)
+    monkeypatch.setattr("agents.harness_bridge.orders._validate_orders", Mock(return_value=None))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", write_frames_mock)
+
+    orders_turn_handler(
+        {
+            "runtimeArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:runtime/france",
+            "harnessArn": "unused",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"orderRetryLimit": 2, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    payload = write_frames_mock.call_args.args[1][0]["payload"]
+    assert payload["tokenUsage"] == {
+        "modelCallCount": 3,
+        "inputTokens": 160,
+        "outputTokens": 33,
+        "cacheReadInputTokens": 47,
+        "cacheWriteInputTokens": 46,
+    }
 
 
 def test_orders_turn_handler_recovers_move_destination_from_to_field(

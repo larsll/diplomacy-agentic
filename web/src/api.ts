@@ -27,6 +27,8 @@ export interface ModelCatalogEntry {
   displayName: string;
   inputPricePer1k: number;
   outputPricePer1k: number;
+  cacheReadPricePer1k?: number;
+  cacheWritePricePer1k?: number;
 }
 
 export interface GameSummary {
@@ -95,10 +97,21 @@ export interface GameConfigOverride {
   powers?: Record<string, Partial<PowerSelection>>;
 }
 
+function debugTraceHeader(): string {
+  const epochHex = Math.floor(Date.now() / 1000).toString(16).padStart(8, "0");
+  const identifier = crypto.randomUUID().replaceAll("-", "").slice(0, 24);
+  return `Root=1-${epochHex}-${identifier};Sampled=1`;
+}
+
 export function createGame(
-  override: GameConfigOverride
+  override: GameConfigOverride,
+  options: { debugTrace?: boolean } = {},
 ): Promise<{ gameId: string; status: string; costEstimateUsd: CostEstimate; warning?: string }> {
-  return request("/games", { method: "POST", body: JSON.stringify(override) });
+  return request("/games", {
+    method: "POST",
+    body: JSON.stringify(override),
+    headers: options.debugTrace ? { "x-amzn-trace-id": debugTraceHeader() } : undefined,
+  });
 }
 
 export function listGames(cursor?: string): Promise<{ games: GameSummary[]; nextCursor?: string }> {

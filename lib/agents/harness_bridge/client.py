@@ -15,6 +15,7 @@ from agents.adapter_types import (
     AgentTimeoutError,
     BedrockThrottlingError,
 )
+from agents.runtime_bridge.client import RuntimeModelInvocation, invoke_runtime_once
 
 from ._common import _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS, _log_event, _model_catalog_by_id
 
@@ -57,8 +58,39 @@ def _invoke_once(
     model_id: str | None,
     messages: list[dict[str, Any]],
     timeout_s: int = _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS,
+    model_invocations: list[RuntimeModelInvocation] | None = None,
 ) -> list[dict[str, Any]]:
     """Call invoke_harness once and return its tool calls, raising on infra/protocol failures."""
+    if ":runtime/" in harness_arn:
+        result = invoke_runtime_once(
+            runtime_arn=harness_arn,
+            game_id=game_id,
+            power=power,
+            stage="TURN",
+            logical_turn_id=f"{game_id}:{power}:runtime-call",
+            messages=messages,
+            timeout_s=timeout_s,
+        )
+        if result.model_invocations:
+            # Import locally to avoid a client <-> usage module import cycle.
+            from agents.runtime_bridge.usage import account_invocation_costs
+
+            assumptions = account_invocation_costs(game_id, result.model_invocations)
+            if assumptions:
+                _log_event(
+                    logging.WARNING,
+                    "Runtime usage cost assumptions applied",
+                    gameId=game_id,
+                    power=power,
+                    assumptions=assumptions,
+                )
+        if model_invocations is not None:
+            model_invocations.extend(result.model_invocations)
+        if not result.tool_calls:
+            raise AgentMalformedOutputError(
+                f"Runtime returned no tool use. Output was: {result.text_output or '(empty)'!r}"
+            )
+        return result.tool_calls
     invoke_kwargs: dict[str, Any] = {
         "harnessArn": harness_arn,
         "runtimeSessionId": _agentcore_session_id(game_id, power),

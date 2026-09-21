@@ -66,11 +66,14 @@ docker.login:						## Authenticate docker to AWS public ECR (pulls SAM/Lambda ba
 
 ##@ Build
 
-.PHONY: build build.cdk build.web web.env
+.PHONY: build build.cdk build.runtime build.web web.env
 build: build.cdk build.web				## Type-check the CDK app and build the web SPA
 
 build.cdk:						## Type-check the CDK app (tsc --noEmit)
 	cd cdk && npm run build
+
+build.runtime:					## Build the AgentCore Runtime image for linux/arm64
+	docker build --platform linux/arm64 --file runtime/diplomacy_turn_agent/Dockerfile --tag diplomacy-turn-runtime:local .
 
 build.web: web.env					## Build the web SPA for production
 	cd web && npm run build

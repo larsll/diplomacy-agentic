@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Frame } from "./api";
 import {
+  aggregateTokenUsage,
   buildSeasonSteps,
+  calculateTokenUsageCost,
   groupByPhase,
   latestBoard,
   latestNarration,
@@ -66,6 +68,160 @@ describe("parsePhase", () => {
     expect(parsePhase("not-a-phase")).toBeNull();
     expect(parsePhase("1901-NEUTRAL-MOVEMENT")).toBeNull();
     expect(parsePhase("")).toBeNull();
+  });
+});
+
+describe("aggregateTokenUsage", () => {
+  it("deduplicates negotiation messages into actor turn and accumulated totals", () => {
+    const usage = {
+      modelCallCount: 1,
+      inputTokens: 100,
+      outputTokens: 20,
+      cacheReadInputTokens: 50,
+      cacheWriteInputTokens: 5,
+    };
+    const result = aggregateTokenUsage([
+      frame({
+        sequence: "1",
+        phase: "1901-SPRING-MOVEMENT",
+        type: "MESSAGE",
+        payload: { from: "FRANCE", round: 1, tokenUsage: usage },
+      }),
+      frame({
+        sequence: "2",
+        phase: "1901-SPRING-MOVEMENT",
+        type: "MESSAGE",
+        payload: { from: "FRANCE", round: 1, tokenUsage: usage },
+      }),
+      frame({
+        sequence: "3",
+        phase: "1901-SPRING-MOVEMENT",
+        type: "ORDER_SUBMITTED",
+        payload: {
+          power: "FRANCE",
+          tokenUsage: {
+            modelCallCount: 1,
+            inputTokens: 40,
+            outputTokens: 10,
+            cacheReadInputTokens: 0,
+            cacheWriteInputTokens: 0,
+          },
+        },
+      }),
+    ], "1901-SPRING-MOVEMENT", ["FRANCE", "GERMANY"]);
+
+    expect(result).toEqual([
+      {
+        actor: "FRANCE",
+        thisTurn: {
+          modelCallCount: 2,
+          inputTokens: 140,
+          outputTokens: 30,
+          cacheReadInputTokens: 50,
+          cacheWriteInputTokens: 5,
+        },
+        accumulated: {
+          modelCallCount: 2,
+          inputTokens: 140,
+          outputTokens: 30,
+          cacheReadInputTokens: 50,
+          cacheWriteInputTokens: 5,
+        },
+      },
+      { actor: "GERMANY", thisTurn: { modelCallCount: 0, inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 }, accumulated: { modelCallCount: 0, inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 } },
+      { actor: "NARRATOR", thisTurn: { modelCallCount: 0, inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 }, accumulated: { modelCallCount: 0, inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 } },
+      {
+        actor: "TOTAL",
+        thisTurn: {
+          modelCallCount: 2,
+          inputTokens: 140,
+          outputTokens: 30,
+          cacheReadInputTokens: 50,
+          cacheWriteInputTokens: 5,
+        },
+        accumulated: {
+          modelCallCount: 2,
+          inputTokens: 140,
+          outputTokens: 30,
+          cacheReadInputTokens: 50,
+          cacheWriteInputTokens: 5,
+        },
+      },
+    ]);
+  });
+
+  it("keeps earlier narrator usage out of this-turn totals", () => {
+    const result = aggregateTokenUsage(
+      [
+        frame({
+          sequence: "1",
+          phase: "1901-SPRING-MOVEMENT",
+          type: "NARRATION",
+          payload: {
+            tokenUsage: {
+              modelCallCount: 1,
+              inputTokens: 20,
+              outputTokens: 5,
+              cacheReadInputTokens: 10,
+              cacheWriteInputTokens: 0,
+            },
+          },
+        }),
+        frame({
+          sequence: "2",
+          phase: "1901-FALL-MOVEMENT",
+          type: "ORDER_SUBMITTED",
+          payload: {
+            power: "FRANCE",
+            tokenUsage: {
+              modelCallCount: 1,
+              inputTokens: 30,
+              outputTokens: 6,
+              cacheReadInputTokens: 0,
+              cacheWriteInputTokens: 0,
+            },
+          },
+        }),
+      ],
+      "1901-FALL-MOVEMENT",
+      ["FRANCE"],
+    );
+
+    expect(result.find((row) => row.actor === "NARRATOR")).toEqual({
+      actor: "NARRATOR",
+      thisTurn: {
+        modelCallCount: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadInputTokens: 0,
+        cacheWriteInputTokens: 0,
+      },
+      accumulated: {
+        modelCallCount: 1,
+        inputTokens: 20,
+        outputTokens: 5,
+        cacheReadInputTokens: 10,
+        cacheWriteInputTokens: 0,
+      },
+    });
+    expect(result.find((row) => row.actor === "TOTAL")?.accumulated.inputTokens).toBe(50);
+  });
+});
+
+describe("calculateTokenUsageCost", () => {
+  it("prices only uncached input at the normal input rate", () => {
+    expect(
+      calculateTokenUsageCost(
+        {
+          modelCallCount: 1,
+          inputTokens: 1_000,
+          outputTokens: 500,
+          cacheReadInputTokens: 100,
+          cacheWriteInputTokens: 25,
+        },
+        { inputPricePer1k: 0.00105, outputPricePer1k: 0.0042 },
+      ),
+    ).toBeCloseTo(0.00315);
   });
 });
 

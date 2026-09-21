@@ -1,0 +1,250 @@
+"""Session-backed AgentCore Runtime entrypoint for Diplomacy turns."""
+
+import json
+import os
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+from bedrock_agentcore.runtime import BedrockAgentCoreApp
+from bedrock_agentcore.runtime.context import RequestContext
+from memory.session import get_memory_session_manager
+from model import load_model
+from protocol import RuntimeRequest, parse_request, response_json
+from strands import Agent, tool
+from strands.agent.conversation_manager.summarizing_conversation_manager import (
+    SummarizingConversationManager,
+)
+
+from engine.map_render import render_static_map
+
+app = BedrockAgentCoreApp()
+_BUNDLED_PROMPTS = Path(__file__).parent / "prompts"
+_PROMPTS = (
+    _BUNDLED_PROMPTS
+    if _BUNDLED_PROMPTS.exists()
+    else Path(__file__).parents[2] / "lib" / "agents" / "prompts"
+)
+_BUNDLED_SCHEMAS = Path(__file__).parent / "schemas"
+_SCHEMAS = (
+    _BUNDLED_SCHEMAS
+    if _BUNDLED_SCHEMAS.exists()
+    else Path(__file__).parents[2] / "lib" / "agents" / "schema"
+)
+_INLINE_FUNCTION_NAMES = {
+    "submit_orders",
+    "send_messages",
+    "end_negotiation",
+    "diary_entry",
+    "narrate",
+}
+
+
+def _tool_input_schema(schema_file: str, tool_name: str) -> dict[str, Any]:
+    definitions = json.loads((_SCHEMAS / schema_file).read_text(encoding="utf-8"))
+    definition = next(item for item in definitions if item["name"] == tool_name)
+    return {"json": definition["inputSchema"]}
+
+
+def _system_prompt() -> str:
+    role = os.environ["DIPLOMACY_ROLE"]
+    if role == "NARRATOR":
+        return (_PROMPTS / "narrator_prompt.md").read_text(encoding="utf-8").strip()
+    rules = (_PROMPTS / "rules_layer.md").read_text(encoding="utf-8").strip()
+    persona = (_PROMPTS / "persona_template.md").read_text(encoding="utf-8").strip()
+    return f"{rules}\n\n{persona.replace('{power}', role)}\n\nMap adjacency:\n{render_static_map()}"
+
+
+def _tool_names() -> set[str]:
+    return set(os.environ["DIPLOMACY_TOOL_NAMES"].split(","))
+
+
+def _inline_tools() -> list[Any]:
+    def inline_only() -> str:
+        raise RuntimeError("inline tools must be returned to the caller, not executed locally")
+
+    @tool(inputSchema=_tool_input_schema("actions.json", "submit_orders"))
+    def submit_orders(orders: list[dict[str, Any]]) -> str:
+        """Submit the power's orders for the current phase."""
+        return inline_only()
+
+    @tool(inputSchema=_tool_input_schema("actions.json", "send_messages"))
+    def send_messages(messages: list[dict[str, str]]) -> str:
+        """Send one or more private or public negotiation messages."""
+        return inline_only()
+
+    @tool(inputSchema=_tool_input_schema("actions.json", "end_negotiation"))
+    def end_negotiation() -> str:
+        """Signal that negotiation is complete for this round."""
+        return inline_only()
+
+    @tool(inputSchema=_tool_input_schema("actions.json", "diary_entry"))
+    def diary_entry(summary: str, plan: str) -> str:
+        """Record a private diary entry and plan."""
+        return inline_only()
+
+    @tool(inputSchema=_tool_input_schema("narrator_actions.json", "narrate"))
+    def narrate(
+        overview: str,
+        countries: list[dict[str, str]],
+        opportunities: list[str],
+        summary: str,
+    ) -> str:
+        """Write a season recap and updated running narrative."""
+        return inline_only()
+
+    all_tools = {
+        "submit_orders": submit_orders,
+        "send_messages": send_messages,
+        "end_negotiation": end_negotiation,
+        "diary_entry": diary_entry,
+        "narrate": narrate,
+    }
+    return [candidate for name, candidate in all_tools.items() if name in _tool_names()]
+
+
+def _has_inline_function_call(messages: Any) -> bool:
+    """Return True if messages contains an assistant toolUse for an inline function tool."""
+    if not isinstance(messages, list):
+        return False
+    for message in messages:
+        if message.get("role") == "assistant":
+            for block in message.get("content", []):
+                if (
+                    isinstance(block, dict)
+                    and block.get("toolUse", {}).get("name") in _INLINE_FUNCTION_NAMES
+                ):
+                    return True
+    return False
+
+
+def _inline_function_calls(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not _has_inline_function_call(messages):
+        return []
+    return [
+        {
+            "id": tool_use["toolUseId"],
+            "name": tool_use["name"],
+            "input": tool_use["input"],
+        }
+        for message in messages
+        if message.get("role") == "assistant"
+        for block in message.get("content", [])
+        if isinstance(block, dict)
+        and (tool_use := block.get("toolUse")) is not None
+        and tool_use.get("name") in _INLINE_FUNCTION_NAMES
+    ]
+
+
+def _make_conversation_manager() -> SummarizingConversationManager:
+    return SummarizingConversationManager(preserve_recent_messages=10)
+
+
+def agent_factory() -> Any:
+    cache: dict[str, Agent] = {}
+
+    def get_or_create_agent(session_id: str, actor_id: str) -> Agent:
+        key = f"{session_id}/{actor_id}"
+        if key not in cache:
+            cache[key] = Agent(
+                model=load_model(),
+                session_manager=get_memory_session_manager(session_id, actor_id),
+                conversation_manager=_make_conversation_manager(),
+                system_prompt=_system_prompt(),
+                tools=_inline_tools(),
+                checkpointing=True,
+            )
+        return cache[key]
+
+    return get_or_create_agent
+
+
+get_or_create_agent = agent_factory()
+
+
+def _tool_result_message(prompt: object) -> dict[str, Any] | None:
+    if not isinstance(prompt, list) or not prompt:
+        return None
+    message = prompt[-1]
+    if message.get("role") != "user":
+        return None
+    content = message.get("content")
+    if not isinstance(content, list) or not content:
+        return None
+    is_tool_result = all(
+        isinstance(block, dict) and "toolResult" in block for block in content
+    )
+    return message if is_tool_result else None
+
+
+def _usage_from_event(event: object, started_at: float) -> dict[str, Any] | None:
+    if not isinstance(event, dict):
+        return None
+    metadata = event.get("metadata")
+    if not isinstance(metadata, dict):
+        return None
+    usage = metadata.get("usage")
+    if not isinstance(usage, dict):
+        return None
+    fields = {
+        "inputTokens": usage.get("inputTokens", 0),
+        "outputTokens": usage.get("outputTokens", 0),
+        "cacheReadInputTokens": usage.get("cacheReadInputTokens", 0),
+        "cacheWriteInputTokens": usage.get("cacheWriteInputTokens", 0),
+    }
+    if not all(isinstance(value, int) and value >= 0 for value in fields.values()):
+        return None
+    metrics = metadata.get("metrics", {})
+    latency_ms = metrics.get("latencyMs") if isinstance(metrics, dict) else None
+    fields["latencyMs"] = (
+        latency_ms
+        if isinstance(latency_ms, int) and latency_ms >= 0
+        else int((time.monotonic() - started_at) * 1000)
+    )
+    fields["invocationId"] = str(uuid.uuid4())
+    fields["modelId"] = os.environ["DIPLOMACY_MODEL_ID"]
+    return fields
+
+
+async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
+    text_output: list[str] = []
+    model_invocations: list[dict[str, Any]] = []
+    agent = get_or_create_agent(session_id, request.actor_id)
+    prompt: str | list[dict[str, Any]] | None = request.prompt
+    tool_result = _tool_result_message(prompt)
+    awaiting_tool_result = agent.messages and _has_inline_function_call([agent.messages[-1]])
+    if tool_result is not None and awaiting_tool_result:
+        await agent._append_messages(tool_result)
+        prompt = None
+    first_new_message = len(agent.messages)
+    started_at = time.monotonic()
+    async for item in agent.stream_async(prompt):
+        event = item.get("event") if isinstance(item, dict) else None
+        if not isinstance(event, dict):
+            continue
+        usage = _usage_from_event(event, started_at)
+        if usage is not None:
+            model_invocations.append(usage)
+        delta = event.get("contentBlockDelta")
+        if isinstance(delta, dict):
+            content_delta = delta.get("delta")
+            text = content_delta.get("text") if isinstance(content_delta, dict) else None
+            if isinstance(text, str):
+                text_output.append(text)
+    return response_json(
+        tool_calls=_inline_function_calls(agent.messages[first_new_message:]),
+        text_output="".join(text_output),
+        model_invocations=model_invocations,
+    )
+
+
+@app.entrypoint
+async def invoke(payload: object, context: RequestContext) -> dict[str, Any]:
+    request = parse_request(payload)
+    session_id = context.session_id or request.actor_id
+    return json.loads(await _run_turn(request, session_id))
+
+
+if __name__ == "__main__":
+    app.run()

@@ -27,29 +27,29 @@ def initialize_standard_game() -> dict[str, Any]:
 
 
 def select_retreat_powers(
-    state: Mapping[str, Any], harnesses: Iterable[Mapping[str, Any]]
+    state: Mapping[str, Any], runtimes: Iterable[Mapping[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Return the harness entries for powers with at least one dislodged unit."""
+    """Return the Runtime entries for powers with at least one dislodged unit."""
     dislodged_powers = {unit["power"] for unit in state.get("dislodged", [])}
-    return [dict(harness) for harness in harnesses if harness["power"] in dislodged_powers]
+    return [dict(runtime) for runtime in runtimes if runtime["power"] in dislodged_powers]
 
 
 def select_active_powers(
-    state: Mapping[str, Any], harnesses: Iterable[Mapping[str, Any]]
+    state: Mapping[str, Any], runtimes: Iterable[Mapping[str, Any]]
 ) -> dict[str, Any]:
-    """Drop harness entries for powers newly holding zero supply centers (eliminated).
+    """Drop Runtime entries for powers newly holding zero supply centers (eliminated).
 
     A power that has already been dropped from a prior call never reappears here, since
     supply-center counts only change (and never recover for an eliminated power) during
-    adjustments; ``harnesses`` is expected to be the still-active roster carried forward
+    adjustments; ``runtimes`` is expected to be the still-active roster carried forward
     from the previous check.
     """
-    harnesses = list(harnesses)
+    runtimes = list(runtimes)
     supply_centers = state.get("supplyCenters", {})
     eliminated = [
-        harness["power"] for harness in harnesses if not supply_centers.get(harness["power"])
+        runtime["power"] for runtime in runtimes if not supply_centers.get(runtime["power"])
     ]
-    items = [dict(harness) for harness in harnesses if harness["power"] not in eliminated]
+    items = [dict(runtime) for runtime in runtimes if runtime["power"] not in eliminated]
     result: dict[str, Any] = {"items": items, "eliminated": eliminated}
     if len(items) == 1:
         result["soloWinner"] = items[0]["power"]
@@ -57,20 +57,20 @@ def select_active_powers(
 
 
 def select_adjustment_powers(
-    state: Mapping[str, Any], harnesses: Iterable[Mapping[str, Any]]
+    state: Mapping[str, Any], runtimes: Iterable[Mapping[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Return the harness entries for powers that must build or disband this phase."""
+    """Return the Runtime entries for powers that must build or disband this phase."""
     counts = calculate_adjustment_counts(state)
     return [
         {
-            **dict(harness),
+            **dict(runtime),
             "requiredCount": count,
-            "availableBuildLocations": available_build_locations(state, harness["power"])
+            "availableBuildLocations": available_build_locations(state, runtime["power"])
             if count > 0
             else [],
         }
-        for harness in harnesses
-        for count in [counts.get(harness["power"], 0)]
+        for runtime in runtimes
+        for count in [counts.get(runtime["power"], 0)]
         if count != 0
     ]
 

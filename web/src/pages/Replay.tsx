@@ -15,11 +15,12 @@ import Divider from "@cloudscape-design/components/divider";
 import Steps from "@cloudscape-design/components/steps";
 import { useNavigate, useParams } from "react-router-dom";
 
-import type { Frame, GameDetail } from "../api";
+import type { Frame, GameDetail, ModelCatalogEntry } from "../api";
 import {
   GAME_STATUS_INDICATOR_TYPE,
   abortGame,
   frameCursorAfter,
+  getConfig,
   getFrames,
   getGame,
 } from "../api";
@@ -28,7 +29,9 @@ import { isBoardPayload } from "../components/replayMapSvg";
 import type { BoardPayload } from "../components/replayMapSvg";
 import { POWER_COLORS } from "../replayMapData";
 import {
+  aggregateTokenUsage,
   buildSeasonSteps,
+  calculateTokenUsageCost,
   groupByPhase,
   latestBoard,
   latestNarration,
@@ -38,11 +41,13 @@ import {
 import { useSplitPanel } from "../splitPanelContext";
 
 const POLL_INTERVAL_MS = 4000;
+const NARRATOR_MODEL_ID = "openai.gpt-oss-120b";
 
 export default function Replay() {
   const { gameId = "" } = useParams();
   const navigate = useNavigate();
   const [game, setGame] = useState<GameDetail | null>(null);
+  const [modelCatalog, setModelCatalog] = useState<ModelCatalogEntry[]>([]);
   const [frames, setFrames] = useState<Frame[]>([]);
   const [loading, setLoading] = useState(true);
   const [aborting, setAborting] = useState(false);
@@ -58,7 +63,7 @@ export default function Replay() {
   useEffect(() => {
     let cancelled = false;
     async function load() {
-      const detail = await getGame(gameId);
+      const [detail, config] = await Promise.all([getGame(gameId), getConfig().catch(() => null)]);
       const allFrames: Frame[] = [];
       let cursor: string | undefined;
       do {
@@ -68,6 +73,7 @@ export default function Replay() {
       } while (cursor && allFrames.length < 5000);
       if (!cancelled) {
         setGame(detail);
+        setModelCatalog(config?.modelCatalog ?? []);
         setFrames(allFrames);
         setLoading(false);
       }
@@ -99,6 +105,23 @@ export default function Replay() {
     // Only status (not the whole `game` object) should restart the poll loop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameId, game?.status, liveEnabled]);
+
+  const powers = useMemo(
+    () => (game ? Object.keys(game.resolvedConfig.powers).sort() : []),
+    [game],
+  );
+  const powerModelIds = useMemo(
+    () =>
+      game
+        ? Object.fromEntries(
+            Object.entries(game.resolvedConfig.powers).map(([power, selection]) => [
+              power,
+              selection.modelId,
+            ]),
+          )
+        : {},
+    [game],
+  );
 
   if (loading || !game) return <Box padding="l">Loading…</Box>;
 
@@ -159,6 +182,9 @@ export default function Replay() {
           frames={frames}
           selectedPhase={selectedPhase}
           onSelectPhase={setSelectedPhase}
+          powers={powers}
+          powerModelIds={powerModelIds}
+          modelCatalog={modelCatalog}
         />
       )}
     </ContentLayout>
@@ -217,6 +243,177 @@ function buildScorePanel(board: BoardPayload) {
         trackBy={(item) => item}
       />
     </SpaceBetween>
+  );
+}
+
+function formatTokenCount(value: number): string {
+  return value.toLocaleString();
+}
+
+function formatAverageInputPerCall(inputTokens: number, modelCallCount: number): string {
+  return modelCallCount === 0
+    ? "-"
+    : formatTokenCount(Math.round(inputTokens / modelCallCount));
+}
+
+function formatCost(value: number | null): string {
+  return value === null
+    ? "-"
+    : value.toLocaleString("en-US", {
+        style: "currency",
+        currency: "USD",
+        minimumFractionDigits: 4,
+        maximumFractionDigits: 4,
+      });
+}
+
+function TokenUsagePanel({
+  frames,
+  selectedPhase,
+  powers,
+  powerModelIds,
+  modelCatalog,
+}: {
+  frames: Frame[];
+  selectedPhase: string;
+  powers: string[];
+  powerModelIds: Record<string, string>;
+  modelCatalog: ModelCatalogEntry[];
+}) {
+  const rows = aggregateTokenUsage(frames, selectedPhase, powers);
+  const pricingByModel = new Map(modelCatalog.map((entry) => [entry.modelId, entry]));
+  const costForActor = (actor: string, usage: (typeof rows)[number]["thisTurn"]): number | null => {
+    const modelId = actor === "NARRATOR" ? NARRATOR_MODEL_ID : powerModelIds[actor];
+    const pricing = modelId ? pricingByModel.get(modelId) : undefined;
+    return pricing ? calculateTokenUsageCost(usage, pricing) : null;
+  };
+  const totalCost = (costs: Array<number | null>): number | null =>
+    costs.every((cost) => cost !== null)
+      ? costs.reduce((total, cost) => total + (cost ?? 0), 0)
+      : null;
+  const costRows = rows.map((row) => {
+    if (row.actor !== "TOTAL") {
+      return {
+        ...row,
+        thisTurnCost: costForActor(row.actor, row.thisTurn),
+        accumulatedCost: costForActor(row.actor, row.accumulated),
+      };
+    }
+    const actorRows = rows.filter((candidate) => candidate.actor !== "TOTAL");
+    return {
+      ...row,
+      thisTurnCost: totalCost(
+        actorRows.map((candidate) => costForActor(candidate.actor, candidate.thisTurn)),
+      ),
+      accumulatedCost: totalCost(
+        actorRows.map((candidate) => costForActor(candidate.actor, candidate.accumulated)),
+      ),
+    };
+  });
+  const hasUsage = rows.some(
+    (row) => row.accumulated.inputTokens + row.accumulated.outputTokens > 0,
+  );
+
+  if (!hasUsage) {
+    return <Box>No token usage recorded.</Box>;
+  }
+
+  return (
+    <Table
+      columnDefinitions={[
+        {
+          id: "actor",
+          header: "Power",
+          cell: (item) =>
+            item.actor === "NARRATOR" || item.actor === "TOTAL" ? (
+              <b>{item.actor === "NARRATOR" ? "Narrator" : "Total"}</b>
+            ) : (
+              <PowerBadge power={item.actor} />
+            ),
+        },
+        {
+          id: "callsThisTurn",
+          header: "Calls this turn",
+          cell: (item) => formatTokenCount(item.thisTurn.modelCallCount),
+        },
+        {
+          id: "callsAccumulated",
+          header: "Calls accumulated",
+          cell: (item) => formatTokenCount(item.accumulated.modelCallCount),
+        },
+        {
+          id: "costThisTurn",
+          header: "Cost this turn",
+          cell: (item) => formatCost(item.thisTurnCost),
+        },
+        {
+          id: "costAccumulated",
+          header: "Cost accumulated",
+          cell: (item) => formatCost(item.accumulatedCost),
+        },
+        {
+          id: "inputThisTurn",
+          header: "Input this turn",
+          cell: (item) => formatTokenCount(item.thisTurn.inputTokens),
+        },
+        {
+          id: "inputAccumulated",
+          header: "Input accumulated",
+          cell: (item) => formatTokenCount(item.accumulated.inputTokens),
+        },
+        {
+          id: "averageInputThisTurn",
+          header: "Avg. input/call this turn",
+          cell: (item) =>
+            formatAverageInputPerCall(
+              item.thisTurn.inputTokens,
+              item.thisTurn.modelCallCount,
+            ),
+        },
+        {
+          id: "averageInputAccumulated",
+          header: "Avg. input/call accumulated",
+          cell: (item) =>
+            formatAverageInputPerCall(
+              item.accumulated.inputTokens,
+              item.accumulated.modelCallCount,
+            ),
+        },
+        {
+          id: "outputThisTurn",
+          header: "Output this turn",
+          cell: (item) => formatTokenCount(item.thisTurn.outputTokens),
+        },
+        {
+          id: "outputAccumulated",
+          header: "Output accumulated",
+          cell: (item) => formatTokenCount(item.accumulated.outputTokens),
+        },
+        {
+          id: "cacheReadsThisTurn",
+          header: "Cache reads this turn",
+          cell: (item) => formatTokenCount(item.thisTurn.cacheReadInputTokens),
+        },
+        {
+          id: "cacheReadsAccumulated",
+          header: "Cache reads accumulated",
+          cell: (item) => formatTokenCount(item.accumulated.cacheReadInputTokens),
+        },
+        {
+          id: "cacheWritesThisTurn",
+          header: "Cache writes this turn",
+          cell: (item) => formatTokenCount(item.thisTurn.cacheWriteInputTokens),
+        },
+        {
+          id: "cacheWritesAccumulated",
+          header: "Cache writes accumulated",
+          cell: (item) => formatTokenCount(item.accumulated.cacheWriteInputTokens),
+        },
+      ]}
+      items={costRows}
+      trackBy="actor"
+      variant="embedded"
+    />
   );
 }
 
@@ -527,10 +724,16 @@ function CompletedGameGrid({
   frames,
   selectedPhase,
   onSelectPhase,
+  powers,
+  powerModelIds,
+  modelCatalog,
 }: {
   frames: Frame[];
   selectedPhase: string | null;
   onSelectPhase: (phase: string | null) => void;
+  powers: string[];
+  powerModelIds: Record<string, string>;
+  modelCatalog: ModelCatalogEntry[];
 }) {
   const turns = useMemo(() => {
     const byPhase = new Map<string, TurnSummary>();
@@ -601,50 +804,70 @@ function CompletedGameGrid({
         ),
     [turns],
   );
-
   useEffect(() => {
     const board = selectedTurn?.board;
     if (board) {
       setPanel({
         header: "Score and Statistics",
         body: (
-          <SpaceBetween size="l">
-            {buildScorePanel(board)}
-            <SpaceBetween size="xs">
-              <Header variant="h3">Notable events</Header>
-              {notableEvents.length === 0 ? (
-                <Box>No notable events yet.</Box>
-              ) : (
-                <Table
-                  columnDefinitions={[
-                    { id: "phase", header: "Phase", cell: (item) => item.phase },
-                    {
-                      id: "events",
-                      header: "Events",
-                      cell: (item) => (
-                        <SpaceBetween direction="horizontal" size="xs">
-                          {item.degraded > 0 && (
-                            <Badge color="red">
-                              {item.degraded} degraded
-                            </Badge>
-                          )}
-                          {item.eliminated && (
-                            <Badge color="red">Elimination</Badge>
-                          )}
-                          {item.gameEnd && (
-                            <Badge color="green">Game end</Badge>
-                          )}
-                        </SpaceBetween>
-                      ),
-                    },
-                  ]}
-                  items={notableEvents}
-                  trackBy={(item) => item.phase}
-                  variant="embedded"
-                />
-              )}
-            </SpaceBetween>
-          </SpaceBetween>
+          <Tabs
+            tabs={[
+              {
+                id: "score",
+                label: "Score",
+                content: buildScorePanel(board),
+              },
+              {
+                id: "notable-events",
+                label: "Notable Events",
+                content:
+                  notableEvents.length === 0 ? (
+                    <Box>No notable events yet.</Box>
+                  ) : (
+                    <Table
+                      columnDefinitions={[
+                        { id: "phase", header: "Phase", cell: (item) => item.phase },
+                        {
+                          id: "events",
+                          header: "Events",
+                          cell: (item) => (
+                            <SpaceBetween direction="horizontal" size="xs">
+                              {item.degraded > 0 && (
+                                <Badge color="red">
+                                  {item.degraded} degraded
+                                </Badge>
+                              )}
+                              {item.eliminated && (
+                                <Badge color="red">Elimination</Badge>
+                              )}
+                              {item.gameEnd && (
+                                <Badge color="green">Game end</Badge>
+                              )}
+                            </SpaceBetween>
+                          ),
+                        },
+                      ]}
+                      items={notableEvents}
+                      trackBy={(item) => item.phase}
+                      variant="embedded"
+                    />
+                  ),
+              },
+              {
+                id: "tokens",
+                label: "Tokens",
+                content: (
+                  <TokenUsagePanel
+                    frames={frames.slice(0, selectedTurn.endIndex + 1)}
+                    selectedPhase={selectedTurn.phase}
+                    powers={powers}
+                    powerModelIds={powerModelIds}
+                    modelCatalog={modelCatalog}
+                  />
+                ),
+              },
+            ]}
+          />
         ),
       });
     }
@@ -652,7 +875,7 @@ function CompletedGameGrid({
       setPanel(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedTurn]);
+  }, [selectedTurn, notableEvents, frames, powers, powerModelIds, modelCatalog]);
 
   return (
     <Grid gridDefinition={[{ colspan: 2 }, { colspan: 6 }, { colspan: 4 }]}>

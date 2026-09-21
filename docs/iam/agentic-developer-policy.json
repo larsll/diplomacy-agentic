@@ -85,6 +85,12 @@
       }
     },
     {
+      "Sid": "DynamoDbFramesUsageAuditRead",
+      "Effect": "Allow",
+      "Action": "dynamodb:Query",
+      "Resource": "arn:aws:dynamodb:eu-central-1:ACCOUNT_ID:table/AiDiplomacy-Frames-*"
+    },
+    {
       "Sid": "LambdaFullAccessOnOurFunctions",
       "Effect": "Allow",
       "Action": "lambda:*",
@@ -117,6 +123,7 @@
       "Action": ["logs:GetLogEvents", "logs:FilterLogEvents", "logs:GetLogRecord", "logs:GetQueryResults", "logs:StartQuery", "logs:StopQuery"],
       "Resource": [
         "arn:aws:logs:eu-central-1:ACCOUNT_ID:log-group:/aws/bedrock-agentcore/runtimes/harness_Diplomacy*",
+        "arn:aws:logs:eu-central-1:ACCOUNT_ID:log-group:/aws/bedrock-agentcore/runtimes/Diplomacy*",
         "arn:aws:logs:eu-central-1:ACCOUNT_ID:log-group:/aws/lambda/AiDiplomacy-*"
       ]
     },
@@ -149,6 +156,45 @@
         "arn:aws:bedrock:*::foundation-model/*",
         "arn:aws:bedrock:eu-central-1:ACCOUNT_ID:inference-profile/*"
       ]
+    },
+    {
+      "Sid": "BedrockInvocationLoggingRead",
+      "Effect": "Allow",
+      "Action": "bedrock:GetModelInvocationLoggingConfiguration",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": { "aws:RequestedRegion": "eu-central-1" }
+      }
+    },
+    {
+      "Sid": "CloudWatchUsageMetricsRead",
+      "Effect": "Allow",
+      "Action": ["cloudwatch:ListMetrics", "cloudwatch:GetMetricData", "cloudwatch:GetMetricStatistics"],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": { "aws:RequestedRegion": "eu-central-1" }
+      }
+    },
+    {
+      "Sid": "XRayTraceAuditRead",
+      "Effect": "Allow",
+      "Action": ["xray:BatchGetTraces", "xray:GetSamplingRules", "xray:GetSamplingTargets", "xray:GetTraceSummaries"],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": { "aws:RequestedRegion": "eu-central-1" }
+      }
+    },
+    {
+      "Sid": "BedrockMantleInferenceForLocalRuntimeDiagnostics",
+      "Effect": "Allow",
+      "Action": "bedrock-mantle:CreateInference",
+      "Resource": "arn:aws:bedrock-mantle:eu-central-1:ACCOUNT_ID:project/default"
+    },
+    {
+      "Sid": "BedrockMantleBearerTokenForLocalRuntimeDiagnostics",
+      "Effect": "Allow",
+      "Action": "bedrock-mantle:CallWithBearerToken",
+      "Resource": "*"
     }
   ]
 }
