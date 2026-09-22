@@ -2,6 +2,7 @@
 
 from engine.adjudicator import (
     DEFENSIVE,
+    LOW,
     OFFENSIVE,
     UNKNOWN,
     adjudicate_movement,
@@ -216,6 +217,24 @@ def test_classification_constants_are_distinct_strings() -> None:
     assert DEFENSIVE == "DEFENSIVE"
     assert UNKNOWN == "UNKNOWN"
     assert len({OFFENSIVE, DEFENSIVE, UNKNOWN}) == 3
+
+
+def test_validate_orders_partial_stamps_complexity() -> None:
+    state = initialize_standard_game()
+
+    results = validate_orders_partial(
+        state,
+        "ENGLAND",
+        [
+            {"type": "HOLD", "location": "London Coast"},
+            {"type": "MOVE", "location": "Liverpool", "destination": "Paris"},
+        ],
+    )
+
+    # Both orders are single-piece, single-power groups -> LOW, independent of
+    # whether the order is actually legal (the second is illegal).
+    assert results[0]["complexity"] == LOW
+    assert results[1]["complexity"] == LOW
 
 
 if __name__ == "__main__":

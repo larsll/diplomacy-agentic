@@ -1110,7 +1110,10 @@ def test_lambda_handler_dispatches_partial_validators() -> None:
     )
 
     assert len(result["results"]) == 2
-    assert all(set(entry) == {"order", "error", "classification"} for entry in result["results"])
+    assert all(
+        set(entry) == {"order", "error", "classification", "complexity"}
+        for entry in result["results"]
+    )
     assert result["results"][0]["error"] is None
     assert result["results"][0]["classification"] == "DEFENSIVE"
     assert result["results"][1]["error"] is not None

@@ -10,7 +10,7 @@ from pydip.turn.resolve import _init_resolution, _resolve, compute_retreats
 
 from ._shared import _normalize_orders_by_power, _per_order_result
 from ._types import _POWER_FROM_PYDIP, IllegalOrderError
-from .classification import classify_order
+from .classification import classify_order, complexity_for_orders
 from .commands import _build_command
 from .serialization import (
     _phase_after_movement,
@@ -61,16 +61,25 @@ def validate_orders_partial(
     """Validate movement orders one at a time, returning a per-order outcome.
 
     Returns a list (same order as input) of ``{"order": ..., "error": <str | None>,
-    "classification": <OFFENSIVE | DEFENSIVE | UNKNOWN>}``; ``error`` is ``None`` for a
-    legal, non-duplicate order. ``classification`` records the order's intent per ADR 0010
-    (a function of the order's shape, not its legality). Duplicate-unit policy is
-    keep-first-drop-second: the first order for a unit is legal, any later order for the
-    same unit is rejected with a "Multiple orders submitted" error.
+    "classification": <OFFENSIVE | DEFENSIVE | UNKNOWN>, "complexity": <LOW | MEDIUM | HIGH>}``;
+    ``error`` is ``None`` for a legal, non-duplicate order. ``classification`` records the
+    order's intent per ADR 0010 (a function of the order's shape, not its legality).
+    ``complexity`` records how many pieces and powers the order coordinates per ADR 0010
+    (a function of the submitted order group and state, not its legality). Duplicate-unit
+    policy is keep-first-drop-second: the first order for a unit is legal, any later order
+    for the same unit is rejected with a "Multiple orders submitted" error.
     """
     game_map, players = _reconstruct_position(state)
+    order_list = list(orders)
+    # Every order here belongs to ``power``; pass it per-order so cross-power
+    # detection (a foreign unit supporting this power's unit) still works via
+    # ``state["units"]`` even though the submitter list is single-power.
+    complexities = complexity_for_orders(
+        order_list, powers=[power] * len(order_list), state=state
+    )
     seen_units: set[Unit] = set()
     results: list[dict[str, Any]] = []
-    for order in orders:
+    for order, complexity in zip(order_list, complexities, strict=True):
 
         def check(single: Mapping[str, Any]) -> Any:
             command = _build_command(game_map, players, power, single)
@@ -84,6 +93,7 @@ def validate_orders_partial(
 
         result = _per_order_result(order, check)
         result["classification"] = classify_order(order)
+        result["complexity"] = complexity
         results.append(result)
     return results
 
@@ -218,20 +228,32 @@ def _movement_order_outcomes(
     prev_units = {(u["power"], u["type"], u["location"]) for u in state["units"]}
     new_unit_keys = {(u["power"], u["type"], u["location"]) for u in new_units}
     dislodged_by_key = {(d["power"], d["location"]): d for d in dislodged}
-    outcomes: list[dict[str, Any]] = []
+    # Flatten every power's orders (preserving phase order) so complexity — which
+    # is relational across the whole phase, including cross-power edges — can be
+    # graded in one pass over the full coordination graph.
+    flat_orders: list[Mapping[str, Any]] = []
+    flat_powers: list[str] = []
     for power, orders in orders_by_power.items():
         for order in orders:
-            outcomes.append(
-                {
-                    **order,
-                    "power": power,
-                    "result": _order_outcome_text(
-                        power, order, prev_units, new_unit_keys, dislodged_by_key, resolutions
-                    ),
-                    # Intent (ADR 0010): a pure function of the order's shape, independent of the
-                    # outcome stamped above. Lets stats separate "defensive orders that landed"
-                    # from "offensive ones that bounced" without re-deriving intent.
-                    "classification": classify_order(order),
-                }
-            )
+            flat_orders.append(order)
+            flat_powers.append(power)
+    complexities = complexity_for_orders(flat_orders, powers=flat_powers, state=state)
+    outcomes: list[dict[str, Any]] = []
+    for order, power, complexity in zip(flat_orders, flat_powers, complexities, strict=True):
+        outcomes.append(
+            {
+                **order,
+                "power": power,
+                "result": _order_outcome_text(
+                    power, order, prev_units, new_unit_keys, dislodged_by_key, resolutions
+                ),
+                # Intent (ADR 0010): a pure function of the order's shape, independent of the
+                # outcome stamped above. Lets stats separate "defensive orders that landed"
+                # from "offensive ones that bounced" without re-deriving intent.
+                "classification": classify_order(order),
+                # Complexity (ADR 0010): how many pieces and powers this order coordinates,
+                # independent of the outcome above.
+                "complexity": complexity,
+            }
+        )
     return outcomes
