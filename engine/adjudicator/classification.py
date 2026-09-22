@@ -6,8 +6,11 @@ orders whose effect is nullified (bounced moves, cut supports, disrupted convoys
 
 The vocabulary is exactly three values:
 
-- ``"OFFENSIVE"`` — the order targets a unit that is ordered to *change location*.
-- ``"DEFENSIVE"`` — the order targets a unit that is ordered to *stay* in place.
+- ``"OFFENSIVE"`` — the order is part of moving a unit to a new location, either directly
+  (``MOVE``, ``CONVOY_MOVE``) or as the enabler of that move (``CONVOY_TRANSPORT``,
+  ``SUPPORT`` of a move).
+- ``"DEFENSIVE"`` — the order is part of keeping a unit where it is: ``HOLD`` or
+  ``SUPPORT`` of a hold.
 - ``"UNKNOWN"``  — the order is malformed in a way that hides its target (e.g. a ``SUPPORT``
   with no ``source``), so intent is undecidable; we record that rather than guess.
 
@@ -23,11 +26,13 @@ DEFENSIVE = "DEFENSIVE"
 UNKNOWN = "UNKNOWN"
 
 # Movement-phase order types, by intent. A unit's own order type drives the classification:
-#   - HOLD / CONVOY_TRANSPORT: the unit is ordered to stay in place -> defensive.
+#   - HOLD: the unit is ordered to stay in place -> defensive.
 #   - MOVE / CONVOY_MOVE: the unit is ordered to change location -> offensive.
+#   - CONVOY_TRANSPORT: enables a CONVOY_MOVE (a land unit crossing water) -> offensive,
+#     because a convoy is by rule always tied to a move, never a hold.
 #   - SUPPORT: intent depends on *what it supports*, see ``classify_order``.
-_DEFENSIVE_ORDER_TYPES = frozenset({"HOLD", "CONVOY_TRANSPORT"})
-_OFFENSIVE_ORDER_TYPES = frozenset({"MOVE", "CONVOY_MOVE"})
+_DEFENSIVE_ORDER_TYPES = frozenset({"HOLD"})
+_OFFENSIVE_ORDER_TYPES = frozenset({"MOVE", "CONVOY_MOVE", "CONVOY_TRANSPORT"})
 
 
 def classify_order(order: Mapping[str, Any]) -> str:
@@ -35,8 +40,9 @@ def classify_order(order: Mapping[str, Any]) -> str:
 
     Rules (ADR 0010):
 
-    - ``HOLD`` and ``CONVOY_TRANSPORT`` are DEFENSIVE — the acting unit stays in place.
-    - ``MOVE`` and ``CONVOY_MOVE`` are OFFENSIVE — the acting unit changes location.
+    - ``HOLD`` is DEFENSIVE — the acting unit stays in place.
+    - ``MOVE``, ``CONVOY_MOVE``, and ``CONVOY_TRANSPORT`` are OFFENSIVE — they move
+      (or enable the move of) a unit to a new location.
     - ``SUPPORT`` is OFFENSIVE iff it supports the supported unit's *move* (its ``destination``
       differs from the supported unit's current location, ``source``), DEFENSIVE iff it supports
       that unit *holding* (``destination`` equals ``source``). Both fields are required on a

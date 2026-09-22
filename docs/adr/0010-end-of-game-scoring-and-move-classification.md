@@ -36,10 +36,10 @@ flags:          dislodged_enemy, dislodged_by_enemy, support_received, support_p
 resolved outcome.** It is computable before adjudication and is well-defined even for orders whose
 effect is nullified (bounced moves, cut supports, disrupted convoys). An order is:
 
-- **Defensive** if it targets a unit that is ordered to *stay*: `HOLD`, `SUPPORT`, or
-  `CONVOY_TRANSPORT`.
-- **Offensive** if it targets a unit that is ordered to *change location*: `MOVE` or
-  `CONVOY_MOVE`.
+- **Defensive** if it is part of keeping a unit where it is: `HOLD`, or `SUPPORT` of a hold.
+- **Offensive** if it is part of moving a unit to a new location: `MOVE`, `CONVOY_MOVE`,
+  `CONVOY_TRANSPORT`, or `SUPPORT` of a move. A convoy is always tied to a `CONVOY_MOVE`
+  (a land unit crossing water) and can never convoy a hold, so its intent is offensive.
 
 For a `SUPPORT` order this reduces to a syntactic check on the SUPPORT order itself: a support is
 offensive iff its destination differs from the supported unit's current location (i.e. it points at

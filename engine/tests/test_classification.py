@@ -39,7 +39,9 @@ def test_classify_convoy_move_is_offensive() -> None:
     )
 
 
-def test_classify_convoy_transport_is_defensive() -> None:
+def test_classify_convoy_transport_is_offensive() -> None:
+    # A convoy always enables a CONVOY_MOVE (a land unit crossing water), so its
+    # intent is offensive even though the fleet itself stays in place.
     assert (
         classify_order(
             {
@@ -49,7 +51,7 @@ def test_classify_convoy_transport_is_defensive() -> None:
                 "destination": "North Sea",
             }
         )
-        == DEFENSIVE
+        == OFFENSIVE
     )
 
 
