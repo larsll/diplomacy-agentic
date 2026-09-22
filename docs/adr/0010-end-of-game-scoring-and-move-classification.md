@@ -44,11 +44,13 @@ effect is nullified (bounced moves, cut supports, disrupted convoys). An order i
 For a `SUPPORT` order this reduces to a syntactic check on the SUPPORT order itself: a support is
 offensive iff its destination differs from the supported unit's current location (i.e. it points at
 the supported unit's move destination), and defensive iff they are equal (the supported unit is
-holding). Equivalently and more directly: a support is offensive iff the supported unit's own
-submitted order is `MOVE`/`CONVOY_MOVE`, defensive iff it is `HOLD`/`SUPPORT`/`CONVOY_TRANSPORT`.
-The two characterizations always agree on legal orders. When an order is malformed in a way that
-hides its target (e.g. a `SUPPORT` naming a nonexistent unit), intent is undecidable and the
-record carries `classification: UNKNOWN` rather than a forced guess.
+holding). A destination-less support is a hold-support by the rules — omitting the destination is
+the standard way of writing "support this unit to hold" — so it is also defensive, and its intent
+is still decidable. Equivalently and more directly: a support is offensive iff the supported
+unit's own submitted order is `MOVE`/`CONVOY_MOVE`, defensive iff it is `HOLD`/`SUPPORT`/
+`CONVOY_TRANSPORT`. The two characterizations always agree on legal orders. When an order is
+malformed in a way that hides its target (e.g. a `SUPPORT` naming a nonexistent unit), intent is
+undecidable and the record carries `classification: UNKNOWN` rather than a forced guess.
 
 **Outcome is exactly one of three values**, reflecting which layer processed the order:
 

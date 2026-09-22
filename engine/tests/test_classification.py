@@ -95,10 +95,11 @@ def test_classify_support_unknown_when_source_missing() -> None:
     )
 
 
-def test_classify_support_unknown_when_destination_missing() -> None:
+def test_classify_support_defensive_when_destination_omitted() -> None:
+    # A support with no destination supports the unit to hold, so its intent is still decidable.
     assert (
         classify_order({"type": "SUPPORT", "location": "Marseilles", "source": "Burgundy"})
-        == UNKNOWN
+        == DEFENSIVE
     )
 
 
