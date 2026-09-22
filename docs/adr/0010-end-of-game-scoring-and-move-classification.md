@@ -1,6 +1,6 @@
 # 10. End-of-game scoring is a deterministic engine scorecard; per-move records separate intent, complexity, outcome, and source
 
-**Status:** Accepted (design decision, pre-implementation — see Issue #29)
+**Status:** Accepted (per-move-record contract implemented in bridge + engine; end-of-game scorecard deferred — see Issue #29)
 
 ## Context
 
@@ -129,10 +129,12 @@ participates in scoring, in keeping with
 - Classification belongs in the engine and is computed at order-parse / pre-adjudication time over
   the command map — it never inspects `resolutions` or post-resolution state. This keeps it stable,
   testable against the DATC suite, and independent of adjudication internals.
-- Outcome values are stamped where they are produced: `INVALID` at the validation layer (alongside
-  the existing `{order, error}` per-order results), `SUCCEEDED`/`FAILED` in the adjudicator's
-  outcome pass alongside the existing `orderOutcomes` produced by `engine/adjudicator/movement.py`.
-  Both ride on the same per-order structure, never a parallel one.
+- Outcomes are stamped where they are produced: for **rejected** entries, `outcome: "INVALID"` at
+  the validation layer (alongside the existing `{order, error}` per-order results); for **adjudicated**
+  orders, the engine's existing human-readable `result` string (`"succeeded"` / `"failed"` /
+  `"held"` / `"disbanded"` / ...) in the `orderOutcomes` produced by `engine/adjudicator/movement.py`,
+  `engine/adjudicator/retreats.py`, and `engine/adjudicator/adjustments.py` **is** the outcome.
+  The engine already produces these strings today; we do not add a parallel normalized field.
 - The engine's silent defaults (default-hold in movement, and analogous defaults in retreats and
   winter adjustments) must be surfaced as `SYSTEM_DEFAULT` per-move records rather than remaining
   invisible, so replays, audits, and statistics see them.
@@ -171,8 +173,11 @@ persists only its error text or discards the attempted order entirely after an a
   rejected entries. The aggregate `reason: "ILLEGAL_ORDER"` and human-readable `detail` remain
   for compatibility, but must not be the only audit record.
 - Every order accepted for adjudication must be emitted in the ordinary `RESOLUTION` payload with
-  `source: "AGENT"`, its engine-derived classification, and normalized outcome
-  `SUCCEEDED` or `FAILED`. Existing human-readable result text may remain as a display field.
+  `source: "AGENT"` and its engine-derived classification. The engine's existing human-readable
+  `result` string (e.g. `"succeeded"`, `"failed"`, `"held"`) **is** the outcome for adjudicated
+  orders — no separate normalized `outcome` field is added. The `outcome: "INVALID"` /
+  `SUCCEEDED` / `FAILED` vocabulary applies only to **rejected** entries (see above), which the
+  engine never adjudicated and therefore never produced a `result` string for.
 - Every unit action created by the rules rather than accepted from an agent must be emitted in the
   ordinary `RESOLUTION` payload as a distinct `source: "SYSTEM_DEFAULT"` record. A defaulted
   movement hold is `classification: "DEFENSIVE"`; defaults in retreat and adjustment phases are

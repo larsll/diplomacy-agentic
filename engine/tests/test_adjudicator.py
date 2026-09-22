@@ -394,7 +394,9 @@ def test_adjudicate_retreats_moves_to_legal_destination() -> None:
             "location": "Burgundy",
             "destination": "Paris",
             "power": "FRANCE",
+            "source": "AGENT",
             "result": "succeeded",
+            "classification": "UNKNOWN",
         }
     ]
 
@@ -511,7 +513,9 @@ def test_adjudicate_adjustments_updates_ownership_and_builds_at_home_center() ->
             "unitType": "ARMY",
             "location": "Berlin",
             "power": "GERMANY",
+            "source": "AGENT",
             "result": "succeeded",
+            "classification": "UNKNOWN",
         }
     ]
 

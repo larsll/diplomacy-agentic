@@ -5,7 +5,9 @@ from engine.adjudicator import (
     LOW,
     OFFENSIVE,
     UNKNOWN,
+    adjudicate_adjustments,
     adjudicate_movement,
+    adjudicate_retreats,
     classify_order,
     initialize_standard_game,
     validate_orders_partial,
@@ -235,6 +237,99 @@ def test_validate_orders_partial_stamps_complexity() -> None:
     # whether the order is actually legal (the second is illegal).
     assert results[0]["complexity"] == LOW
     assert results[1]["complexity"] == LOW
+
+
+def test_adjudicate_movement_records_omitted_units_as_system_default_holds() -> None:
+    # ADR 0010 test 4: a unit with no submitted order is silently held by the engine and
+    # must surface as a distinct SYSTEM_DEFAULT record, never merged into the agent's records.
+    state = initialize_standard_game()
+
+    # England holds Liverpool only; Edinburgh and London Coast are omitted -> defaulted holds.
+    result = adjudicate_movement(
+        state,
+        {"ENGLAND": [{"type": "HOLD", "location": "Liverpool"}]},
+    )
+
+    outcomes = result["orderOutcomes"]
+    english = [o for o in outcomes if o["power"] == "ENGLAND"]
+    agent_records = [o for o in english if o["source"] == "AGENT"]
+    system_records = [o for o in english if o["source"] == "SYSTEM_DEFAULT"]
+
+    # The agent's one submitted order is stamped AGENT.
+    assert len(agent_records) == 1
+    assert agent_records[0]["type"] == "HOLD"
+    assert agent_records[0]["location"] == "Liverpool"
+    assert agent_records[0]["classification"] == DEFENSIVE
+
+    # England's two omitted units appear as separate SYSTEM_DEFAULT hold records,
+    # never collapsed into the agent's records.
+    assert {o["location"] for o in system_records} == {"Edinburgh Coast", "London Coast"}
+    for record in system_records:
+        assert record["type"] == "HOLD"
+        assert record["result"] == "held"
+        assert record["classification"] == DEFENSIVE
+
+
+def test_adjudicate_retreats_records_omitted_disbanded_units_as_system_default() -> None:
+    # ADR 0010 test 5: a dislodged unit with no retreat order is disbanded by the engine and
+    # must surface as a distinct SYSTEM_DEFAULT DISBAND record with classification UNKNOWN.
+    state = {
+        **initialize_standard_game(),
+        "phase": "1901-SPRING-RETREAT",
+        "units": [{"power": "GERMANY", "type": "ARMY", "location": "Burgundy"}],
+        "dislodged": [
+            {
+                "power": "FRANCE",
+                "type": "ARMY",
+                "location": "Burgundy",
+                "retreatOptions": ["Gascony", "Paris"],
+            }
+        ],
+    }
+
+    result = adjudicate_retreats(state, {})
+
+    assert result["orderOutcomes"] == [
+        {
+            "type": "DISBAND",
+            "location": "Burgundy",
+            "power": "FRANCE",
+            "source": "SYSTEM_DEFAULT",
+            "result": "disbanded",
+            "classification": UNKNOWN,
+        }
+    ]
+
+
+def test_adjudicate_adjustments_stamp_all_records_agent_with_unknown() -> None:
+    # ADR 0010 test 5 (adjustments): every build-phase record is agent-submitted and carries
+    # classification UNKNOWN; there is no engine default to surface as SYSTEM_DEFAULT.
+    state = {
+        **initialize_standard_game(),
+        "phase": "1901-WINTER-ADJUSTMENT",
+        "units": [
+            {"power": "GERMANY", "type": "ARMY", "location": "Holland"},
+            {"power": "GERMANY", "type": "ARMY", "location": "Munich"},
+            {"power": "GERMANY", "type": "FLEET", "location": "Kiel Coast"},
+        ],
+    }
+
+    result = adjudicate_adjustments(
+        state,
+        {"GERMANY": [{"type": "BUILD", "unitType": "ARMY", "location": "Berlin"}]},
+    )
+
+    assert result["orderOutcomes"] == [
+        {
+            "type": "BUILD",
+            "unitType": "ARMY",
+            "location": "Berlin",
+            "power": "GERMANY",
+            "source": "AGENT",
+            "result": "succeeded",
+            "classification": UNKNOWN,
+        }
+    ]
 
 
 if __name__ == "__main__":

@@ -100,6 +100,26 @@ def _validate_partial(
         return []
 
 
+def _rejected_entries(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Build the ADR 0010 rejected-entry records from engine validation results.
+
+    Each rejected order carries the engine's own validation error as ``reason``,
+    its engine-derived intent ``classification`` (``UNKNOWN`` when the engine
+    could not classify it), and the normalized ``outcome: "INVALID"``.
+    """
+    return [
+        {
+            "order": entry["order"],
+            "reason": entry.get("error") or "Illegal order.",
+            "source": "AGENT",
+            "classification": entry.get("classification", "UNKNOWN"),
+            "outcome": "INVALID",
+        }
+        for entry in results
+        if entry.get("error") is not None
+    ]
+
+
 def _salvage_valid_orders(
     game_id: str,
     power: str,
@@ -116,13 +136,16 @@ def _salvage_valid_orders(
     submit_orders_tool_id: str,
     warnings: list[str] | None = None,
     model_invocations: list[RuntimeModelInvocation] | None = None,
-) -> dict[str, Any] | None:
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
     """Split a rejected order sheet into valid/rejected and, if anything survives, return a
     salvage result for the caller to adjudicate.
 
-    Returns ``None`` when nothing survives (so the caller keeps its existing degrade) or when
-    partial validation was unavailable. Only invoked on the final illegal-order attempt, after
-    the normal correction retries have already failed to fix the sheet.
+    Returns a ``(salvaged, rejected)`` tuple. ``salvaged`` is ``None`` when nothing survives
+    (so the caller keeps its existing degrade) or when partial validation was unavailable -- but
+    ``rejected`` is always populated with the ADR 0010 rejected-entry records, so the caller can
+    persist every rejected agent order even when the whole sheet is illegal. Only invoked on the
+    final illegal-order attempt, after the normal correction retries have already failed to fix
+    the sheet.
 
     Per ADR 0009, a partially illegal sheet is still one reason-coded ``DEGRADED_EVENT`` (this
     is what fed both the Replay UI and the compliance metric): ``reason="ILLEGAL_ORDER"`` and a
@@ -135,13 +158,9 @@ def _salvage_valid_orders(
     """
     results = _validate_partial(game_state, power, orders, action)
     salvaged = [entry["order"] for entry in results if entry.get("error") is None]
-    rejected = [
-        {"order": entry["order"], "reason": entry.get("error") or "Illegal order."}
-        for entry in results
-        if entry.get("error") is not None
-    ]
+    rejected = _rejected_entries(results)
     if not salvaged:
-        return None
+        return None, rejected
     _log_event(
         logging.INFO,
         "Salvaged legal orders from an otherwise-illegal sheet",
@@ -187,4 +206,4 @@ def _salvage_valid_orders(
             }
         ],
     )
-    return {"power": power, "orders": salvaged, "rejected": rejected}
+    return {"power": power, "orders": salvaged, "rejected": rejected}, rejected

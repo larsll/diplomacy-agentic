@@ -150,7 +150,7 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
             )
             return {"power": power, "orders": orders}
         if attempt == retry_limit:
-            salvaged = _salvage_valid_orders(
+            salvaged, rejected = _salvage_valid_orders(
                 game_id,
                 power,
                 phase,
@@ -173,6 +173,7 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
                 phase,
                 "ILLEGAL_ORDER",
                 error_detail,
+                rejected=rejected,
                 model_invocations=model_invocations,
             )
         messages = _continue_messages(

@@ -121,9 +121,15 @@ def adjudicate_movement(
     except (AssertionError, KeyError, StopIteration, TypeError) as error:
         raise IllegalOrderError("At least one submitted order is illegal") from error
 
+    # Track the engine's silent default (a hold for any unit with no submitted order) so it
+    # can be surfaced as a distinct SYSTEM_DEFAULT record (ADR 0010) instead of vanishing.
+    defaulted_holds: dict[str, list[str]] = {}
     for player in players.values():
         for unit in player.units:
-            commands_by_unit.setdefault(unit, HoldCommand(player, unit))
+            if unit in commands_by_unit:
+                continue
+            commands_by_unit[unit] = HoldCommand(player, unit)
+            defaulted_holds.setdefault(_POWER_FROM_PYDIP[player.name], []).append(unit.position)
 
     retreat_map, resolutions = _resolve_turn_with_resolutions(
         game_map, list(commands_by_unit.values())
@@ -151,7 +157,7 @@ def adjudicate_movement(
         "units": serialized_units,
         "dislodged": sorted_dislodged,
         "orderOutcomes": _movement_order_outcomes(
-            state, orders_by_power, serialized_units, sorted_dislodged, resolutions
+            state, orders_by_power, serialized_units, sorted_dislodged, resolutions, defaulted_holds
         ),
     }
     if new_phase.endswith("WINTER-ADJUSTMENT"):
@@ -223,8 +229,14 @@ def _movement_order_outcomes(
     new_units: Sequence[Mapping[str, Any]],
     dislodged: Sequence[Mapping[str, Any]],
     resolutions: Mapping[str, bool],
+    defaulted_holds: Mapping[str, Sequence[str]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Summarize every submitted movement-phase order's outcome, for models and the replay UI."""
+    """Summarize every submitted movement-phase order's outcome, for models and the replay UI.
+
+    Every record a submitted agent produced is stamped ``source: "AGENT"``. Units the engine
+    silently defaulted to a hold (no order submitted) are appended as distinct
+    ``source: "SYSTEM_DEFAULT"`` records (ADR 0010), never collapsed into the agent's records.
+    """
     prev_units = {(u["power"], u["type"], u["location"]) for u in state["units"]}
     new_unit_keys = {(u["power"], u["type"], u["location"]) for u in new_units}
     dislodged_by_key = {(d["power"], d["location"]): d for d in dislodged}
@@ -244,6 +256,7 @@ def _movement_order_outcomes(
             {
                 **order,
                 "power": power,
+                "source": "AGENT",
                 "result": _order_outcome_text(
                     power, order, prev_units, new_unit_keys, dislodged_by_key, resolutions
                 ),
@@ -256,4 +269,19 @@ def _movement_order_outcomes(
                 "complexity": complexity,
             }
         )
+    # A unit the engine silently defaulted to a hold is a separate SYSTEM_DEFAULT record,
+    # never collapsed into (or lost behind) the agent's submitted records (ADR 0010).
+    for power, locations in sorted((defaulted_holds or {}).items()):
+        for location in sorted(locations):
+            outcomes.append(
+                {
+                    "type": "HOLD",
+                    "location": location,
+                    "power": power,
+                    "source": "SYSTEM_DEFAULT",
+                    "result": "held",
+                    "classification": "DEFENSIVE",
+                    "complexity": "LOW",
+                }
+            )
     return outcomes
