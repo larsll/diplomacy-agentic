@@ -299,7 +299,7 @@ export class OrchestrationStack extends StageStack {
       resultPath: "$.runtimes",
     });
     const initializeTurnState = new sfn.Pass(this, "InitializeTurnState", {
-      result: sfn.Result.fromObject({ turn: 1 }),
+      result: sfn.Result.fromObject({ turn: 1, yearEnd: false }),
       resultPath: "$.turnState",
     });
     const initializeNarrative = new sfn.Pass(this, "InitializeNarrative", {
@@ -1043,10 +1043,17 @@ export class OrchestrationStack extends StageStack {
     markTurnLimit.next(computeStandings);
     computeStandings.next(writeGameEnd);
     const incrementTurn = new sfn.Pass(this, "IncrementTurn", {
-      parameters: { "turn.$": "States.MathAdd($.turnState.turn, 1)" },
+      parameters: {
+        "turn.$": "States.MathAdd($.turnState.turn, 1)",
+        yearEnd: false,
+      },
       resultPath: "$.turnState",
     });
     incrementTurn.next(markSeasonNarrator);
+    const markYearEnd = new sfn.Pass(this, "MarkYearEnd", {
+      result: sfn.Result.fromBoolean(true),
+      resultPath: "$.turnState.yearEnd",
+    });
     const checkWinCondition = new sfn.Choice(this, "CheckWinCondition")
       .when(soloVictory, markSoloVictory)
       .when(lastPowerStanding, markLastPowerStanding)
@@ -1065,10 +1072,7 @@ export class OrchestrationStack extends StageStack {
     const budgetStopped = new sfn.Succeed(this, "BudgetStopped");
     const continueAfterSpendCheck = new sfn.Choice(this, "ContinueAfterSpendCheck")
       .when(sfn.Condition.booleanEquals("$.spendCheck.budgetStopped", true), budgetStopped)
-      .when(
-        sfn.Condition.stringMatches("$.gameState.phase", "*-WINTER-ADJUSTMENT"),
-        checkWinCondition,
-      )
+      .when(sfn.Condition.booleanEquals("$.turnState.yearEnd", true), checkWinCondition)
       .otherwise(markSeasonNarrator);
     checkSpend.next(continueAfterSpendCheck);
     const checkNeedsAdjustments = new sfn.Choice(this, "CheckNeedsAdjustments")
@@ -1084,7 +1088,7 @@ export class OrchestrationStack extends StageStack {
     // Only Winter Adjustments (year-end) reaches BuildsDiaryPhase, so only that path checks win
     // conditions and advances the turn counter. Both paths check spend after their turn completes,
     // then fire the season narrator (recapping the season that just ended) before negotiation.
-    updateActiveRuntimes.next(buildsDiaryPhase).next(checkSpend);
+    updateActiveRuntimes.next(buildsDiaryPhase).next(markYearEnd).next(checkSpend);
     markSeasonNarrator.next(invokeNarratorTurn);
 
     // The narrator no longer fires after movement. It now fires once per season, right before

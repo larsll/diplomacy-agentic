@@ -394,7 +394,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
               Match.stringLikeRegexp(`.*"power":"${power}".*`),
             ),
             Match.stringLikeRegexp(
-              ".*InitializeTurnState.*InitializeNarrative.*MarkWelcomeNarrator.*InvokeNarratorTurn.*" +
+              ".*InitializeTurnState.*\\\"yearEnd\\\":false.*InitializeNarrative.*MarkWelcomeNarrator.*InvokeNarratorTurn.*" +
                 "BedrockThrottlingError.*States.ALL.*WriteNarratorInfraFailure.*",
             ),
             Match.stringLikeRegexp(".*runtimeArn.*"),
@@ -447,6 +447,11 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
             Match.stringLikeRegexp(
               ".*adjudicate_adjustments.*BuildTurns.*adjustmentSelection\\.items.*" +
                 "InvokeBuildTurn.*BedrockThrottlingError.*States.ALL.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*ContinueAfterSpendCheck.*\\\"Variable\\\":\\\"\\$\\.spendCheck\\.budgetStopped\\\".*" +
+                "\\\"Next\\\":\\\"BudgetStopped\\\".*\\\"Variable\\\":\\\"\\$\\.turnState\\.yearEnd\\\".*" +
+                "\\\"Next\\\":\\\"CheckWinCondition\\\".*\\\"Default\\\":\\\"MarkSeasonNarrator\\\".*",
             ),
             Match.stringLikeRegexp(
               ".*compute_standings.*MarkLastPowerStanding.*MarkTurnLimit.*WriteGameEnd.*",
