@@ -379,9 +379,14 @@ function TokenUsagePanel({
   powerModelIds: Record<string, string>;
   modelCatalog: ModelCatalogEntry[];
 }) {
+  const [scope, setScope] = useState<"thisTurn" | "accumulated">("thisTurn");
+  const usageLabel = scope === "thisTurn" ? "This phase" : "Up to this phase";
   const rows = aggregateTokenUsage(frames, selectedPhase, powers);
   const pricingByModel = new Map(modelCatalog.map((entry) => [entry.modelId, entry]));
-  const costForActor = (actor: string, usage: (typeof rows)[number]["thisTurn"]): number | null => {
+  const costForActor = (
+    actor: string,
+    usage: (typeof rows)[number][typeof scope],
+  ): number | null => {
     const modelId = actor === "NARRATOR" ? NARRATOR_MODEL_ID : powerModelIds[actor];
     const pricing = modelId ? pricingByModel.get(modelId) : undefined;
     return pricing ? calculateTokenUsageCost(usage, pricing) : null;
@@ -394,19 +399,13 @@ function TokenUsagePanel({
     if (row.actor !== "TOTAL") {
       return {
         ...row,
-        thisTurnCost: costForActor(row.actor, row.thisTurn),
-        accumulatedCost: costForActor(row.actor, row.accumulated),
+        cost: costForActor(row.actor, row[scope]),
       };
     }
     const actorRows = rows.filter((candidate) => candidate.actor !== "TOTAL");
     return {
       ...row,
-      thisTurnCost: totalCost(
-        actorRows.map((candidate) => costForActor(candidate.actor, candidate.thisTurn)),
-      ),
-      accumulatedCost: totalCost(
-        actorRows.map((candidate) => costForActor(candidate.actor, candidate.accumulated)),
-      ),
+      cost: totalCost(actorRows.map((candidate) => costForActor(candidate.actor, candidate[scope]))),
     };
   });
   const hasUsage = rows.some(
@@ -418,101 +417,74 @@ function TokenUsagePanel({
   }
 
   return (
-    <Table
-      columnDefinitions={[
-        {
-          id: "actor",
-          header: "Power",
-          cell: (item) =>
-            item.actor === "NARRATOR" || item.actor === "TOTAL" ? (
-              <b>{item.actor === "NARRATOR" ? "Narrator" : "Total"}</b>
-            ) : (
-              <PowerBadge power={item.actor} />
-            ),
-        },
-        {
-          id: "callsThisTurn",
-          header: "Calls this turn",
-          cell: (item) => formatTokenCount(item.thisTurn.modelCallCount),
-        },
-        {
-          id: "callsAccumulated",
-          header: "Calls accumulated",
-          cell: (item) => formatTokenCount(item.accumulated.modelCallCount),
-        },
-        {
-          id: "costThisTurn",
-          header: "Cost this turn",
-          cell: (item) => formatCost(item.thisTurnCost),
-        },
-        {
-          id: "costAccumulated",
-          header: "Cost accumulated",
-          cell: (item) => formatCost(item.accumulatedCost),
-        },
-        {
-          id: "inputThisTurn",
-          header: "Input this turn",
-          cell: (item) => formatTokenCount(item.thisTurn.inputTokens),
-        },
-        {
-          id: "inputAccumulated",
-          header: "Input accumulated",
-          cell: (item) => formatTokenCount(item.accumulated.inputTokens),
-        },
-        {
-          id: "averageInputThisTurn",
-          header: "Avg. input/call this turn",
-          cell: (item) =>
-            formatAverageInputPerCall(
-              item.thisTurn.inputTokens,
-              item.thisTurn.modelCallCount,
-            ),
-        },
-        {
-          id: "averageInputAccumulated",
-          header: "Avg. input/call accumulated",
-          cell: (item) =>
-            formatAverageInputPerCall(
-              item.accumulated.inputTokens,
-              item.accumulated.modelCallCount,
-            ),
-        },
-        {
-          id: "outputThisTurn",
-          header: "Output this turn",
-          cell: (item) => formatTokenCount(item.thisTurn.outputTokens),
-        },
-        {
-          id: "outputAccumulated",
-          header: "Output accumulated",
-          cell: (item) => formatTokenCount(item.accumulated.outputTokens),
-        },
-        {
-          id: "cacheReadsThisTurn",
-          header: "Cache reads this turn",
-          cell: (item) => formatTokenCount(item.thisTurn.cacheReadInputTokens),
-        },
-        {
-          id: "cacheReadsAccumulated",
-          header: "Cache reads accumulated",
-          cell: (item) => formatTokenCount(item.accumulated.cacheReadInputTokens),
-        },
-        {
-          id: "cacheWritesThisTurn",
-          header: "Cache writes this turn",
-          cell: (item) => formatTokenCount(item.thisTurn.cacheWriteInputTokens),
-        },
-        {
-          id: "cacheWritesAccumulated",
-          header: "Cache writes accumulated",
-          cell: (item) => formatTokenCount(item.accumulated.cacheWriteInputTokens),
-        },
-      ]}
-      items={costRows}
-      trackBy="actor"
-      variant="embedded"
-    />
+    <SpaceBetween size="s">
+      <SegmentedControl
+        selectedId={scope}
+        onChange={({ detail }) =>
+          setScope(detail.selectedId as "thisTurn" | "accumulated")
+        }
+        options={[
+          { id: "thisTurn", text: "This phase" },
+          { id: "accumulated", text: "Up to this phase" },
+        ]}
+      />
+      <Table
+        columnDefinitions={[
+          {
+            id: "actor",
+            header: "Power",
+            cell: (item) =>
+              item.actor === "NARRATOR" || item.actor === "TOTAL" ? (
+                <b>{item.actor === "NARRATOR" ? "Narrator" : "Total"}</b>
+              ) : (
+                <PowerBadge power={item.actor} />
+              ),
+          },
+          {
+            id: "calls",
+            header: `Calls ${usageLabel.toLowerCase()}`,
+            cell: (item) => formatTokenCount(item[scope].modelCallCount),
+          },
+          {
+            id: "cost",
+            header: `Cost ${usageLabel.toLowerCase()}`,
+            cell: (item) => formatCost(item.cost),
+          },
+          {
+            id: "input",
+            header: `Input ${usageLabel.toLowerCase()}`,
+            cell: (item) => formatTokenCount(item[scope].inputTokens),
+          },
+          {
+            id: "averageInput",
+            header: `Avg. input/call ${usageLabel.toLowerCase()}`,
+            cell: (item) =>
+              formatAverageInputPerCall(
+                item[scope].inputTokens,
+                item[scope].modelCallCount,
+              ),
+          },
+          {
+            id: "output",
+            header: `Output ${usageLabel.toLowerCase()}`,
+            cell: (item) => formatTokenCount(item[scope].outputTokens),
+          },
+          {
+            id: "cacheReads",
+            header: `Cache reads ${usageLabel.toLowerCase()}`,
+            cell: (item) => formatTokenCount(item[scope].cacheReadInputTokens),
+          },
+          {
+            id: "cacheWrites",
+            header: `Cache writes ${usageLabel.toLowerCase()}`,
+            cell: (item) => formatTokenCount(item[scope].cacheWriteInputTokens),
+          },
+        ]}
+        items={costRows}
+        trackBy="actor"
+        variant="embedded"
+      />
+    </SpaceBetween>
   );
 }
 
