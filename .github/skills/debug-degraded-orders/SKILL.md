@@ -57,7 +57,11 @@ description: 'Root-cause a degraded turn (DEGRADED_EVENT frame, "X degraded (ILL
 
 ## Procedure
 
-1. **Find the execution's start time.**
+1. **Find the state-machine ARN and execution's start time.** Do not use
+  `aws stepfunctions list-state-machines`: diagnostic roles commonly lack that broad
+  permission. Obtain the ARN from the synthesized deployment artifact (for example,
+  `cdk/cdk.out/AiDiplomacy-Orchestration-dev.template.json`), from the stack's
+  CloudFormation outputs/resources, or from a previously recorded execution ARN. Then:
    ```bash
    aws stepfunctions list-executions \
      --state-machine-arn arn:aws:states:eu-central-1:180406016328:stateMachine:AiDiplomacy-Orchestration-dev-Game \
