@@ -513,6 +513,10 @@ export class OrchestrationStack extends StageStack {
       resultPath: "$.error",
     });
     ordersPhase.itemProcessor(invokeOrdersTurn);
+    const captureMovementResolutionPhase = new sfn.Pass(this, "CaptureMovementResolutionPhase", {
+      parameters: { "phase.$": "$.gameState.phase" },
+      resultPath: "$.resolutionPhase",
+    });
     const adjudicateOrders = new sfnTasks.LambdaInvoke(this, "AdjudicateOrders", {
       lambdaFunction: props.engineFunction,
       payload: sfn.TaskInput.fromObject({
@@ -530,7 +534,7 @@ export class OrchestrationStack extends StageStack {
         frames: [
           {
             type: "RESOLUTION",
-            "phase.$": "$.gameState.phase",
+            "phase.$": "$.resolutionPhase.phase",
             "timestamp.$": "$$.State.EnteredTime",
             "payload.$": "$.gameState.orderOutcomes",
           },
@@ -802,6 +806,10 @@ export class OrchestrationStack extends StageStack {
       resultPath: "$.error",
     });
     retreatTurns.itemProcessor(invokeRetreatTurn);
+    const captureRetreatsResolutionPhase = new sfn.Pass(this, "CaptureRetreatsResolutionPhase", {
+      parameters: { "phase.$": "$.gameState.phase" },
+      resultPath: "$.resolutionPhase",
+    });
     const adjudicateRetreats = new sfnTasks.LambdaInvoke(this, "AdjudicateRetreats", {
       lambdaFunction: props.engineFunction,
       payload: sfn.TaskInput.fromObject({
@@ -822,7 +830,7 @@ export class OrchestrationStack extends StageStack {
           frames: [
             {
               type: "RESOLUTION",
-              "phase.$": "$.gameState.phase",
+              "phase.$": "$.resolutionPhase.phase",
               "timestamp.$": "$$.State.EnteredTime",
               "payload.$": "$.gameState.orderOutcomes",
             },
@@ -840,6 +848,7 @@ export class OrchestrationStack extends StageStack {
     );
     selectRetreatRuntimes
       .next(retreatTurns)
+      .next(captureRetreatsResolutionPhase)
       .next(adjudicateRetreats)
       .next(writeRetreatsResolutionFrames)
       .next(diaryPhase);
@@ -920,6 +929,14 @@ export class OrchestrationStack extends StageStack {
       resultPath: "$.error",
     });
     buildTurns.itemProcessor(invokeBuildTurn);
+    const captureAdjustmentsResolutionPhase = new sfn.Pass(
+      this,
+      "CaptureAdjustmentsResolutionPhase",
+      {
+        parameters: { "phase.$": "$.gameState.phase" },
+        resultPath: "$.resolutionPhase",
+      },
+    );
     const adjudicateAdjustments = new sfnTasks.LambdaInvoke(this, "AdjudicateAdjustments", {
       lambdaFunction: props.engineFunction,
       payload: sfn.TaskInput.fromObject({
@@ -940,7 +957,7 @@ export class OrchestrationStack extends StageStack {
           frames: [
             {
               type: "RESOLUTION",
-              "phase.$": "$.gameState.phase",
+              "phase.$": "$.resolutionPhase.phase",
               "timestamp.$": "$$.State.EnteredTime",
               "payload.$": "$.gameState.orderOutcomes",
             },
@@ -991,6 +1008,7 @@ export class OrchestrationStack extends StageStack {
     selectActivePowers.next(checkEliminations);
     selectAdjustmentRuntimes
       .next(buildTurns)
+      .next(captureAdjustmentsResolutionPhase)
       .next(adjudicateAdjustments)
       .next(writeAdjustmentsResolutionFrames)
       .next(selectActivePowers);
@@ -1097,6 +1115,7 @@ export class OrchestrationStack extends StageStack {
     // the season that just ended.
     finishNegotiation
       .next(ordersPhase)
+      .next(captureMovementResolutionPhase)
       .next(adjudicateOrders)
       .next(writeResolutionFrames)
       .next(checkNeedsRetreats);

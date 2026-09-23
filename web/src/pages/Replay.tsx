@@ -526,10 +526,10 @@ interface LiveViewProps {
 
 /**
  * Builds the detail tabs for a single phase's frames, grouped by the shared
- * stage-to-tab mapping. Adjudication leads because it happens first in a turn
- * (orders are submitted, then the board resolves). Empty tabs are omitted so
- * the viewer only sees what exists; when nothing is present the caller renders
- * an explicit "No frames" state.
+ * stage-to-tab mapping. Adjudication follows the phase's agent activity, as
+ * the final outcome. Empty tabs are omitted so the viewer only sees what
+ * exists; when nothing is present the caller renders an explicit "No frames"
+ * state.
  *
  * For negotiation frames the active round (from the frame payload) is surfaced
  * as a header inside the Negotiations tab so negotiation rounds within a single
@@ -542,7 +542,10 @@ function phaseDetailTabs(frames: Frame[]) {
     orders: [],
     cleanup: [],
   };
-  frames.forEach((frame) => byTab[tabForFrame(frame)].push(frame));
+  frames.forEach((frame) => {
+    const tab = tabForFrame(frame);
+    if (tab) byTab[tab].push(frame);
+  });
 
   const negotiationRounds = Array.from(
     new Set(
@@ -559,11 +562,6 @@ function phaseDetailTabs(frames: Frame[]) {
       : undefined;
 
   const tabs = [
-    {
-      id: "cleanup" as const,
-      label: "Adjudication",
-      content: <FrameList frames={byTab.cleanup} />,
-    },
     {
       id: "narrator" as const,
       label: "Narrator & diaries",
@@ -587,6 +585,11 @@ function phaseDetailTabs(frames: Frame[]) {
       id: "orders" as const,
       label: "Orders",
       content: <FrameList frames={byTab.orders} />,
+    },
+    {
+      id: "cleanup" as const,
+      label: "Adjudication",
+      content: <FrameList frames={byTab.cleanup} />,
     },
   ];
   return tabs.filter((tab) => byTab[tab.id].length > 0);
@@ -879,7 +882,10 @@ function CompletedGameGrid({
       orders: [],
       cleanup: [],
     };
-    selectedFrames.forEach((frame) => groups[tabForFrame(frame)].push(frame));
+    selectedFrames.forEach((frame) => {
+      const tab = tabForFrame(frame);
+      if (tab) groups[tab].push(frame);
+    });
     return groups;
   }, [selectedFrames]);
 
@@ -1069,8 +1075,10 @@ const STAGE_TAB: Record<string, TurnTabId> = {
 
 // Maps a frame to the turn phase it belongs to: narration/diaries happen at turn start,
 // then negotiations, then orders, then adjudication/cleanup.
-function tabForFrame(frame: Frame): TurnTabId {
+function tabForFrame(frame: Frame): TurnTabId | null {
   switch (frame.type) {
+    case "BOARD_STATE":
+      return null;
     case "NARRATION":
     case "DIARY_ENTRY":
       return "narrator";
@@ -1321,11 +1329,7 @@ function FrameLine({ frame }: { frame: Frame }) {
         </Alert>
       );
     case "BOARD_STATE":
-      return (
-        <Box>
-          <b>Phase: {str(payload, "phase")}</b>
-        </Box>
-      );
+      return null;
     case "RESOLUTION": {
       const outcomes =
         (frame.payload as unknown as {

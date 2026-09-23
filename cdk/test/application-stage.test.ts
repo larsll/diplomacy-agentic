@@ -10,6 +10,33 @@ const STACK_NAMES = ["Data", "Engine", "Agent", "Orchestration", "Api", "Web"];
 // not test fixture data, and changes independently of what these tests need to assert.
 const TEST_GAME_CONFIG_PATH = join(__dirname, "fixtures/test-game-config.json");
 
+interface StateMachineState {
+  Parameters?: Record<string, unknown>;
+  ResultPath?: string;
+  Next?: string;
+}
+
+function stateMachineStates(template: Template): Record<string, StateMachineState> {
+  const resources = template.toJSON().Resources as Record<
+    string,
+    {
+      Type?: string;
+      Properties?: {
+        DefinitionString?: { "Fn::Join"?: [string, unknown[]] };
+      };
+    }
+  >;
+  const definition = Object.values(resources).find(
+    (resource) => resource.Type === "AWS::StepFunctions::StateMachine",
+  )?.Properties?.DefinitionString;
+  if (!definition?.["Fn::Join"]) throw new Error("State machine definition not found");
+
+  const [, fragments] = definition["Fn::Join"];
+  return (JSON.parse(
+    fragments.map((fragment) => (typeof fragment === "string" ? fragment : "RESOURCE")).join(""),
+  ) as { States: Record<string, StateMachineState> }).States;
+}
+
 describe.each(["dev", "demo"] as const)("%s application stage", (namespace) => {
   test("contains all six stage-aware stacks", () => {
     const app = new App();
@@ -382,6 +409,26 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
       },
     });
     orchestrationTemplate.resourceCountIs("AWS::XRay::SamplingRule", 0);
+    const states = stateMachineStates(orchestrationTemplate);
+    for (const [capture, adjudicate, write] of [
+      ["CaptureMovementResolutionPhase", "AdjudicateOrders", "WriteResolutionFrames"],
+      ["CaptureRetreatsResolutionPhase", "AdjudicateRetreats", "WriteRetreatsResolutionFrames"],
+      ["CaptureAdjustmentsResolutionPhase", "AdjudicateAdjustments", "WriteAdjustmentsResolutionFrames"],
+    ]) {
+      expect(states[capture]).toMatchObject({
+        Parameters: { "phase.$": "$.gameState.phase" },
+        ResultPath: "$.resolutionPhase",
+        Next: adjudicate,
+      });
+      expect(states[write]).toMatchObject({
+        Parameters: {
+          frames: [
+            { type: "RESOLUTION", "phase.$": "$.resolutionPhase.phase" },
+            { type: "BOARD_STATE", "phase.$": "$.gameState.phase" },
+          ],
+        },
+      });
+    }
     orchestrationTemplate.hasResourceProperties("AWS::StepFunctions::StateMachine", {
       DefinitionString: Match.objectLike({
         "Fn::Join": [
