@@ -240,6 +240,39 @@ def test_adjudicate_movement_resolves_equal_strength_bounce() -> None:
     assert outcomes[("GERMANY", "Munich")] == "bounced, holds at Munich"
 
 
+def test_adjudicate_movement_reports_chained_moves_into_defaulted_friendly_holds_as_bounced(
+) -> None:
+    state = {
+        **initialize_standard_game(),
+        "units": [
+            {"power": "GERMANY", "type": "ARMY", "location": "Bohemia"},
+            {"power": "GERMANY", "type": "ARMY", "location": "Munich"},
+            {"power": "GERMANY", "type": "ARMY", "location": "Berlin"},
+        ],
+    }
+
+    result = adjudicate_movement(
+        state,
+        {
+            "GERMANY": [
+                {"type": "MOVE", "location": "Bohemia", "destination": "Munich"},
+                {"type": "MOVE", "location": "Munich", "destination": "Berlin"},
+            ]
+        },
+    )
+
+    assert {
+        (unit["power"], unit["type"], unit["location"]) for unit in result["units"]
+    } == {
+        ("GERMANY", "ARMY", "Bohemia"),
+        ("GERMANY", "ARMY", "Munich"),
+        ("GERMANY", "ARMY", "Berlin"),
+    }
+    outcomes = {(o["power"], o["location"]): o["result"] for o in result["orderOutcomes"]}
+    assert outcomes[("GERMANY", "Bohemia")] == "bounced, holds at Bohemia"
+    assert outcomes[("GERMANY", "Munich")] == "bounced, holds at Munich"
+
+
 def test_adjudicate_movement_recomputes_supply_centers_entering_winter_adjustment() -> None:
     """A fleet occupying a coastal SC like Norway at Fall's end must count as owned as soon as
     the state transitions to WINTER-ADJUSTMENT, not only later inside adjudicate_adjustments -

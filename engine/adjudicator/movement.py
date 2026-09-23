@@ -157,7 +157,7 @@ def adjudicate_movement(
         "units": serialized_units,
         "dislodged": sorted_dislodged,
         "orderOutcomes": _movement_order_outcomes(
-            state, orders_by_power, serialized_units, sorted_dislodged, resolutions, defaulted_holds
+            state, orders_by_power, sorted_dislodged, resolutions, defaulted_holds
         ),
     }
     if new_phase.endswith("WINTER-ADJUSTMENT"):
@@ -186,7 +186,6 @@ def _order_outcome_text(
     power: str,
     order: Mapping[str, Any],
     prev_units: set[tuple[str, str, str]],
-    new_units: set[tuple[str, str, str]],
     dislodged: Mapping[tuple[str, str], Mapping[str, Any]],
     resolutions: Mapping[str, bool],
 ) -> str:
@@ -198,13 +197,7 @@ def _order_outcome_text(
 
     detail = dislodged.get((power, location))
     if order["type"] in ("MOVE", "CONVOY_MOVE"):
-        destination = order["destination"]
-        # Single-coast fleet destinations are serialized back as "<Territory> Coast".
-        if (power, unit_type, destination) in new_units or (
-            power,
-            unit_type,
-            f"{destination} Coast",
-        ) in new_units:
+        if resolutions[location]:
             return "succeeded"
         if detail is not None:
             options = detail["retreatOptions"]
@@ -226,7 +219,6 @@ def _order_outcome_text(
 def _movement_order_outcomes(
     state: Mapping[str, Any],
     orders_by_power: Mapping[str, Iterable[Mapping[str, Any]]],
-    new_units: Sequence[Mapping[str, Any]],
     dislodged: Sequence[Mapping[str, Any]],
     resolutions: Mapping[str, bool],
     defaulted_holds: Mapping[str, Sequence[str]] | None = None,
@@ -238,7 +230,6 @@ def _movement_order_outcomes(
     ``source: "SYSTEM_DEFAULT"`` records (ADR 0010), never collapsed into the agent's records.
     """
     prev_units = {(u["power"], u["type"], u["location"]) for u in state["units"]}
-    new_unit_keys = {(u["power"], u["type"], u["location"]) for u in new_units}
     dislodged_by_key = {(d["power"], d["location"]): d for d in dislodged}
     # Flatten every power's orders (preserving phase order) so complexity — which
     # is relational across the whole phase, including cross-power edges — can be
@@ -258,7 +249,7 @@ def _movement_order_outcomes(
                 "power": power,
                 "source": "AGENT",
                 "result": _order_outcome_text(
-                    power, order, prev_units, new_unit_keys, dislodged_by_key, resolutions
+                    power, order, prev_units, dislodged_by_key, resolutions
                 ),
                 # Intent (ADR 0010): a pure function of the order's shape, independent of the
                 # outcome stamped above. Lets stats separate "defensive orders that landed"
