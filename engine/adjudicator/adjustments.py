@@ -193,6 +193,9 @@ def validate_adjustment_orders_partial(
                 raise IllegalOrderError(f"Unknown adjustment order type: {single['type']}")
 
         result = _per_order_result(order, functools.partial(check, quota=valid_so_far))
+        # Build/disband phase has no offensive/defensive intent to classify (ADR 0010):
+        # the record carries classification explicitly as UNKNOWN rather than omitting it.
+        result["classification"] = "UNKNOWN"
         results.append(result)
         if result["error"] is None:
             valid_so_far += 1
@@ -292,7 +295,12 @@ def _adjustment_order_outcomes(
     orders_by_power: Mapping[str, Iterable[Mapping[str, Any]]],
     new_units: Sequence[Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Summarize every submitted build/disband order's outcome, for models and the replay UI."""
+    """Summarize every submitted build/disband order's outcome, for models and the replay UI.
+
+    Every record is stamped ``source: "AGENT"`` (builds/disbands are always agent-driven, so
+    there is no SYSTEM_DEFAULT record here) and ``classification: "UNKNOWN"`` — the build
+    phase has no offensive/defensive intent (ADR 0010).
+    """
     new_unit_keys = {(u["power"], u["type"], u["location"]) for u in new_units}
     outcomes: list[dict[str, Any]] = []
     for power, orders in orders_by_power.items():
@@ -309,5 +317,13 @@ def _adjustment_order_outcomes(
                 )
             else:
                 result = "disbanded"
-            outcomes.append({**order, "power": power, "result": result})
+            outcomes.append(
+                {
+                    **order,
+                    "power": power,
+                    "source": "AGENT",
+                    "result": result,
+                    "classification": "UNKNOWN",
+                }
+            )
     return outcomes

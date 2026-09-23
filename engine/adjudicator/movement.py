@@ -10,6 +10,7 @@ from pydip.turn.resolve import _init_resolution, _resolve, compute_retreats
 
 from ._shared import _normalize_orders_by_power, _per_order_result
 from ._types import _POWER_FROM_PYDIP, IllegalOrderError
+from .classification import classify_order, complexity_for_orders
 from .commands import _build_command
 from .serialization import (
     _phase_after_movement,
@@ -59,15 +60,26 @@ def validate_orders_partial(
 ) -> list[dict[str, Any]]:
     """Validate movement orders one at a time, returning a per-order outcome.
 
-    Returns a list (same order as input) of ``{"order": ..., "error": <str | None>}``;
-    ``error`` is ``None`` for a legal, non-duplicate order. Duplicate-unit policy is
-    keep-first-drop-second: the first order for a unit is legal, any later order for the
-    same unit is rejected with a "Multiple orders submitted" error.
+    Returns a list (same order as input) of ``{"order": ..., "error": <str | None>,
+    "classification": <OFFENSIVE | DEFENSIVE | UNKNOWN>, "complexity": <LOW | MEDIUM | HIGH>}``;
+    ``error`` is ``None`` for a legal, non-duplicate order. ``classification`` records the
+    order's intent per ADR 0010 (a function of the order's shape, not its legality).
+    ``complexity`` records how many pieces and powers the order coordinates per ADR 0010
+    (a function of the submitted order group and state, not its legality). Duplicate-unit
+    policy is keep-first-drop-second: the first order for a unit is legal, any later order
+    for the same unit is rejected with a "Multiple orders submitted" error.
     """
     game_map, players = _reconstruct_position(state)
+    order_list = list(orders)
+    # Every order here belongs to ``power``; pass it per-order so cross-power
+    # detection (a foreign unit supporting this power's unit) still works via
+    # ``state["units"]`` even though the submitter list is single-power.
+    complexities = complexity_for_orders(
+        order_list, powers=[power] * len(order_list), state=state
+    )
     seen_units: set[Unit] = set()
     results: list[dict[str, Any]] = []
-    for order in orders:
+    for order, complexity in zip(order_list, complexities, strict=True):
 
         def check(single: Mapping[str, Any]) -> Any:
             command = _build_command(game_map, players, power, single)
@@ -79,7 +91,10 @@ def validate_orders_partial(
             seen_units.add(command.unit)
             return command
 
-        results.append(_per_order_result(order, check))
+        result = _per_order_result(order, check)
+        result["classification"] = classify_order(order)
+        result["complexity"] = complexity
+        results.append(result)
     return results
 
 
@@ -106,9 +121,15 @@ def adjudicate_movement(
     except (AssertionError, KeyError, StopIteration, TypeError) as error:
         raise IllegalOrderError("At least one submitted order is illegal") from error
 
+    # Track the engine's silent default (a hold for any unit with no submitted order) so it
+    # can be surfaced as a distinct SYSTEM_DEFAULT record (ADR 0010) instead of vanishing.
+    defaulted_holds: dict[str, list[str]] = {}
     for player in players.values():
         for unit in player.units:
-            commands_by_unit.setdefault(unit, HoldCommand(player, unit))
+            if unit in commands_by_unit:
+                continue
+            commands_by_unit[unit] = HoldCommand(player, unit)
+            defaulted_holds.setdefault(_POWER_FROM_PYDIP[player.name], []).append(unit.position)
 
     retreat_map, resolutions = _resolve_turn_with_resolutions(
         game_map, list(commands_by_unit.values())
@@ -136,7 +157,7 @@ def adjudicate_movement(
         "units": serialized_units,
         "dislodged": sorted_dislodged,
         "orderOutcomes": _movement_order_outcomes(
-            state, orders_by_power, serialized_units, sorted_dislodged, resolutions
+            state, orders_by_power, serialized_units, sorted_dislodged, resolutions, defaulted_holds
         ),
     }
     if new_phase.endswith("WINTER-ADJUSTMENT"):
@@ -208,19 +229,59 @@ def _movement_order_outcomes(
     new_units: Sequence[Mapping[str, Any]],
     dislodged: Sequence[Mapping[str, Any]],
     resolutions: Mapping[str, bool],
+    defaulted_holds: Mapping[str, Sequence[str]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Summarize every submitted movement-phase order's outcome, for models and the replay UI."""
+    """Summarize every submitted movement-phase order's outcome, for models and the replay UI.
+
+    Every record a submitted agent produced is stamped ``source: "AGENT"``. Units the engine
+    silently defaulted to a hold (no order submitted) are appended as distinct
+    ``source: "SYSTEM_DEFAULT"`` records (ADR 0010), never collapsed into the agent's records.
+    """
     prev_units = {(u["power"], u["type"], u["location"]) for u in state["units"]}
     new_unit_keys = {(u["power"], u["type"], u["location"]) for u in new_units}
     dislodged_by_key = {(d["power"], d["location"]): d for d in dislodged}
-    return [
-        {
-            **order,
-            "power": power,
-            "result": _order_outcome_text(
-                power, order, prev_units, new_unit_keys, dislodged_by_key, resolutions
-            ),
-        }
-        for power, orders in orders_by_power.items()
-        for order in orders
-    ]
+    # Flatten every power's orders (preserving phase order) so complexity — which
+    # is relational across the whole phase, including cross-power edges — can be
+    # graded in one pass over the full coordination graph.
+    flat_orders: list[Mapping[str, Any]] = []
+    flat_powers: list[str] = []
+    for power, orders in orders_by_power.items():
+        for order in orders:
+            flat_orders.append(order)
+            flat_powers.append(power)
+    complexities = complexity_for_orders(flat_orders, powers=flat_powers, state=state)
+    outcomes: list[dict[str, Any]] = []
+    for order, power, complexity in zip(flat_orders, flat_powers, complexities, strict=True):
+        outcomes.append(
+            {
+                **order,
+                "power": power,
+                "source": "AGENT",
+                "result": _order_outcome_text(
+                    power, order, prev_units, new_unit_keys, dislodged_by_key, resolutions
+                ),
+                # Intent (ADR 0010): a pure function of the order's shape, independent of the
+                # outcome stamped above. Lets stats separate "defensive orders that landed"
+                # from "offensive ones that bounced" without re-deriving intent.
+                "classification": classify_order(order),
+                # Complexity (ADR 0010): how many pieces and powers this order coordinates,
+                # independent of the outcome above.
+                "complexity": complexity,
+            }
+        )
+    # A unit the engine silently defaulted to a hold is a separate SYSTEM_DEFAULT record,
+    # never collapsed into (or lost behind) the agent's submitted records (ADR 0010).
+    for power, locations in sorted((defaulted_holds or {}).items()):
+        for location in sorted(locations):
+            outcomes.append(
+                {
+                    "type": "HOLD",
+                    "location": location,
+                    "power": power,
+                    "source": "SYSTEM_DEFAULT",
+                    "result": "held",
+                    "classification": "DEFENSIVE",
+                    "complexity": "LOW",
+                }
+            )
+    return outcomes

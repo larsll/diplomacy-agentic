@@ -394,7 +394,9 @@ def test_adjudicate_retreats_moves_to_legal_destination() -> None:
             "location": "Burgundy",
             "destination": "Paris",
             "power": "FRANCE",
+            "source": "AGENT",
             "result": "succeeded",
+            "classification": "UNKNOWN",
         }
     ]
 
@@ -511,7 +513,9 @@ def test_adjudicate_adjustments_updates_ownership_and_builds_at_home_center() ->
             "unitType": "ARMY",
             "location": "Berlin",
             "power": "GERMANY",
+            "source": "AGENT",
             "result": "succeeded",
+            "classification": "UNKNOWN",
         }
     ]
 
@@ -1110,6 +1114,12 @@ def test_lambda_handler_dispatches_partial_validators() -> None:
     )
 
     assert len(result["results"]) == 2
-    assert all(set(entry) == {"order", "error"} for entry in result["results"])
+    assert all(
+        set(entry) == {"order", "error", "classification", "complexity"}
+        for entry in result["results"]
+    )
     assert result["results"][0]["error"] is None
+    assert result["results"][0]["classification"] == "DEFENSIVE"
     assert result["results"][1]["error"] is not None
+    # Illegal (Liverpool can't reach Paris) but still classifiable by shape.
+    assert result["results"][1]["classification"] == "OFFENSIVE"

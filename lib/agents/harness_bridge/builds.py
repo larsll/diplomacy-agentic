@@ -37,12 +37,20 @@ class _ForfeitFailure:
 
     Carries the re-ask's *own* detail/warnings so a caller's final DEGRADED_EVENT reflects what
     actually happened on this confirmation call, not a stale error from the pre-confirmation
-    attempt that prompted the re-ask in the first place.
+    attempt that prompted the re-ask in the first place. ``rejected`` holds the ADR 0010
+    rejected-entry records for the (all-invalid) sheet so they can be persisted on the final
+    DEGRADED_EVENT instead of disappearing behind the aggregate detail.
     """
 
-    def __init__(self, detail: str, warnings: list[str] | None = None) -> None:
+    def __init__(
+        self,
+        detail: str,
+        warnings: list[str] | None = None,
+        rejected: list[dict[str, Any]] | None = None,
+    ) -> None:
         self.detail = detail
         self.warnings = warnings or []
+        self.rejected = rejected or []
 
 
 def _maybe_confirm_build_forfeiture(
@@ -166,7 +174,7 @@ def _confirm_build_forfeiture(
             ],
         )
         return {"power": power, "orders": orders}
-    salvaged = _salvage_valid_orders(
+    salvaged, rejected = _salvage_valid_orders(
         game_id,
         power,
         phase,
@@ -184,7 +192,7 @@ def _confirm_build_forfeiture(
     )
     if salvaged is not None:
         return salvaged
-    return _ForfeitFailure(error_detail, order_warnings)
+    return _ForfeitFailure(error_detail, order_warnings, rejected)
 
 
 def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -351,7 +359,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             )
             return {"power": power, "orders": orders}
         if attempt == retry_limit:
-            salvaged = _salvage_valid_orders(
+            salvaged, rejected = _salvage_valid_orders(
                 game_id,
                 power,
                 phase,
@@ -387,6 +395,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                     "ILLEGAL_ORDER",
                     confirmed.detail,
                     warnings=confirmed.warnings,
+                    rejected=confirmed.rejected,
                     model_invocations=model_invocations,
                 )
             return _write_builds_degraded(
@@ -396,6 +405,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 "ILLEGAL_ORDER",
                 error_detail,
                 warnings=order_warnings,
+                rejected=rejected,
                 model_invocations=model_invocations,
             )
         messages = _continue_messages(

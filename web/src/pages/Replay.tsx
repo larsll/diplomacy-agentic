@@ -7,6 +7,7 @@ import Container from "@cloudscape-design/components/container";
 import ContentLayout from "@cloudscape-design/components/content-layout";
 import Grid from "@cloudscape-design/components/grid";
 import Header from "@cloudscape-design/components/header";
+import SegmentedControl from "@cloudscape-design/components/segmented-control";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
 import Table from "@cloudscape-design/components/table";
@@ -38,6 +39,10 @@ import {
   latestPhaseInfo,
   seasonInNegotiation,
 } from "../liveView";
+import {
+  summarizeOrderStatistics,
+  type OrderStatistics,
+} from "../replayStatistics";
 import { useSplitPanel } from "../splitPanelContext";
 
 const POLL_INTERVAL_MS = 4000;
@@ -241,6 +246,100 @@ function buildScorePanel(board: BoardPayload) {
         ]}
         items={powers}
         trackBy={(item) => item}
+      />
+    </SpaceBetween>
+  );
+}
+
+function formatIntent(statistics: OrderStatistics): string {
+  return [
+    statistics.offensive > 0 && `Offensive ${statistics.offensive}`,
+    statistics.defensive > 0 && `Defensive ${statistics.defensive}`,
+    statistics.unknown > 0 && `Unknown ${statistics.unknown}`,
+  ]
+    .filter(Boolean)
+    .join(" · ") || "-";
+}
+
+function formatComplexity(statistics: OrderStatistics): string {
+  return [
+    statistics.lowComplexity > 0 && `Low ${statistics.lowComplexity}`,
+    statistics.mediumComplexity > 0 && `Medium ${statistics.mediumComplexity}`,
+    statistics.highComplexity > 0 && `High ${statistics.highComplexity}`,
+  ]
+    .filter(Boolean)
+    .join(" · ") || "-";
+}
+
+function formatResolution(statistics: OrderStatistics): string {
+  return [
+    statistics.moved > 0 && `Moved ${statistics.moved}`,
+    statistics.held > 0 && `Held ${statistics.held}`,
+    statistics.bounced > 0 && `Bounced ${statistics.bounced}`,
+    statistics.dislodged > 0 && `Dislodged ${statistics.dislodged}`,
+    statistics.supportGiven > 0 && `Support given ${statistics.supportGiven}`,
+    statistics.supportCut > 0 && `Support cut ${statistics.supportCut}`,
+    statistics.convoySucceeded > 0 && `Convoy succeeded ${statistics.convoySucceeded}`,
+    statistics.convoyDisrupted > 0 && `Convoy disrupted ${statistics.convoyDisrupted}`,
+    statistics.other > 0 && `Other ${statistics.other}`,
+  ]
+    .filter(Boolean)
+    .join(" · ") || "-";
+}
+
+function OrderStatisticsTable({
+  heading,
+  statistics,
+}: {
+  heading: string;
+  statistics: OrderStatistics[];
+}) {
+  return (
+    <SpaceBetween size="xxs">
+      <Header variant="h3">{heading}</Header>
+      <Table
+        columnDefinitions={[
+          { id: "power", header: "Power", cell: (item) => <PowerBadge power={item.power} /> },
+          { id: "intent", header: "Intent", cell: (item) => formatIntent(item) },
+          { id: "complexity", header: "Complexity", cell: (item) => formatComplexity(item) },
+          { id: "resolution", header: "Resolution", cell: (item) => formatResolution(item) },
+          { id: "invalid", header: "Invalid", cell: (item) => item.invalid },
+          { id: "degraded", header: "Degraded", cell: (item) => item.degraded },
+        ]}
+        items={statistics}
+        trackBy="power"
+        variant="embedded"
+      />
+    </SpaceBetween>
+  );
+}
+
+function OrderStatisticsPanel({
+  phase,
+  phaseFrames,
+  cumulativeFrames,
+  powers,
+}: {
+  phase: string;
+  phaseFrames: Frame[];
+  cumulativeFrames: Frame[];
+  powers: string[];
+}) {
+  const [scope, setScope] = useState<"phase" | "cumulative">("phase");
+  const cumulative = scope === "cumulative";
+  return (
+    <SpaceBetween size="s">
+      <SegmentedControl
+        selectedId={scope}
+        onChange={({ detail }) => setScope(detail.selectedId as "phase" | "cumulative")}
+        options={[
+          { id: "phase", text: "This phase" },
+          { id: "cumulative", text: "Up to this phase" },
+        ]}
+      />
+      <OrderStatisticsTable
+        heading={cumulative ? `Up to now: through ${phase}` : `This phase: ${phase}`}
+        statistics={summarizeOrderStatistics(cumulative ? cumulativeFrames : phaseFrames, powers)}
       />
     </SpaceBetween>
   );
@@ -852,6 +951,18 @@ function CompletedGameGrid({
                       variant="embedded"
                     />
                   ),
+              },
+              {
+                id: "statistics",
+                label: "Statistics",
+                content: (
+                  <OrderStatisticsPanel
+                    phase={selectedTurn.phase}
+                    phaseFrames={selectedFrames}
+                    cumulativeFrames={frames.slice(0, selectedTurn.endIndex + 1)}
+                    powers={powers}
+                  />
+                ),
               },
               {
                 id: "tokens",

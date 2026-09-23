@@ -76,6 +76,7 @@ def _write_orders_degraded(
     reason: str,
     detail: str = "",
     warnings: list[str] | None = None,
+    rejected: list[dict[str, Any]] | None = None,
     model_invocations: list[RuntimeModelInvocation] | None = None,
 ) -> dict[str, Any]:
     _log_event(
@@ -97,6 +98,8 @@ def _write_orders_degraded(
     }
     if warnings:
         payload["warnings"] = warnings
+    if rejected:
+        payload["rejected"] = rejected
     add_token_usage(payload, model_invocations or [])
     write_frames(
         game_id,
@@ -156,6 +159,7 @@ def _write_retreats_degraded(
     phase: str,
     reason: str,
     detail: str = "",
+    rejected: list[dict[str, Any]] | None = None,
     model_invocations: list[RuntimeModelInvocation] | None = None,
 ) -> dict[str, Any]:
     _log_event(
@@ -180,6 +184,7 @@ def _write_retreats_degraded(
                     "fallback": "DISBAND",
                     "stage": "RETREATS",
                     "detail": detail,
+                    **({"rejected": rejected} if rejected else {}),
                     **({"tokenUsage": usage} if (usage := _token_usage(model_invocations)) else {}),
                 },
             }
@@ -195,6 +200,7 @@ def _write_builds_degraded(
     reason: str,
     detail: str = "",
     warnings: list[str] | None = None,
+    rejected: list[dict[str, Any]] | None = None,
     model_invocations: list[RuntimeModelInvocation] | None = None,
 ) -> dict[str, Any]:
     _log_event(
@@ -216,6 +222,8 @@ def _write_builds_degraded(
     }
     if warnings:
         payload["warnings"] = warnings
+    if rejected:
+        payload["rejected"] = rejected
     add_token_usage(payload, model_invocations or [])
     write_frames(
         game_id,

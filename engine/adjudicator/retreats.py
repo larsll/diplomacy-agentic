@@ -118,7 +118,11 @@ def validate_retreat_orders_partial(
             seen_units.add(command.unit)
             return command
 
-        results.append(_per_order_result(order, check))
+        result = _per_order_result(order, check)
+        # Retreat/adjustment phases have no offensive/defensive intent to classify (ADR 0010):
+        # the record carries classification explicitly as UNKNOWN rather than omitting it.
+        result["classification"] = "UNKNOWN"
+        results.append(result)
     return results
 
 
@@ -130,6 +134,8 @@ def adjudicate_retreats(
     retreat_map, players = _reconstruct_retreat_position(state)
     commands_by_unit: dict[Unit, Any] = {}
     orders_by_power = _normalize_orders_by_power(orders_by_power)
+    # Dislodged units the engine silently defaulted to disband, for SYSTEM_DEFAULT records.
+    defaulted_disbands: dict[str, list[str]] = {}
 
     try:
         for power, orders in orders_by_power.items():
@@ -148,13 +154,17 @@ def adjudicate_retreats(
                     raise IllegalOrderError(f"Unknown retreat order type: {order['type']}")
                 commands_by_unit[unit] = command
 
+        # A dislodged unit with no submitted retreat order is silently defaulted to disband by
+        # the rules; surface it as a distinct SYSTEM_DEFAULT record (ADR 0010).
         for player_name, unit_results in retreat_map.items():
             player = players[_POWER_FROM_PYDIP[player_name]]
             for unit, retreat_options in unit_results.items():
-                if retreat_options is not None:
-                    commands_by_unit.setdefault(
-                        unit, RetreatDisbandCommand(retreat_map, player, unit)
-                    )
+                if retreat_options is None or unit in commands_by_unit:
+                    continue
+                commands_by_unit[unit] = RetreatDisbandCommand(retreat_map, player, unit)
+                defaulted_disbands.setdefault(
+                    _POWER_FROM_PYDIP[player_name], []
+                ).append(unit.position)
     except IllegalOrderError:
         raise
     except (AssertionError, KeyError, StopIteration, TypeError) as error:
@@ -168,7 +178,9 @@ def adjudicate_retreats(
         "phase": new_phase,
         "units": serialized_units,
         "dislodged": [],
-        "orderOutcomes": _retreat_order_outcomes(orders_by_power, serialized_units),
+        "orderOutcomes": _retreat_order_outcomes(
+            orders_by_power, serialized_units, defaulted_disbands
+        ),
     }
     if new_phase.endswith("WINTER-ADJUSTMENT"):
         result["supplyCenters"] = _recompute_supply_centers(state, resolved_units)
@@ -178,8 +190,15 @@ def adjudicate_retreats(
 def _retreat_order_outcomes(
     orders_by_power: Mapping[str, Iterable[Mapping[str, Any]]],
     new_units: Sequence[Mapping[str, Any]],
+    defaulted_disbands: Mapping[str, Sequence[str]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Summarize every submitted retreat-phase order's outcome, for models and the replay UI."""
+    """Summarize every submitted retreat-phase order's outcome, for models and the replay UI.
+
+    Every agent-submitted record is stamped ``source: "AGENT"`` and ``classification:
+    "UNKNOWN"`` (retreats have no offensive/defensive intent, ADR 0010). Dislodged units the
+    engine silently defaulted to disband are appended as distinct ``source: "SYSTEM_DEFAULT"``
+    records, never collapsed into the agent's records.
+    """
     new_unit_keys = {(u["power"], u["location"]) for u in new_units}
     outcomes: list[dict[str, Any]] = []
     for power, orders in orders_by_power.items():
@@ -195,5 +214,27 @@ def _retreat_order_outcomes(
                     or (power, f"{destination} Coast") in new_unit_keys
                     else "failed"
                 )
-            outcomes.append({**order, "power": power, "result": result})
+            outcomes.append(
+                {
+                    **order,
+                    "power": power,
+                    "source": "AGENT",
+                    "result": result,
+                    "classification": "UNKNOWN",
+                }
+            )
+    # A dislodged unit the engine silently defaulted to disband is a separate SYSTEM_DEFAULT
+    # record (ADR 0010), never collapsed into (or lost behind) the agent's submitted records.
+    for power, locations in sorted((defaulted_disbands or {}).items()):
+        for location in sorted(locations):
+            outcomes.append(
+                {
+                    "type": "DISBAND",
+                    "location": location,
+                    "power": power,
+                    "source": "SYSTEM_DEFAULT",
+                    "result": "disbanded",
+                    "classification": "UNKNOWN",
+                }
+            )
     return outcomes

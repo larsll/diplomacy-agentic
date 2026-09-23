@@ -2454,7 +2454,15 @@ def test_orders_turn_handler_salvages_valid_subset_on_final_attempt(
     assert result == {
         "power": "FRANCE",
         "orders": [valid_order],
-        "rejected": [{"order": invalid_order, "reason": "'XXX' is not a legal destination."}],
+        "rejected": [
+            {
+                "order": invalid_order,
+                "reason": "'XXX' is not a legal destination.",
+                "source": "AGENT",
+                "classification": "UNKNOWN",
+                "outcome": "INVALID",
+            }
+        ],
     }
     frames = write_frames_mock.call_args.args[1]
     assert frames[0]["type"] == "DEGRADED_EVENT"
@@ -2463,6 +2471,8 @@ def test_orders_turn_handler_salvages_valid_subset_on_final_attempt(
     assert frames[0]["payload"]["stage"] == "ORDERS"
     assert frames[0]["payload"]["orders"] == [valid_order]
     assert len(frames[0]["payload"]["rejected"]) == 1
+    assert frames[0]["payload"]["rejected"][0]["source"] == "AGENT"
+    assert frames[0]["payload"]["rejected"][0]["outcome"] == "INVALID"
 
 
 def test_orders_turn_handler_degrades_when_nothing_salvageable(
@@ -2507,6 +2517,12 @@ def test_orders_turn_handler_degrades_when_nothing_salvageable(
     assert frames[0]["payload"]["reason"] == "ILLEGAL_ORDER"
     assert frames[0]["payload"]["fallback"] == "HOLD"
     assert frames[0]["payload"]["stage"] == "ORDERS"
+    # ADR test 3: fully illegal sheet persists every rejected AGENT/*/INVALID record
+    assert len(frames[0]["payload"]["rejected"]) == 1
+    assert frames[0]["payload"]["rejected"][0]["order"] == bad_order
+    assert frames[0]["payload"]["rejected"][0]["source"] == "AGENT"
+    assert frames[0]["payload"]["rejected"][0]["classification"] == "UNKNOWN"
+    assert frames[0]["payload"]["rejected"][0]["outcome"] == "INVALID"
 
 
 def test_orders_turn_handler_degrade_frame_carries_recovery_warnings(
@@ -2664,12 +2680,22 @@ def test_retreats_turn_handler_salvages_valid_subset(
     assert result == {
         "power": "FRANCE",
         "orders": [valid_order],
-        "rejected": [{"order": invalid_order, "reason": "'Paris' is not a legal retreat."}],
+        "rejected": [
+            {
+                "order": invalid_order,
+                "reason": "'Paris' is not a legal retreat.",
+                "source": "AGENT",
+                "classification": "UNKNOWN",
+                "outcome": "INVALID",
+            }
+        ],
     }
     frames = write_frames_mock.call_args.args[1]
     assert frames[0]["type"] == "DEGRADED_EVENT"
     assert frames[0]["payload"]["fallback"] == "SALVAGE"
     assert frames[0]["payload"]["stage"] == "RETREATS"
+    assert frames[0]["payload"]["rejected"][0]["source"] == "AGENT"
+    assert frames[0]["payload"]["rejected"][0]["outcome"] == "INVALID"
 
 
 def test_builds_turn_handler_salvages_valid_subset_without_reask(
@@ -2718,12 +2744,22 @@ def test_builds_turn_handler_salvages_valid_subset_without_reask(
     assert result == {
         "power": "FRANCE",
         "orders": [valid_order],
-        "rejected": [{"order": invalid_order, "reason": "'XXX' is not a valid territory name."}],
+        "rejected": [
+            {
+                "order": invalid_order,
+                "reason": "'XXX' is not a valid territory name.",
+                "source": "AGENT",
+                "classification": "UNKNOWN",
+                "outcome": "INVALID",
+            }
+        ],
     }
     frames = write_frames_mock.call_args.args[1]
     assert frames[0]["type"] == "DEGRADED_EVENT"
     assert frames[0]["payload"]["fallback"] == "SALVAGE"
     assert frames[0]["payload"]["stage"] == "BUILDS"
+    assert frames[0]["payload"]["rejected"][0]["source"] == "AGENT"
+    assert frames[0]["payload"]["rejected"][0]["outcome"] == "INVALID"
     # Two invokes: the (partially salvageable) loop attempt, then a confirmation to
     # resolve the pending submit_orders tool use with the salvage outcome. No forfeit
     # re-ask is needed because salvage succeeded.
