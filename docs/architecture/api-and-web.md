@@ -54,10 +54,10 @@ every build.
 
 The Web stack can optionally configure a CloudFront alias + Route53 records using an existing
 hosted zone. The stack creates and DNS-validates the ACM certificate in `us-east-1` (required by
-CloudFront) against that zone. Provide all three CDK context values together:
+CloudFront) against that zone. Provide a single CDK context value:
 
-- `webDomainName` (for example `diplomacy.example.com`)
-- `webHostedZoneId`
-- `webHostedZoneName`
+- `webDomainName` — the registered domain name whose Route 53 hosted zone already exists
+  (for example `example.com`). The SPA is served from `diplomacy-<namespace>.<domain>`.
+  `HostedZone.fromLookup` resolves the zone by name at synth time.
 
-If these are omitted, the deployment keeps the default CloudFront distribution domain.
+If omitted, the deployment keeps the default CloudFront distribution domain.

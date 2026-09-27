@@ -129,45 +129,46 @@ describe.each(["dev", "demo"] as const)("%s web hosting infrastructure", (namesp
 
   test("optionally configures CloudFront + Route53 custom domain wiring", () => {
     const app = new App();
+    // Preseed the Route53 hosted zone lookup so the test is deterministic
+    app.node.setContext("route53:findHostedZone/example.com", {
+      Id: "Z0123456789ABCDEF",
+      Name: "example.com.",
+    });
     const stage = new AiDiplomacyStage(app, namespace, {
       env: { account: "111111111111", region: "eu-central-1" },
       namespace,
       bundlePythonDependencies: false,
       gameConfigPath: TEST_GAME_CONFIG_PATH,
-      webCustomDomain: {
-        domainName: `spa-${namespace}.example.com`,
-        hostedZoneId: "Z0123456789ABCDEF",
-        hostedZoneName: "example.com",
-      },
+      webDomainName: "example.com",
     });
     const webTemplate = Template.fromStack(stage.applicationStacks[5]);
     const apiTemplate = Template.fromStack(stage.applicationStacks[4]);
 
     webTemplate.hasResourceProperties("AWS::CloudFront::Distribution", {
       DistributionConfig: {
-        Aliases: [`spa-${namespace}.example.com`],
+        Aliases: [`diplomacy-${namespace}.example.com`],
         ViewerCertificate: Match.objectLike({
           AcmCertificateArn: Match.anyValue(),
         }),
       },
     });
     webTemplate.resourceCountIs("AWS::Route53::RecordSet", 2);
-    webTemplate.hasOutput("SiteUrl", { Value: `https://spa-${namespace}.example.com` });
+    webTemplate.hasOutput("SiteUrl", { Value: `https://diplomacy-${namespace}.example.com` });
 
     apiTemplate.hasResourceProperties("AWS::Lambda::Function", {
       Environment: {
         Variables: Match.objectLike({
-          ALLOWED_ORIGINS: `https://spa-${namespace}.example.com,http://localhost:5173`,
+          ALLOWED_ORIGINS: `https://diplomacy-${namespace}.example.com,http://localhost:5173`,
         }),
       },
     });
     apiTemplate.hasResourceProperties("AWS::Cognito::UserPoolClient", {
       CallbackURLs: Match.arrayWith([
-        Match.stringLikeRegexp("^https://spa-.*\\.example\\.com$"),
+        Match.stringLikeRegexp("^https://diplomacy-.*\\.example\\.com$"),
         "http://localhost:5173",
       ]),
       LogoutURLs: Match.arrayWith([
-        Match.stringLikeRegexp("^https://spa-.*\\.example\\.com$"),
+        Match.stringLikeRegexp("^https://diplomacy-.*\\.example\\.com$"),
         "http://localhost:5173",
       ]),
     });

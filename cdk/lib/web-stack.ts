@@ -9,15 +9,10 @@ import { Construct } from "constructs";
 
 import { StageStack, StageStackProps } from "./stage-stack";
 
-export interface WebCustomDomainConfig {
-  readonly domainName: string;
-  // Hosted zone is assumed to already exist; this stack only creates alias records.
-  readonly hostedZoneId: string;
-  readonly hostedZoneName: string;
-}
-
 export interface WebStackProps extends StageStackProps {
-  readonly customDomain?: WebCustomDomainConfig;
+  // Optional registered domain (e.g. "example.com") whose Route 53 hosted zone already
+  // exists; the SPA is served from `diplomacy-\u003cnamespace\u003e.\u003cwebDomainName\u003e`.
+  readonly webDomainName?: string;
 }
 
 // S3 + CloudFront hosting for the Cloudscape SPA (docs/architecture/api-and-web.md).
@@ -36,16 +31,19 @@ export class WebStack extends StageStack {
       autoDeleteObjects: !props.retain,
     });
 
-    const customDomain = validateCustomDomain(props.customDomain);
-    const hostedZone = customDomain
-      ? route53.HostedZone.fromHostedZoneAttributes(this, "HostedZone", {
-          hostedZoneId: customDomain.hostedZoneId,
-          zoneName: customDomain.hostedZoneName,
-        })
+    // `diplomacy-<namespace>.<domain>`; the hosted zone is assumed to already exist in
+    // Route 53 and is resolved by lookup. fromLookup throws at synth if it isn't found,
+    // which is the desired failure mode for a typo'd domain.
+    const domainName = props.webDomainName;
+    const recordName = domainName
+      ? `diplomacy-${this.namespace}.${domainName}`
       : undefined;
-    const certificate = customDomain && hostedZone
+    const hostedZone = domainName
+      ? route53.HostedZone.fromLookup(this, "HostedZone", { domainName })
+      : undefined;
+    const certificate = recordName && hostedZone
       ? new certificatemanager.DnsValidatedCertificate(this, "SiteCertificate", {
-          domainName: customDomain.domainName,
+          domainName: recordName,
           hostedZone,
           region: "us-east-1",
         })
@@ -63,42 +61,28 @@ export class WebStack extends StageStack {
         { httpStatus: 404, responseHttpStatus: 200, responsePagePath: "/index.html" },
       ],
       certificate,
-      domainNames: customDomain ? [customDomain.domainName] : undefined,
+      domainNames: recordName ? [recordName] : undefined,
     });
 
-    if (customDomain && hostedZone) {
+    if (recordName && hostedZone) {
       new route53.ARecord(this, "SiteAliasRecord", {
         zone: hostedZone,
-        recordName: customDomain.domainName,
+        recordName,
         target: route53.RecordTarget.fromAlias(new route53Targets.CloudFrontTarget(this.distribution)),
       });
       new route53.AaaaRecord(this, "SiteAliasRecordIpv6", {
         zone: hostedZone,
-        recordName: customDomain.domainName,
+        recordName,
         target: route53.RecordTarget.fromAlias(new route53Targets.CloudFrontTarget(this.distribution)),
       });
     }
 
-    this.originUrl = customDomain
-      ? `https://${customDomain.domainName}`
+    this.originUrl = recordName
+      ? `https://${recordName}`
       : `https://${this.distribution.distributionDomainName}`;
 
     new CfnOutput(this, "SiteUrl", { value: this.originUrl });
     new CfnOutput(this, "SiteBucketName", { value: this.bucket.bucketName });
     new CfnOutput(this, "DistributionId", { value: this.distribution.distributionId });
   }
-}
-
-function validateCustomDomain(
-  customDomain: WebCustomDomainConfig | undefined,
-): WebCustomDomainConfig | undefined {
-  if (!customDomain) {
-    return undefined;
-  }
-  if (!customDomain.domainName || !customDomain.hostedZoneId || !customDomain.hostedZoneName) {
-    throw new Error(
-      "customDomain requires domainName, hostedZoneId, and hostedZoneName when configured.",
-    );
-  }
-  return customDomain;
 }
