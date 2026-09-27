@@ -85,14 +85,19 @@ independently jest/synth/smoke-tested.
 ## Narrator agent
 
 A single, dedicated `NARRATOR` AgentCore Harness (not per-power, always a fixed cheap model — not
-part of the per-game model comparison) is invoked once after `WriteResolutionFrames` with that
-phase's `orderResults` plus a running `$.narrativeSummary` string threaded through Step Functions
-state (seeded empty at game start). Its forced `narrate` tool returns `{bulletin, summary}`;
-`bulletin` is written as the `NARRATION` frame payload and `summary` replaces
-`$.narrativeSummary` for the next call — a rolling recap without relying on AgentCore Memory for
-continuity. Timeout/malformed call → `DEGRADED_EVENT` (fallback SKIP) and `$.narrativeSummary` is
-left unchanged. Implemented for the movement phase only; not yet extended to retreats/builds
-resolution.
+part of the per-game model comparison) is invoked once per season, at the start of the turn and
+before negotiation, to recap the season that just ended. It reads the authoritative
+`$.gameState` and a running `$.narrativeSummary` string threaded through Step Functions state
+(seeded empty at game start; the empty value is what triggers the short Spring 1901 welcome note).
+Its forced `narrate` tool returns `{overview, countries, opportunities, summary}`: the
+structured recap is rendered into the `NARRATION` frame payload and also threaded forward as
+`$.narration` so the first negotiation round of the season can reference it, while `summary`
+replaces `$.narrativeSummary` for the next call — a rolling recap without relying on AgentCore
+Memory for continuity. Timeout/malformed call → `DEGRADED_EVENT` (fallback SKIP) and both
+`$.narrativeSummary` and `$.narration` are left unchanged/blank. The three season boundaries that
+fire it are: Spring 1901 (welcome, no prior season), every Fall (after the previous Fall
+diary/retreat/build block), and every year-end (after `IncrementTurn`), all of which funnel into
+`InitializeNegotiationRound` before `NegotiationTurns`.
 
 ## Implementation notes
 

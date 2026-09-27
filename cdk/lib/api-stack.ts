@@ -44,13 +44,18 @@ export class ApiStack extends StageStack {
       exclude: REPO_CODE_ASSET_EXCLUDES,
     });
     const allowedOrigins = [props.webOriginUrl, "http://localhost:5173"];
-    const pythonFunction = (name: string, handler: string): lambda.Function =>
+    const pythonFunction = (
+      name: string,
+      handler: string,
+      tracing: lambda.Tracing = lambda.Tracing.PASS_THROUGH,
+    ): lambda.Function =>
       new lambda.Function(this, name, {
         runtime: lambda.Runtime.PYTHON_3_14,
         handler,
         code: codeAsset,
         layers: [validationDependencies],
         timeout: Duration.seconds(30),
+        tracing,
         // Lambda-proxy integration responses bypass API Gateway's CORS config entirely, so each
         // handler echoes its own Access-Control-Allow-Origin via lib/api/cors.py using this list.
         environment: { ALLOWED_ORIGINS: allowedOrigins.join(",") },
@@ -61,7 +66,11 @@ export class ApiStack extends StageStack {
         }),
       });
 
-    const createGame = pythonFunction("CreateGame", "api.create_game.lambda_handler");
+    const createGame = pythonFunction(
+      "CreateGame",
+      "api.create_game.lambda_handler",
+      lambda.Tracing.ACTIVE,
+    );
     createGame.addEnvironment(
       "DEFAULT_GAME_CONFIG_PARAMETER_NAME",
       props.defaultGameConfigParameter.parameterName,
@@ -87,8 +96,10 @@ export class ApiStack extends StageStack {
 
     const getGame = pythonFunction("GetGame", "api.get_game.lambda_handler");
     getGame.addEnvironment("GAMES_TABLE_NAME", props.gamesTable.tableName);
+    getGame.addEnvironment("FRAMES_TABLE_NAME", props.framesTable.tableName);
     getGame.addEnvironment("STATE_MACHINE_ARN", props.gameStateMachine.stateMachineArn);
     props.gamesTable.grantReadWriteData(getGame);
+    props.framesTable.grantReadData(getGame);
     props.gameStateMachine.grantRead(getGame);
 
     const getFrames = pythonFunction("GetFrames", "api.get_frames.lambda_handler");
@@ -134,11 +145,11 @@ export class ApiStack extends StageStack {
 
     this.api = new apigateway.RestApi(this, "RestApi", {
       restApiName: `ai-diplomacy-${props.namespace}`,
-      deployOptions: { stageName: props.namespace },
+      deployOptions: { stageName: props.namespace, tracingEnabled: true },
       defaultCorsPreflightOptions: {
         allowOrigins: allowedOrigins,
         allowMethods: apigateway.Cors.ALL_METHODS,
-        allowHeaders: [...apigateway.Cors.DEFAULT_HEADERS, "Authorization"],
+        allowHeaders: [...apigateway.Cors.DEFAULT_HEADERS, "Authorization", "X-Amzn-Trace-Id"],
         allowCredentials: true,
       },
     });
@@ -149,7 +160,7 @@ export class ApiStack extends StageStack {
     // both the deployed webOriginUrl and localhost dev keep working.
     const corsGatewayResponseHeaders = {
       "Access-Control-Allow-Origin": "method.request.header.origin",
-      "Access-Control-Allow-Headers": "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token,X-Amz-User-Agent'",
+      "Access-Control-Allow-Headers": "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token,X-Amz-User-Agent,X-Amzn-Trace-Id'",
     };
     this.api.addGatewayResponse("Default4xx", {
       type: apigateway.ResponseType.DEFAULT_4XX,

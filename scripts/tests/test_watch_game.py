@@ -30,6 +30,9 @@ def test_describe_line_renders_each_frame_type() -> None:
     assert "GAME END (TURN_LIMIT): winner(s) FRANCE" in _describe_line(
         {"type": "GAME_END", "payload": {"reason": "TURN_LIMIT", "winners": ["FRANCE"]}}
     )
+    assert "BUDGET STOPPED ($0.11 of $0.1)" in _describe_line(
+        {"type": "BUDGET_STOPPED", "payload": {"totalSpendUsd": 0.11, "maxSpendUsd": 0.1}}
+    )
 
 
 def test_watch_polls_frames_and_stops_at_terminal_execution_status(

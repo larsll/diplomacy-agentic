@@ -1,0 +1,138 @@
+import io
+import json
+from unittest.mock import Mock
+
+import pytest
+from botocore.exceptions import ClientError
+
+from agents.adapter_types import AgentMalformedOutputError, BedrockThrottlingError
+from agents.runtime_bridge.client import _agentcore_runtime_client, invoke_runtime_once
+
+
+@pytest.fixture(autouse=True)
+def _clear_runtime_client_cache() -> None:
+    _agentcore_runtime_client.cache_clear()
+
+
+def _response(payload: dict) -> dict:
+    return {
+        "contentType": "application/json",
+        "response": [json.dumps(payload).encode("utf-8")],
+    }
+
+
+def _payload() -> dict:
+    return {
+        "schemaVersion": "1.0",
+        "toolCalls": [{"id": "tool-1", "name": "submit_orders", "input": {"orders": []}}],
+        "textOutput": "",
+        "modelInvocations": [
+            {
+                "invocationId": "model-call-1",
+                "modelId": "eu.anthropic.claude-sonnet-5",
+                "inputTokens": 100,
+                "outputTokens": 20,
+                "cacheReadInputTokens": 5,
+                "cacheWriteInputTokens": 3,
+                "latencyMs": 412,
+            }
+        ],
+    }
+
+
+def test_invokes_runtime_with_harness_messages(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime_client = Mock()
+    runtime_client.invoke_agent_runtime.return_value = _response(_payload())
+    monkeypatch.setattr(
+        "agents.runtime_bridge.client.boto3.client", Mock(return_value=runtime_client)
+    )
+
+    result = invoke_runtime_once(
+        runtime_arn="arn:aws:bedrock-agentcore:eu-central-1:111111111111:runtime/test",
+        game_id="game-123",
+        power="FRANCE",
+        stage="ORDERS",
+        logical_turn_id="game-123:1901-SPRING:ORDERS:FRANCE",
+        messages=[{"role": "user", "content": [{"text": "Submit your orders."}]}],
+        timeout_s=90,
+    )
+
+    assert result.tool_calls == [{"id": "tool-1", "name": "submit_orders", "input": {"orders": []}}]
+    assert result.model_invocations[0].input_tokens == 100
+    request = runtime_client.invoke_agent_runtime.call_args.kwargs
+    assert request["agentRuntimeArn"].endswith("runtime/test")
+    assert request["contentType"] == "application/json"
+    assert request["accept"] == "application/json"
+    assert json.loads(request["payload"]) == {
+        "schemaVersion": "1.0",
+        "logicalTurnId": "game-123:1901-SPRING:ORDERS:FRANCE",
+        "messages": [{"role": "user", "content": [{"text": "Submit your orders."}]}],
+        "role": "FRANCE",
+        "stage": "ORDERS",
+        "actorId": "GAME-game-123-POWER-FRANCE-XXXXXXX",
+    }
+
+
+def test_accepts_streaming_body_response(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime_client = Mock()
+    runtime_client.invoke_agent_runtime.return_value = {
+        "contentType": "application/json",
+        "response": io.BytesIO(json.dumps(_payload()).encode("utf-8")),
+    }
+    monkeypatch.setattr(
+        "agents.runtime_bridge.client.boto3.client", Mock(return_value=runtime_client)
+    )
+
+    result = invoke_runtime_once(
+        runtime_arn="runtime",
+        game_id="game",
+        power="FRANCE",
+        stage="ORDERS",
+        logical_turn_id="turn",
+        messages=[{"role": "user", "content": [{"text": "prompt"}]}],
+        timeout_s=90,
+    )
+
+    assert result.model_invocations[0].latency_ms == 412
+
+
+def test_rejects_malformed_runtime_contract(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime_client = Mock()
+    invalid_payload = _payload()
+    invalid_payload["toolCalls"] = [{"id": "tool-1", "name": "submit_orders", "input": []}]
+    runtime_client.invoke_agent_runtime.return_value = _response(invalid_payload)
+    monkeypatch.setattr(
+        "agents.runtime_bridge.client.boto3.client", Mock(return_value=runtime_client)
+    )
+
+    with pytest.raises(AgentMalformedOutputError, match="malformed response"):
+        invoke_runtime_once(
+            runtime_arn="runtime",
+            game_id="game",
+            power="FRANCE",
+            stage="ORDERS",
+            logical_turn_id="turn",
+            messages=[{"role": "user", "content": [{"text": "prompt"}]}],
+            timeout_s=90,
+        )
+
+
+def test_maps_runtime_throttling(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime_client = Mock()
+    runtime_client.invoke_agent_runtime.side_effect = ClientError(
+        {"Error": {"Code": "ThrottlingException", "Message": "slow down"}}, "InvokeAgentRuntime"
+    )
+    monkeypatch.setattr(
+        "agents.runtime_bridge.client.boto3.client", Mock(return_value=runtime_client)
+    )
+
+    with pytest.raises(BedrockThrottlingError):
+        invoke_runtime_once(
+            runtime_arn="runtime",
+            game_id="game",
+            power="FRANCE",
+            stage="ORDERS",
+            logical_turn_id="turn",
+            messages=[{"role": "user", "content": [{"text": "prompt"}]}],
+            timeout_s=90,
+        )

@@ -1,0 +1,201 @@
+"""Retreats-phase turn handler: invoke, validate via the engine, persist."""
+
+import logging
+from datetime import UTC, datetime
+from typing import Any
+
+from agents.adapter_types import AgentMalformedOutputError, AgentTimeoutError
+from agents.runtime_bridge.client import RuntimeModelInvocation
+from orchestration.frame_writer import write_frames
+
+from ._common import _log_event
+from .client import _invoke_once
+from .context import _render_turn_context
+from .degrade import _write_retreats_degraded
+from .messages import (
+    _continue_messages,
+    _no_tool_use_correction_message,
+    _send_confirmation,
+    _tool_result_message,
+    _uniform_error_results,
+    _uniform_success_results,
+)
+from .recovery import _recover_orders_fixed
+from .token_usage import add_token_usage
+from .validation import _salvage_valid_orders, _validate_retreat_orders
+
+
+def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+    """Run one power's retreats turn end-to-end: invoke, validate via the engine, persist.
+
+    Consolidates what was previously a Step Functions Map itemProcessor chain
+    (invoke Harness, extract retreat orders, validate via the engine Lambda,
+    write frames - retried by starting a brand new, disconnected Harness
+    invocation) into one Lambda invocation with an in-session Converse
+    toolResult correction loop, mirroring negotiation_turn_handler.
+    """
+    event = {**event, "harnessArn": event.get("runtimeArn") or event["harnessArn"]}
+    stateless = False
+    game_id = event["gameId"]
+    power = event["power"]
+    game_state = event["gameState"]
+    phase = game_state["phase"]
+    retry_limit = event["config"]["timing"]["orderRetryLimit"]
+    timeout_s = event["config"]["timing"]["modelCallTimeoutSeconds"]
+    messages: list[dict[str, Any]] = [
+        {
+            "role": "user",
+            "content": [{"text": _render_turn_context({**event, "phase": "retreats"})}],
+        }
+    ]
+    model_invocations: list[RuntimeModelInvocation] = []
+
+    for attempt in range(retry_limit + 1):
+        try:
+            tool_calls = _invoke_once(
+                harness_arn=event["harnessArn"],
+                game_id=game_id,
+                power=power,
+                model_id=event.get("modelId"),
+                messages=messages,
+                timeout_s=timeout_s,
+                model_invocations=model_invocations,
+            )
+        except AgentTimeoutError:
+            return _write_retreats_degraded(
+                game_id, power, phase, "TIMEOUT", model_invocations=model_invocations
+            )
+        except AgentMalformedOutputError as error:
+            if attempt == retry_limit:
+                return _write_retreats_degraded(
+                    game_id,
+                    power,
+                    phase,
+                    "MALFORMED_OUTPUT",
+                    str(error),
+                    model_invocations=model_invocations,
+                )
+            messages = _continue_messages(
+                messages, _no_tool_use_correction_message(str(error)), stateless=stateless
+            )
+            continue
+
+        # Check for submit_orders call
+        submit_orders_call = next(
+            (call for call in tool_calls if call["name"] == "submit_orders"), None
+        )
+        if submit_orders_call is None or "orders" not in submit_orders_call["input"]:
+            detail = (
+                "You did not call submit_orders this turn. Call submit_orders with exactly one "
+                "RETREAT or DISBAND order for every unit you control."
+            )
+            if attempt == retry_limit:
+                return _write_retreats_degraded(
+                    game_id,
+                    power,
+                    phase,
+                    "MALFORMED_OUTPUT",
+                    detail,
+                    model_invocations=model_invocations,
+                )
+            messages = _continue_messages(
+                messages,
+                _tool_result_message(tool_calls, _uniform_error_results(tool_calls, detail)),
+                stateless=stateless,
+            )
+            continue
+
+        orders = submit_orders_call["input"]["orders"]
+        error_detail = _validate_retreat_orders(game_state, power, orders)
+        if error_detail is not None:
+            orders, error_detail = _recover_orders_fixed(
+                submit_orders_call,
+                orders,
+                error_detail,
+                lambda candidate: _validate_retreat_orders(game_state, power, candidate),
+            )
+            if error_detail is None:
+                _log_event(
+                    logging.INFO,
+                    "Recovered retreat orders from orders_fixed",
+                    gameId=game_id,
+                    power=power,
+                    orders=orders,
+                )
+        if error_detail is None:
+            payload: dict[str, Any] = {"power": power, "orders": orders}
+            _send_confirmation(
+                harness_arn=event["harnessArn"],
+                game_id=game_id,
+                power=power,
+                model_id=event.get("modelId"),
+                timeout_s=timeout_s,
+                tool_calls=tool_calls,
+                tool_results=_uniform_success_results(
+                    tool_calls, submit_orders_call["id"], "Retreat orders accepted and applied."
+                ),
+                model_invocations=model_invocations,
+            )
+            add_token_usage(payload, model_invocations)
+            write_frames(
+                game_id,
+                [
+                    {
+                        "type": "ORDER_SUBMITTED",
+                        "phase": phase,
+                        "timestamp": datetime.now(UTC).isoformat(),
+                        "payload": payload,
+                    }
+                ],
+            )
+            return {"power": power, "orders": orders}
+        if attempt == retry_limit:
+            salvaged, rejected = _salvage_valid_orders(
+                game_id,
+                power,
+                phase,
+                "RETREATS",
+                orders,
+                "validate_retreat_orders_partial",
+                game_state,
+                harness_arn=event["harnessArn"],
+                model_id=event.get("modelId"),
+                timeout_s=timeout_s,
+                tool_calls=tool_calls,
+                submit_orders_tool_id=submit_orders_call["id"],
+                model_invocations=model_invocations,
+            )
+            if salvaged is not None:
+                return salvaged
+            return _write_retreats_degraded(
+                game_id,
+                power,
+                phase,
+                "ILLEGAL_ORDER",
+                error_detail,
+                rejected=rejected,
+                model_invocations=model_invocations,
+            )
+        messages = _continue_messages(
+            messages,
+            _tool_result_message(
+                tool_calls,
+                [
+                    {
+                        "toolUseId": call["id"],
+                        "status": "error",
+                        "content": [
+                            {"text": error_detail}
+                            if call["id"] == submit_orders_call["id"]
+                            else {
+                                "text": "Not evaluated: retreat order for this turn was rejected."
+                            }
+                        ],
+                    }
+                    for call in tool_calls
+                ],
+            ),
+            stateless=stateless,
+        )
+    # Unreachable: the loop above always returns on or before the final attempt.
+    raise AssertionError("retreats_turn_handler loop exited without returning")

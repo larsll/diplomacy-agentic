@@ -82,6 +82,62 @@ def test_get_game_returns_meta_item(monkeypatch: Any) -> None:
 
 
 @mock_aws
+def test_get_game_aggregates_embedded_usage_without_double_counting(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    games = _games_table(dynamodb)
+    frames = _frames_table(dynamodb)
+    games.put_item(
+        Item={
+            "PK": "GAME#abc",
+            "SK": "META",
+            "status": "RUNNING",
+            "resolvedConfig": {"map": "standard"},
+            "totalSpendUsd": Decimal("0.3"),
+            "createdAt": "2026-01-01T00:00:00+00:00",
+            "createdBy": "user-1",
+        }
+    )
+    usage = {
+        "logicalTurnId": "turn-1",
+        "invocations": [{"invocationId": "call-1"}],
+        "inputTokens": 100,
+        "outputTokens": 20,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0,
+        "latencyMs": 50,
+        "costUsd": Decimal("0.3"),
+    }
+    for sequence, power in (("00001", "FRANCE"), ("00002", "FRANCE")):
+        frames.put_item(
+            Item={
+                "PK": "GAME#abc",
+                "SK": f"FRAME#{sequence}",
+                "type": "ORDER_SUBMITTED",
+                "phase": "1901-SPRING-MOVEMENT",
+                "timestamp": "2026-01-01T00:00:00+00:00",
+                "payload": {"power": power, "usage": usage},
+            }
+        )
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
+
+    with patch("api.get_game.boto3.client", return_value=_stepfunctions_stub("RUNNING")):
+        body = json.loads(get_game({"pathParameters": {"gameId": "abc"}}, None)["body"])
+
+    assert body["spendBreakdown"]["total"] == {
+        "logicalTurns": 1,
+        "invocations": 1,
+        "inputTokens": 100,
+        "outputTokens": 20,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0,
+        "latencyMs": 50,
+        "costUsd": 0.3,
+    }
+
+
+@mock_aws
 def test_get_game_reconciles_a_finished_execution(monkeypatch: Any) -> None:
     dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
     table = _games_table(dynamodb)

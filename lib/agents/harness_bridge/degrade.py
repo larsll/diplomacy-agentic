@@ -1,0 +1,314 @@
+"""``_safety_net`` wrapper and every ``_write_*_degraded`` DEGRADED_EVENT writer."""
+
+import logging
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+
+from agents.adapter_types import AgentTimeoutError, BedrockThrottlingError
+from agents.runtime_bridge.client import RuntimeModelInvocation
+from orchestration.frame_writer import write_frames
+
+from ._common import _log_event
+from .token_usage import add_token_usage, aggregate_token_usage
+
+
+def _token_usage(
+    model_invocations: list[RuntimeModelInvocation] | None,
+) -> dict[str, int] | None:
+    return aggregate_token_usage(model_invocations or [])
+
+
+def _safety_net(
+    core: Callable[[dict[str, Any], Any], dict[str, Any]],
+    degrade: Callable[..., dict[str, Any]],
+    *,
+    requires_power: bool = True,
+) -> Callable[[dict[str, Any], Any], dict[str, Any]]:
+    """Wrap a turn handler so an uncaught exception degrades the turn instead of 500-ing.
+
+    Step Functions' ``States.ALL`` catch currently hardcodes ``reason: "TIMEOUT"`` for *any*
+    Lambda failure, which conflates a real timeout with, e.g., a stray ``KeyError`` (issue #32).
+    This closes that gap at the source: ``BedrockThrottlingError`` and ``AgentTimeoutError`` are
+    re-raised untouched (preserving the SFN ``addRetry`` on throttling and the handler's own
+    TIMEOUT degrade), while any other unexpected exception is logged and degraded with a distinct
+    ``UNEXPECTED_ERROR`` reason so it is never again mislabelled as a timeout.
+
+    ``narrator_turn_handler`` has no ``power`` (it runs once per season, not per power) and its
+    degrade helper takes ``previousSummary`` instead - set ``requires_power=False`` to call
+    ``degrade(game_id, phase, reason, previous_summary, detail)`` for that shape.
+    """
+
+    def wrapper(event: dict[str, Any], context: Any) -> dict[str, Any]:
+        try:
+            return core(event, context)
+        except (BedrockThrottlingError, AgentTimeoutError):
+            raise
+        except Exception as error:
+            game_id = event.get("gameId")
+            phase = event.get("gameState", {}).get("phase")
+            power = event.get("power")
+            if game_id is None or phase is None or (requires_power and power is None):
+                # Cannot write a meaningful frame without these - let the existing SFN catch
+                # handle it rather than raising a second, confusing error here.
+                raise
+            _log_event(
+                logging.ERROR,
+                "Unexpected error degrading turn to fallback",
+                gameId=game_id,
+                power=power,
+                phase=phase,
+                error=repr(error),
+            )
+            detail = f"Unexpected error: {error!r}"
+            if requires_power:
+                return degrade(game_id, power, phase, "UNEXPECTED_ERROR", detail)
+            previous_summary = event.get("previousSummary") or ""
+            return degrade(game_id, phase, "UNEXPECTED_ERROR", previous_summary, detail)
+
+    return wrapper
+
+
+def _write_orders_degraded(
+    game_id: str,
+    power: str,
+    phase: str,
+    reason: str,
+    detail: str = "",
+    warnings: list[str] | None = None,
+    rejected: list[dict[str, Any]] | None = None,
+    model_invocations: list[RuntimeModelInvocation] | None = None,
+) -> dict[str, Any]:
+    _log_event(
+        logging.WARNING,
+        "Degrading orders turn to HOLD",
+        gameId=game_id,
+        power=power,
+        phase=phase,
+        reason=reason,
+        detail=detail,
+        warnings=warnings,
+    )
+    payload: dict[str, Any] = {
+        "power": power,
+        "reason": reason,
+        "fallback": "HOLD",
+        "stage": "ORDERS",
+        "detail": detail,
+    }
+    if warnings:
+        payload["warnings"] = warnings
+    if rejected:
+        payload["rejected"] = rejected
+    add_token_usage(payload, model_invocations or [])
+    write_frames(
+        game_id,
+        [
+            {
+                "type": "DEGRADED_EVENT",
+                "phase": phase,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "payload": payload,
+            }
+        ],
+    )
+    return {"power": power, "orders": []}
+
+
+def _write_negotiation_degraded(
+    game_id: str,
+    power: str,
+    phase: str,
+    reason: str,
+    detail: str = "",
+    model_invocations: list[RuntimeModelInvocation] | None = None,
+) -> dict[str, Any]:
+    _log_event(
+        logging.WARNING,
+        "Degrading negotiation turn to SKIP",
+        gameId=game_id,
+        power=power,
+        phase=phase,
+        reason=reason,
+        detail=detail,
+    )
+    write_frames(
+        game_id,
+        [
+            {
+                "type": "DEGRADED_EVENT",
+                "phase": phase,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "payload": {
+                    "power": power,
+                    "reason": reason,
+                    "fallback": "SKIP",
+                    "stage": "NEGOTIATION",
+                    "detail": detail,
+                    **({"tokenUsage": usage} if (usage := _token_usage(model_invocations)) else {}),
+                },
+            }
+        ],
+    )
+    return {"written": 0, "ready": False}
+
+
+def _write_retreats_degraded(
+    game_id: str,
+    power: str,
+    phase: str,
+    reason: str,
+    detail: str = "",
+    rejected: list[dict[str, Any]] | None = None,
+    model_invocations: list[RuntimeModelInvocation] | None = None,
+) -> dict[str, Any]:
+    _log_event(
+        logging.WARNING,
+        "Degrading retreats turn to DISBAND",
+        gameId=game_id,
+        power=power,
+        phase=phase,
+        reason=reason,
+        detail=detail,
+    )
+    write_frames(
+        game_id,
+        [
+            {
+                "type": "DEGRADED_EVENT",
+                "phase": phase,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "payload": {
+                    "power": power,
+                    "reason": reason,
+                    "fallback": "DISBAND",
+                    "stage": "RETREATS",
+                    "detail": detail,
+                    **({"rejected": rejected} if rejected else {}),
+                    **({"tokenUsage": usage} if (usage := _token_usage(model_invocations)) else {}),
+                },
+            }
+        ],
+    )
+    return {"power": power, "orders": []}
+
+
+def _write_builds_degraded(
+    game_id: str,
+    power: str,
+    phase: str,
+    reason: str,
+    detail: str = "",
+    warnings: list[str] | None = None,
+    rejected: list[dict[str, Any]] | None = None,
+    model_invocations: list[RuntimeModelInvocation] | None = None,
+) -> dict[str, Any]:
+    _log_event(
+        logging.WARNING,
+        "Degrading builds turn to DISBAND",
+        gameId=game_id,
+        power=power,
+        phase=phase,
+        reason=reason,
+        detail=detail,
+        warnings=warnings,
+    )
+    payload: dict[str, Any] = {
+        "power": power,
+        "reason": reason,
+        "fallback": "DISBAND",
+        "stage": "BUILDS",
+        "detail": detail,
+    }
+    if warnings:
+        payload["warnings"] = warnings
+    if rejected:
+        payload["rejected"] = rejected
+    add_token_usage(payload, model_invocations or [])
+    write_frames(
+        game_id,
+        [
+            {
+                "type": "DEGRADED_EVENT",
+                "phase": phase,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "payload": payload,
+            }
+        ],
+    )
+    return {"power": power, "orders": []}
+
+
+def _write_narrator_degraded(
+    game_id: str,
+    phase: str,
+    reason: str,
+    previous_summary: str,
+    detail: str = "",
+    model_invocations: list[RuntimeModelInvocation] | None = None,
+) -> dict[str, Any]:
+    _log_event(
+        logging.WARNING,
+        "Degrading narrator turn to SKIP",
+        gameId=game_id,
+        phase=phase,
+        reason=reason,
+        detail=detail,
+    )
+    write_frames(
+        game_id,
+        [
+            {
+                "type": "DEGRADED_EVENT",
+                "phase": phase,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "payload": {
+                    "power": "NARRATOR",
+                    "reason": reason,
+                    "fallback": "SKIP",
+                    "stage": "NARRATION",
+                    "detail": detail,
+                    **({"tokenUsage": usage} if (usage := _token_usage(model_invocations)) else {}),
+                },
+            }
+        ],
+    )
+    return {"narrativeSummary": previous_summary, "narration": ""}
+
+
+def _write_diary_degraded(
+    game_id: str,
+    power: str,
+    phase: str,
+    reason: str,
+    detail: str = "",
+    model_invocations: list[RuntimeModelInvocation] | None = None,
+) -> dict[str, Any]:
+    _log_event(
+        logging.WARNING,
+        "Degrading diary turn to SKIP",
+        gameId=game_id,
+        power=power,
+        phase=phase,
+        reason=reason,
+        detail=detail,
+    )
+    write_frames(
+        game_id,
+        [
+            {
+                "type": "DEGRADED_EVENT",
+                "phase": phase,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "payload": {
+                    "power": power,
+                    "reason": reason,
+                    "fallback": "SKIP",
+                    "stage": "DIARY",
+                    "detail": detail,
+                    **({"tokenUsage": usage} if (usage := _token_usage(model_invocations)) else {}),
+                },
+            }
+        ],
+    )
+    return {"written": False}

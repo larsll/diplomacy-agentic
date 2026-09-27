@@ -40,3 +40,19 @@ jobs:
       - run: npm install
       - run: npm test
       - run: npx cdk synth
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      # The replay-map visual-regression tests rasterize SVG with @resvg/resvg-js,
+      # which needs a font on the system to render <text> elements (territory/sea labels).
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - run: npm install
+      - run: npm test

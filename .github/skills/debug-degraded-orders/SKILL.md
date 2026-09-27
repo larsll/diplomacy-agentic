@@ -42,10 +42,26 @@ description: 'Root-cause a degraded turn (DEGRADED_EVENT frame, "X degraded (ILL
     submitting non-adjacent multi-hop moves as single-turn MOVEs) even with correct
     `IllegalOrderError` feedback — this is a model-quality issue, not a code bug; don't add a
     recovery heuristic for it.
+- **`reason: UNEXPECTED_ERROR` with VALID orders already accepted = post-acceptance harness
+  error, NOT a bad model output.** Signature: `Orders accepted` / `Build orders accepted`
+  (or a valid `ORDER_SUBMITTED` frame) appears, then a *second* `Invoking harness`, then
+  `Unexpected error degrading turn to fallback` → HOLD/DISBAND. That second invoke is the
+  fire-and-forget `_send_confirmation()` call, not a genuine model retry — the real work was
+  already validated and persisted before the failure. Root cause class: the confirmation call
+  raised a streaming `ClientError`/`EventStreamError` (e.g. `runtimeClientError … maximum
+  token limit`) that escaped `_send_confirmation`'s `contextlib.suppress(...)`, propagated
+  into `_safety_net`, and clobbered valid orders with a fallback. A degraded event this shape is
+  a control-flow/exception bug (the turn was fine), distinct from the key-corruption and
+  model-quality cases above — don't misdiagnose it as a model problem. Seen on
+  `eu.amazon.nova-pro-v1:0`, game `0a477edd` (#46; fix #47).
 
 ## Procedure
 
-1. **Find the execution's start time.**
+1. **Find the state-machine ARN and execution's start time.** Do not use
+  `aws stepfunctions list-state-machines`: diagnostic roles commonly lack that broad
+  permission. Obtain the ARN from the synthesized deployment artifact (for example,
+  `cdk/cdk.out/AiDiplomacy-Orchestration-dev.template.json`), from the stack's
+  CloudFormation outputs/resources, or from a previously recorded execution ARN. Then:
    ```bash
    aws stepfunctions list-executions \
      --state-machine-arn arn:aws:states:eu-central-1:180406016328:stateMachine:AiDiplomacy-Orchestration-dev-Game \
@@ -103,5 +119,5 @@ description: 'Root-cause a degraded turn (DEGRADED_EVENT frame, "X degraded (ILL
      report as such rather than adding a heuristic.
 
 6. **After any fix**: run `pytest agents/tests/test_adapters.py -q`, and append the finding to
-   `/memories/repo/build-and-run.md` (model name, game ID, corrupted key observed, fix summary) so
-   future investigations don't repeat the log-group-discovery step.
+   `/memories/repo/degraded-orders-bugs.md` (model name, game ID, symptom/root-cause, fix summary)
+   so future investigations don't repeat the log-group-discovery step.

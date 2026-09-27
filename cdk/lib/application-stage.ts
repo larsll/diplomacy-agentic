@@ -58,8 +58,8 @@ export class AiDiplomacyStage extends Stage {
       engineFunction: engineStack.engineFunction,
       framesTable: dataStack.framesTable,
       gamesTable: dataStack.gamesTable,
-      harnessArns: agentStack.harnessArns,
-      narratorHarnessArn: agentStack.narratorHarnessArn,
+      runtimeArns: agentStack.runtimeArns,
+      narratorRuntimeArn: agentStack.narratorRuntimeArn,
     });
     const webStack = new WebStack(this, "Web", {
       env: props.env,

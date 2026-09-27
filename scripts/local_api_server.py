@@ -7,7 +7,10 @@ fixed fake `sub` claim in place of a real Cognito authorizer. Talks to the real 
 tables/state machine — only the Cognito/API Gateway/CloudFront layer is skipped, so `Data`,
 `Engine`, `Agent`, and `Orchestration` must already be deployed for `--stage`.
 
-Usage: python -m scripts.local_api_server --stage dev
+Usage: PYTHONPATH=lib python -m scripts.local_api_server --stage dev
+
+(`PYTHONPATH=lib` is needed because agents/api/config live under `lib/` — see pyproject.toml.)
+
 Then point the SPA's `VITE_API_BASE_URL` at http://localhost:8000 and leave `VITE_COGNITO_CLIENT_ID`
 unset (see `web/README.md`) so it skips the Hosted UI redirect entirely.
 """

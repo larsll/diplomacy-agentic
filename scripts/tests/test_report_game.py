@@ -79,13 +79,20 @@ def test_build_report_renders_narration() -> None:
         _INITIAL_BOARD,
         {
             "type": "NARRATION",
-            "payload": {"bulletin": "All seven powers opened without contact."},
+            "payload": {
+                "overview": "All seven powers opened without contact.",
+                "countries": [{"power": "ITALY", "note": "Squeezed on the Adriatic."}],
+                "opportunities": ["Grab the Channel supply centers"],
+                "summary": "A tense opening.",
+            },
         },
     ]
 
     report = build_report(frames)
 
     assert "[narrator] All seven powers opened without contact." in report
+    assert "ITALY: Squeezed on the Adriatic." in report
+    assert "watch: Grab the Channel supply centers" in report
 
 
 def test_build_report_renders_elimination_and_game_end() -> None:
@@ -112,6 +119,20 @@ def test_build_report_renders_elimination_and_game_end() -> None:
         "-- GAME END (LAST_POWER_STANDING): winner(s) FRANCE -- "
         "final standings: FRANCE=34, GERMANY=0" in report
     )
+
+
+def test_build_report_renders_budget_stop() -> None:
+    report = build_report(
+        [
+            _INITIAL_BOARD,
+            {
+                "type": "BUDGET_STOPPED",
+                "payload": {"totalSpendUsd": 0.11, "maxSpendUsd": 0.1},
+            },
+        ]
+    )
+
+    assert "-- BUDGET STOPPED ($0.11 of $0.1)" in report
 
 
 def test_build_report_summarizes_successful_move_and_bounce() -> None:
@@ -270,3 +291,134 @@ def test_build_report_summarizes_successful_build() -> None:
 
     assert "TURKEY orders: Smyrna BUILD A" in report
     assert "TURKEY: A Smyrna BUILD (succeeded)" in report
+
+
+def test_build_report_summarizes_retreat_success_and_disband() -> None:
+    dislodged_board = {
+        "type": "BOARD_STATE",
+        "payload": {
+            "phase": "1901-FALL-RETREATS",
+            "units": [{"power": "GERMANY", "type": "ARMY", "location": "Burgundy"}],
+            "supplyCenters": {"FRANCE": [], "GERMANY": ["Munich"]},
+            "dislodged": [
+                {
+                    "power": "FRANCE",
+                    "type": "ARMY",
+                    "location": "Paris",
+                    "retreatOptions": ["Brest", "Picardy"],
+                }
+            ],
+        },
+    }
+    resolved_board = {
+        "type": "BOARD_STATE",
+        "payload": {
+            "phase": "1902-SPRING-MOVEMENT",
+            "units": [
+                {"power": "FRANCE", "type": "ARMY", "location": "Brest"},
+                {"power": "GERMANY", "type": "ARMY", "location": "Burgundy"},
+            ],
+            "supplyCenters": {"FRANCE": ["Brest"], "GERMANY": ["Munich"]},
+            "dislodged": [],
+        },
+    }
+    frames = [
+        dislodged_board,
+        {
+            "type": "ORDER_SUBMITTED",
+            "payload": {
+                "power": "FRANCE",
+                "orders": [{"type": "RETREAT", "location": "Paris", "destination": "Brest"}],
+            },
+        },
+        resolved_board,
+    ]
+
+    report = build_report(frames)
+
+    assert "FRANCE: A Paris -> Brest RETREAT (succeeded)" in report
+
+
+def test_build_report_summarizes_disband() -> None:
+    dislodged_board = {
+        "type": "BOARD_STATE",
+        "payload": {
+            "phase": "1901-FALL-RETREATS",
+            "units": [{"power": "GERMANY", "type": "ARMY", "location": "Burgundy"}],
+            "supplyCenters": {"FRANCE": [], "GERMANY": ["Munich"]},
+            "dislodged": [
+                {"power": "FRANCE", "type": "ARMY", "location": "Paris", "retreatOptions": []}
+            ],
+        },
+    }
+    resolved_board = {
+        "type": "BOARD_STATE",
+        "payload": {
+            "phase": "1902-SPRING-MOVEMENT",
+            "units": [{"power": "GERMANY", "type": "ARMY", "location": "Burgundy"}],
+            "supplyCenters": {"FRANCE": [], "GERMANY": ["Munich"]},
+            "dislodged": [],
+        },
+    }
+    frames = [
+        dislodged_board,
+        {
+            "type": "ORDER_SUBMITTED",
+            "payload": {"power": "FRANCE", "orders": [{"type": "DISBAND", "location": "Paris"}]},
+        },
+        resolved_board,
+    ]
+
+    report = build_report(frames)
+
+    assert "FRANCE: A Paris DISBAND (succeeded)" in report
+
+
+def test_build_report_summarizes_salvaged_retreat() -> None:
+    dislodged_board = {
+        "type": "BOARD_STATE",
+        "payload": {
+            "phase": "1901-FALL-RETREATS",
+            "units": [{"power": "GERMANY", "type": "ARMY", "location": "Burgundy"}],
+            "supplyCenters": {"FRANCE": [], "GERMANY": ["Munich"]},
+            "dislodged": [
+                {
+                    "power": "FRANCE",
+                    "type": "ARMY",
+                    "location": "Paris",
+                    "retreatOptions": ["Brest", "Picardy"],
+                }
+            ],
+        },
+    }
+    resolved_board = {
+        "type": "BOARD_STATE",
+        "payload": {
+            "phase": "1902-SPRING-MOVEMENT",
+            "units": [
+                {"power": "FRANCE", "type": "ARMY", "location": "Brest"},
+                {"power": "GERMANY", "type": "ARMY", "location": "Burgundy"},
+            ],
+            "supplyCenters": {"FRANCE": ["Brest"], "GERMANY": ["Munich"]},
+            "dislodged": [],
+        },
+    }
+    frames = [
+        dislodged_board,
+        {
+            "type": "DEGRADED_EVENT",
+            "payload": {
+                "power": "FRANCE",
+                "reason": "ILLEGAL_ORDER",
+                "fallback": "SALVAGE",
+                "stage": "retreats",
+                "orders": [{"type": "RETREAT", "location": "Paris", "destination": "Brest"}],
+                "rejected": [],
+            },
+        },
+        resolved_board,
+    ]
+
+    report = build_report(frames)
+
+    assert "FRANCE: A Paris -> Brest RETREAT (succeeded)" in report

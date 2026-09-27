@@ -1,0 +1,54 @@
+"""The JSON boundary between turn Lambdas and the stateless Strands Runtime."""
+
+import json
+from dataclasses import dataclass
+from typing import Any
+
+SCHEMA_VERSION = "1.0"
+
+
+@dataclass(frozen=True)
+class RuntimeRequest:
+    logical_turn_id: str
+    prompt: str | list[dict[str, Any]]
+    role: str
+    stage: str
+    actor_id: str
+
+
+def parse_request(payload: object) -> RuntimeRequest:
+    if not isinstance(payload, dict) or payload.get("schemaVersion") != SCHEMA_VERSION:
+        raise ValueError("unsupported Runtime request schema")
+    required_strings = ("logicalTurnId", "role", "stage", "actorId")
+    if not all(
+        isinstance(payload.get(field), str) and payload[field] for field in required_strings
+    ):
+        raise ValueError("Runtime request fields must be non-empty strings")
+    if "messages" in payload:
+        prompt = payload["messages"]
+        if not isinstance(prompt, list) or not all(isinstance(message, dict) for message in prompt):
+            raise ValueError("Runtime request messages must be a list of objects")
+    else:
+        prompt = payload.get("prompt")
+        if not isinstance(prompt, str) or not prompt:
+            raise ValueError("Runtime request prompt must be a non-empty string")
+    return RuntimeRequest(
+        logical_turn_id=payload["logicalTurnId"],
+        prompt=prompt,
+        role=payload["role"],
+        stage=payload["stage"],
+        actor_id=payload["actorId"],
+    )
+
+
+def response_json(
+    *, tool_calls: list[dict[str, Any]], text_output: str, model_invocations: list[dict[str, Any]]
+) -> str:
+    return json.dumps(
+        {
+            "schemaVersion": SCHEMA_VERSION,
+            "toolCalls": tool_calls,
+            "textOutput": text_output,
+            "modelInvocations": model_invocations,
+        }
+    )
