@@ -181,14 +181,6 @@ export default function NewGame() {
               <Input type="number" value={maxSpendUsd} onChange={({ detail }) => setMaxSpendUsd(detail.value)} />
             </FormField>
           </ColumnLayout>
-          <Checkbox
-            checked={timing.negotiateOnRetreatsAndBuilds}
-            onChange={({ detail }) =>
-              setTiming({ ...timing, negotiateOnRetreatsAndBuilds: detail.checked })
-            }
-          >
-            Negotiate during retreats/builds phases
-          </Checkbox>
           <Checkbox checked={debugTrace} onChange={({ detail }) => setDebugTrace(detail.checked)}>
             Debug trace this game
           </Checkbox>

@@ -14,7 +14,6 @@ export interface GameConfig {
     maxMessagesPerAgentPerRound: number;
     orderRetryLimit: number;
     modelCallTimeoutSeconds: number;
-    negotiateOnRetreatsAndBuilds: boolean;
     maxGameTurns: number;
   };
   budget: { maxSpendUsd: number };

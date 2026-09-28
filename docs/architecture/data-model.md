@@ -18,8 +18,7 @@
     "maxNegotiationRounds": 4,
     "maxMessagesPerAgentPerRound": 8,
     "orderRetryLimit": 2,
-    "modelCallTimeoutSeconds": 90,
-    "negotiateOnRetreatsAndBuilds": false
+    "modelCallTimeoutSeconds": 90
   },
   "budget": {
     "maxSpendUsd": 5.00
