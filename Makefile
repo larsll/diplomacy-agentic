@@ -11,13 +11,23 @@ VENV_PYTHON := .venv/bin/python3
 # and scripts/ stay at the repo root and need lib/ on the import path too.
 export PYTHONPATH := lib
 
+# Optional local config file (gitignored). Copy build.config.example to
+# `build.config` to set defaults; command-line values (make namespace=alice)
+# always override it. `-include` (not `include`) means a missing file is fine.
+-include build.config
+
 # `make deploy namespace=alice retain=true` — see cdk/bin/ai-diplomacy.ts.
+# `?=` keeps any value from build.config; these only apply when unset.
 namespace ?= dev
 retain ?=
+webDomainName ?=
 ifneq ($(strip $(retain)),)
 retain_arg := -c retain=$(retain)
 endif
-CDK_CONTEXT := -c namespace=$(namespace) $(retain_arg)
+ifneq ($(strip $(webDomainName)),)
+web_domain_arg := -c webDomainName=$(webDomainName)
+endif
+CDK_CONTEXT := -c namespace=$(namespace) $(retain_arg) $(web_domain_arg)
 
 ## ----------------------------------------------------------------------------
 .PHONY: help
@@ -135,7 +145,7 @@ typecheck.python: venv					## Type-check Python with mypy
 typecheck.cdk:						## Type-check the CDK app (tsc --noEmit)
 	cd cdk && npm run build
 
-##@ CDK (manual deploy — usage: make deploy namespace=alice retain=true)
+##@ CDK (manual deploy — usage: make deploy namespace=alice retain=true webDomainName=example.com)
 
 .PHONY: synth diff deploy deploy.cdk deploy.web destroy
 synth:							## Synth the CDK app for `namespace` (default: dev)

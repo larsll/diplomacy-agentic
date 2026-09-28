@@ -17,6 +17,9 @@ export interface AiDiplomacyStageProps extends StageProps {
   readonly retain?: boolean;
   // Overridable so CDK tests can point at a fixture instead of the real deployment config.
   readonly gameConfigPath?: string;
+  // Optional registered domain (e.g. "example.com"); the SPA is served from
+  // `diplomacy-\u003cnamespace\u003e.\u003cwebDomainName\u003e` against the existing Route 53 hosted zone.
+  readonly webDomainName?: string;
 }
 
 export class AiDiplomacyStage extends Stage {
@@ -65,6 +68,7 @@ export class AiDiplomacyStage extends Stage {
       stackName: `AiDiplomacy-Web-${props.namespace}`,
       namespace: props.namespace,
       retain: props.retain,
+      webDomainName: props.webDomainName,
     });
     const apiStack = new ApiStack(this, "Api", {
       env: props.env,

@@ -24,6 +24,12 @@ cdk/lib/*.d.ts
 
 # AWS CDK
 cdk.out/
+# Context cache from lookups (e.g. route53.HostedZone.fromLookup); machine-generated
+# and embeds account/region specifics, so keep it out of the repo.
+cdk/cdk.context.json
+
+# Local build config (namespace, domain, ...); see build.config.example
+build.config
 
 # Web SPA local environment (contains deployed Cognito/API Gateway values)
 web/.env

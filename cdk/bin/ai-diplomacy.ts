@@ -21,8 +21,12 @@ if (!namespace) {
   );
 }
 const retain = app.node.tryGetContext("retain") === "true";
+// Optional: registered domain (e.g. "example.com") whose Route 53 hosted zone already exists.
+// The SPA is served from `diplomacy-\u003cnamespace\u003e.\u003cwebDomainName\u003e` via a CloudFront alias
+// and Route 53 A/AAAA records; `HostedZone.fromLookup` resolves (and verifies) the zone.
+const webDomainName = app.node.tryGetContext("webDomainName") as string | undefined;
 
-new AiDiplomacyStage(app, namespace, { env, namespace, retain });
+new AiDiplomacyStage(app, namespace, { env, namespace, retain, webDomainName });
 
 // Lets IAM policies scope access by aws:ResourceTag for resources whose CDK-generated
 // name doesn't include the stack name (e.g. Step Functions state machines).
