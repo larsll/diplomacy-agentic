@@ -51,8 +51,7 @@ Validation rules (JSON Schema, `lib/config/game-config.schema.json`):
 | `GAME#<gameId>` | `FRAME#00001` ... `FRAME#NNNNN` | `type`, `phase` (e.g. `1901-SPRING-NEGOTIATION-R2`), `timestamp`, `payload` |
 
 `type` ∈ `MESSAGE`, `NEGOTIATION_READY`, `ORDER_SUBMITTED`, `RESOLUTION`, `NARRATION`,
-`BOARD_STATE`, `DEGRADED_EVENT`, `GUARDRAIL_INTERVENTION`, `BUDGET_STOPPED`, `ABORTED`,
-`ELIMINATION`, `GAME_END`.
+`BOARD_STATE`, `DEGRADED_EVENT`, `BUDGET_STOPPED`, `ABORTED`, `ELIMINATION`, `GAME_END`.
 
 Example payloads:
 
@@ -88,9 +87,6 @@ Example payloads:
 // Written once per season, before negotiation, as a recap of the season that just ended
 // (the phase here is the season about to begin). Spring 1901 is a short welcome note.
 { "overview": "...", "countries": [{ "power": "FRANCE", "note": "..." }], "opportunities": ["..."], "summary": "..." }
-
-// GUARDRAIL_INTERVENTION
-{ "power": "TURKEY", "reason": "INSULTS" | "VIOLENCE" | "SEXUAL" | "HATE" | "CUSTOM_WORD_FILTER", "action": "BLOCKED" | "MASKED" }
 
 // ELIMINATION
 { "powers": ["GERMANY"] }   // one or more powers dropped to zero supply centers this turn
