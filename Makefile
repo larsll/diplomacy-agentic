@@ -14,10 +14,14 @@ export PYTHONPATH := lib
 # `make deploy namespace=alice retain=true` — see cdk/bin/ai-diplomacy.ts.
 namespace ?= dev
 retain ?=
+webDomainName ?=
 ifneq ($(strip $(retain)),)
 retain_arg := -c retain=$(retain)
 endif
-CDK_CONTEXT := -c namespace=$(namespace) $(retain_arg)
+ifneq ($(strip $(webDomainName)),)
+web_domain_arg := -c webDomainName=$(webDomainName)
+endif
+CDK_CONTEXT := -c namespace=$(namespace) $(retain_arg) $(web_domain_arg)
 
 ## ----------------------------------------------------------------------------
 .PHONY: help
@@ -135,7 +139,7 @@ typecheck.python: venv					## Type-check Python with mypy
 typecheck.cdk:						## Type-check the CDK app (tsc --noEmit)
 	cd cdk && npm run build
 
-##@ CDK (manual deploy — usage: make deploy namespace=alice retain=true)
+##@ CDK (manual deploy — usage: make deploy namespace=alice retain=true webDomainName=example.com)
 
 .PHONY: synth diff deploy deploy.cdk deploy.web destroy
 synth:							## Synth the CDK app for `namespace` (default: dev)
