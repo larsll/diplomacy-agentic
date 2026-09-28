@@ -154,6 +154,8 @@ def validate_adjustment_orders_partial(
                 raise IllegalOrderError(
                     f"Too many adjustment orders submitted for {power}: permitted {limit}."
                 )
+            if single.get("type") is None:
+                raise IllegalOrderError("Order is missing required field: type")
             if single["type"] == "BUILD":
                 if required_count <= 0:
                     raise IllegalOrderError(f"{power} is not permitted to build this phase.")

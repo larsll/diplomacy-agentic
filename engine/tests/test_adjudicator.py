@@ -932,6 +932,31 @@ def test_validate_orders_partial_splits_a_mixed_sheet() -> None:
     assert "Paris" in results[1]["error"]
 
 
+def test_validate_orders_partial_reports_missing_type_clearly() -> None:
+    # Issue #71: a malformed order that omits "type" must be rejected with a clear,
+    # structured message (not the bare KeyError reason "type"), and the original order
+    # must be preserved in the result so the malformed input stays identifiable on replay.
+    state = initialize_standard_game()
+
+    results = validate_orders_partial(
+        state,
+        "ENGLAND",
+        [
+            {"type": "HOLD", "location": "London Coast"},
+            {"location": "Liverpool", "destination": "Paris"},
+        ],
+    )
+
+    assert len(results) == 2
+    assert results[0]["error"] is None
+    # The legal order survives; the missing-type order is flagged with a clear reason.
+    assert results[1]["error"] is not None
+    assert "missing required field: type" in results[1]["error"]
+    assert results[1]["error"] != "type"  # the old bare KeyError message
+    # The malformed order is preserved verbatim for replay/debugging.
+    assert results[1]["order"] == {"location": "Liverpool", "destination": "Paris"}
+
+
 def test_validate_orders_partial_drops_duplicate_units_keep_first() -> None:
     state = initialize_standard_game()
 

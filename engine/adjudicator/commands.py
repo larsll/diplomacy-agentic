@@ -32,8 +32,12 @@ def _build_command(
     order: Mapping[str, Any],
 ) -> Any:
     player = players[power]
+    # A malformed order may omit "type" (issue #71). Fail with a clear message instead of
+    # leaking a bare KeyError("type") — whose str() is just "type" — into the rejection reason.
+    order_type = order.get("type")
+    if order_type is None:
+        raise IllegalOrderError("Order is missing required field: type")
     unit = _find_own_unit(player, power, order["location"])
-    order_type = order["type"]
 
     if order_type not in _MOVEMENT_ORDER_TYPES:
         raise IllegalOrderError(

@@ -96,6 +96,8 @@ def validate_retreat_orders_partial(
                     f"The unit at '{location}' was not dislodged this phase; it cannot "
                     "retreat or disband."
                 )
+            if single.get("type") is None:
+                raise IllegalOrderError("Order is missing required field: type")
             if single["type"] == "RETREAT":
                 destination = single["destination"]
                 if destination not in retreat_options:
