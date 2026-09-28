@@ -11,7 +11,13 @@ VENV_PYTHON := .venv/bin/python3
 # and scripts/ stay at the repo root and need lib/ on the import path too.
 export PYTHONPATH := lib
 
+# Optional local config file (gitignored). Copy build.config.example to
+# `build.config` to set defaults; command-line values (make namespace=alice)
+# always override it. `-include` (not `include`) means a missing file is fine.
+-include build.config
+
 # `make deploy namespace=alice retain=true` — see cdk/bin/ai-diplomacy.ts.
+# `?=` keeps any value from build.config; these only apply when unset.
 namespace ?= dev
 retain ?=
 webDomainName ?=

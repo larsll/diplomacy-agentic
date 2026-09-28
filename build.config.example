@@ -1,0 +1,20 @@
+# AI Diplomacy build configuration — read by the root Makefile.
+#
+# Copy this file to `build.config` and edit it to taste:
+#   cp build.config.example build.config
+#
+# `build.config` is gitignored (it is machine-specific); this example is
+# committed. Syntax is plain `key=value` lines — no quoting needed.
+# Values given on the make command line (e.g. `make deploy namespace=alice`)
+# always override values in this file.
+
+# CDK namespace for `make synth/diff/deploy/destroy` (Makefile default: dev).
+namespace=dev
+
+# Registered domain whose Route 53 hosted zone already exists. The SPA is
+# served from `diplomacy-<namespace>.<domain>`. Leave empty to keep the
+# default CloudFront distribution domain.
+webDomainName=
+
+# Set to `true` to retain resources on destroy.
+retain=
