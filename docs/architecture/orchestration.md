@@ -30,8 +30,7 @@ StartGame (init board via pydip, write initial BOARD_STATE frame)
         (a missed diary entry never blocks the game).
       → NarrateResolution (see "Narrator agent" below) → write NARRATION frame
       → RetreatsPhase (if any dislodged units): single decision pass per affected power, no
-        multi-round negotiation by default (`$.timing.negotiateOnRetreatsAndBuilds`) — same
-        retry/degraded handling as OrdersPhase. `RETREAT`/`DISBAND` orders wired via
+        multi-round negotiation — same retry/degraded handling as OrdersPhase. `RETREAT`/`DISBAND` orders wired via
         `adjudicate_retreats`/`select_retreat_powers`/`validate_retreat_orders`.
       → BuildsPhase (Winter): same pattern. `BUILD`/`DISBAND` orders wired via
         `adjudicate_adjustments`/`select_adjustment_powers`/`validate_adjustment_orders`. Each
