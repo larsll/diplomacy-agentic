@@ -1,0 +1,426 @@
+import { useState } from "react";
+import Badge from "@cloudscape-design/components/badge";
+import Box from "@cloudscape-design/components/box";
+import Header from "@cloudscape-design/components/header";
+import SegmentedControl from "@cloudscape-design/components/segmented-control";
+import SpaceBetween from "@cloudscape-design/components/space-between";
+import Table from "@cloudscape-design/components/table";
+import Tabs from "@cloudscape-design/components/tabs";
+
+import type { Frame, ModelCatalogEntry } from "../api";
+import {
+  aggregateTokenUsage,
+  calculateTokenUsageCost,
+} from "../liveView";
+import {
+  summarizeOrderStatistics,
+  type OrderStatistics,
+} from "../replayStatistics";
+import type { BoardPayload } from "./replayMapSvg";
+import { PowerBadge } from "./powerBadge";
+
+export const NARRATOR_MODEL_ID = "openai.gpt-oss-120b";
+
+export interface NotableEvent {
+  phase: string;
+  degraded: number;
+  eliminated: boolean;
+  gameEnd: boolean;
+}
+
+/**
+ * The single "Score and Statistics" split-panel body. Rendered verbatim by
+ * BOTH the live view and the completed-game view (Issue 80), so the two can
+ * never drift apart.
+ *
+ * Score is built from the authoritative `BOARD_STATE` (pydip is the sole
+ * source of truth — see ADR 0001).
+ */
+export default function ScoreStatisticsPanel({
+  board,
+  selectedPhase,
+  phaseFrames,
+  cumulativeFrames,
+  notableEvents,
+  powers,
+  powerModelIds,
+  modelCatalog,
+}: {
+  board: BoardPayload;
+  selectedPhase: string;
+  phaseFrames: Frame[];
+  cumulativeFrames: Frame[];
+  notableEvents: NotableEvent[];
+  powers: string[];
+  powerModelIds: Record<string, string>;
+  modelCatalog: ModelCatalogEntry[];
+}) {
+  return (
+    <Tabs
+      tabs={[
+        {
+          id: "score",
+          label: "Score",
+          content: <ScoreTable board={board} />,
+        },
+        {
+          id: "notable-events",
+          label: "Notable Events",
+          content: notableEvents.length === 0 ? (
+            <Box>No notable events yet.</Box>
+          ) : (
+            <NotableEventsTable notableEvents={notableEvents} />
+          ),
+        },
+        {
+          id: "statistics",
+          label: "Statistics",
+          content: (
+            <OrderStatisticsPanel
+              phase={selectedPhase}
+              phaseFrames={phaseFrames}
+              cumulativeFrames={cumulativeFrames}
+              powers={powers}
+            />
+          ),
+        },
+        {
+          id: "tokens",
+          label: "Tokens",
+          content: (
+            <TokenUsagePanel
+              frames={cumulativeFrames}
+              selectedPhase={selectedPhase}
+              powers={powers}
+              powerModelIds={powerModelIds}
+              modelCatalog={modelCatalog}
+            />
+          ),
+        },
+      ]}
+    />
+  );
+}
+
+function ScoreTable({ board }: { board: BoardPayload }) {
+  const scCounts = Object.fromEntries(
+    Object.entries(board.supplyCenters).map(([power, territories]) => [
+      power,
+      territories.length,
+    ]),
+  );
+  const unitCounts = board.units.reduce<
+    Record<string, { ARMY: number; FLEET: number }>
+  >((acc, unit) => {
+    const key = unit.type === "FLEET" ? "FLEET" : "ARMY";
+    (acc[unit.power] ??= { ARMY: 0, FLEET: 0 })[key] += 1;
+    return acc;
+  }, {});
+  const powers = [
+    ...new Set([...Object.keys(scCounts), ...Object.keys(unitCounts)]),
+  ].sort();
+  return (
+    <SpaceBetween size="xs">
+      <Header variant="h3">Score</Header>
+      <Table
+        columnDefinitions={[
+          {
+            id: "power",
+            header: "Power",
+            cell: (item) => <PowerBadge power={item} />,
+          },
+          {
+            id: "sc",
+            header: "Supply centers",
+            cell: (item) => scCounts[item] ?? 0,
+          },
+          {
+            id: "armies",
+            header: "Armies",
+            cell: (item) => unitCounts[item]?.ARMY ?? 0,
+          },
+          {
+            id: "fleets",
+            header: "Fleets",
+            cell: (item) => unitCounts[item]?.FLEET ?? 0,
+          },
+        ]}
+        items={powers}
+        trackBy={(item) => item}
+      />
+    </SpaceBetween>
+  );
+}
+
+function NotableEventsTable({
+  notableEvents,
+}: {
+  notableEvents: NotableEvent[];
+}) {
+  return (
+    <Table
+      columnDefinitions={[
+        { id: "phase", header: "Phase", cell: (item) => item.phase },
+        {
+          id: "events",
+          header: "Events",
+          cell: (item) => (
+            <EventBadges event={item} />
+          ),
+        },
+      ]}
+      items={notableEvents}
+      trackBy={(item) => item.phase}
+      variant="embedded"
+    />
+  );
+}
+
+function EventBadges({ event }: { event: NotableEvent }) {
+  return (
+    <SpaceBetween direction="horizontal" size="xs">
+      {event.degraded > 0 && (
+        <Badge color="red">{event.degraded} degraded</Badge>
+      )}
+      {event.eliminated && <Badge color="red">Elimination</Badge>}
+      {event.gameEnd && <Badge color="green">Game end</Badge>}
+    </SpaceBetween>
+  );
+}
+
+function formatIntent(statistics: OrderStatistics): string {
+  return [
+    statistics.offensive > 0 && `Offensive ${statistics.offensive}`,
+    statistics.defensive > 0 && `Defensive ${statistics.defensive}`,
+    statistics.unknown > 0 && `Unknown ${statistics.unknown}`,
+  ]
+    .filter(Boolean)
+    .join(" · ") || "-";
+}
+
+function formatComplexity(statistics: OrderStatistics): string {
+  return [
+    statistics.lowComplexity > 0 && `Low ${statistics.lowComplexity}`,
+    statistics.mediumComplexity > 0 && `Medium ${statistics.mediumComplexity}`,
+    statistics.highComplexity > 0 && `High ${statistics.highComplexity}`,
+  ]
+    .filter(Boolean)
+    .join(" · ") || "-";
+}
+
+function formatResolution(statistics: OrderStatistics): string {
+  return [
+    statistics.moved > 0 && `Moved ${statistics.moved}`,
+    statistics.held > 0 && `Held ${statistics.held}`,
+    statistics.bounced > 0 && `Bounced ${statistics.bounced}`,
+    statistics.dislodged > 0 && `Dislodged ${statistics.dislodged}`,
+    statistics.supportGiven > 0 && `Support given ${statistics.supportGiven}`,
+    statistics.supportCut > 0 && `Support cut ${statistics.supportCut}`,
+    statistics.convoySucceeded > 0 && `Convoy succeeded ${statistics.convoySucceeded}`,
+    statistics.convoyDisrupted > 0 && `Convoy disrupted ${statistics.convoyDisrupted}`,
+    statistics.other > 0 && `Other ${statistics.other}`,
+  ]
+    .filter(Boolean)
+    .join(" · ") || "-";
+}
+
+function OrderStatisticsTable({
+  heading,
+  statistics,
+}: {
+  heading: string;
+  statistics: OrderStatistics[];
+}) {
+  return (
+    <SpaceBetween size="xxs">
+      <Header variant="h3">{heading}</Header>
+      <Table
+        columnDefinitions={[
+          { id: "power", header: "Power", cell: (item) => <PowerBadge power={item.power} /> },
+          { id: "intent", header: "Intent", cell: (item) => formatIntent(item) },
+          { id: "complexity", header: "Complexity", cell: (item) => formatComplexity(item) },
+          { id: "resolution", header: "Resolution", cell: (item) => formatResolution(item) },
+          { id: "invalid", header: "Invalid", cell: (item) => item.invalid },
+          { id: "degraded", header: "Degraded", cell: (item) => item.degraded },
+        ]}
+        items={statistics}
+        trackBy="power"
+        variant="embedded"
+      />
+    </SpaceBetween>
+  );
+}
+
+function OrderStatisticsPanel({
+  phase,
+  phaseFrames,
+  cumulativeFrames,
+  powers,
+}: {
+  phase: string;
+  phaseFrames: Frame[];
+  cumulativeFrames: Frame[];
+  powers: string[];
+}) {
+  const [scope, setScope] = useState<"phase" | "cumulative">("phase");
+  const cumulative = scope === "cumulative";
+  return (
+    <SpaceBetween size="s">
+      <SegmentedControl
+        selectedId={scope}
+        onChange={({ detail }) => setScope(detail.selectedId as "phase" | "cumulative")}
+        options={[
+          { id: "phase", text: "This phase" },
+          { id: "cumulative", text: "Up to this phase" },
+        ]}
+      />
+      <OrderStatisticsTable
+        heading={cumulative ? `Up to now: through ${phase}` : `This phase: ${phase}`}
+        statistics={summarizeOrderStatistics(cumulative ? cumulativeFrames : phaseFrames, powers)}
+      />
+    </SpaceBetween>
+  );
+}
+
+function formatTokenCount(value: number): string {
+  return value.toLocaleString();
+}
+
+function formatAverageInputPerCall(inputTokens: number, modelCallCount: number): string {
+  return modelCallCount === 0
+    ? "-"
+    : formatTokenCount(Math.round(inputTokens / modelCallCount));
+}
+
+function formatCost(value: number | null): string {
+  return value === null
+    ? "-"
+    : value.toLocaleString("en-US", {
+        style: "currency",
+        currency: "USD",
+        minimumFractionDigits: 4,
+        maximumFractionDigits: 4,
+      });
+}
+
+function TokenUsagePanel({
+  frames,
+  selectedPhase,
+  powers,
+  powerModelIds,
+  modelCatalog,
+}: {
+  frames: Frame[];
+  selectedPhase: string;
+  powers: string[];
+  powerModelIds: Record<string, string>;
+  modelCatalog: ModelCatalogEntry[];
+}) {
+  const [scope, setScope] = useState<"thisTurn" | "accumulated">("thisTurn");
+  const usageLabel = scope === "thisTurn" ? "This phase" : "Up to this phase";
+  const rows = aggregateTokenUsage(frames, selectedPhase, powers);
+  const pricingByModel = new Map(modelCatalog.map((entry) => [entry.modelId, entry]));
+  const costForActor = (
+    actor: string,
+    usage: (typeof rows)[number][typeof scope],
+  ): number | null => {
+    const modelId = actor === "NARRATOR" ? NARRATOR_MODEL_ID : powerModelIds[actor];
+    const pricing = modelId ? pricingByModel.get(modelId) : undefined;
+    return pricing ? calculateTokenUsageCost(usage, pricing) : null;
+  };
+  const totalCost = (costs: Array<number | null>): number | null =>
+    costs.every((cost) => cost !== null)
+      ? costs.reduce((total, cost) => total + (cost ?? 0), 0)
+      : null;
+  const costRows = rows.map((row) => {
+    if (row.actor !== "TOTAL") {
+      return {
+        ...row,
+        cost: costForActor(row.actor, row[scope]),
+      };
+    }
+    const actorRows = rows.filter((candidate) => candidate.actor !== "TOTAL");
+    return {
+      ...row,
+      cost: totalCost(actorRows.map((candidate) => costForActor(candidate.actor, candidate[scope]))),
+    };
+  });
+  const hasUsage = rows.some(
+    (row) => row.accumulated.inputTokens + row.accumulated.outputTokens > 0,
+  );
+
+  if (!hasUsage) {
+    return <Box>No token usage recorded.</Box>;
+  }
+
+  return (
+    <SpaceBetween size="s">
+      <SegmentedControl
+        selectedId={scope}
+        onChange={({ detail }) =>
+          setScope(detail.selectedId as "thisTurn" | "accumulated")
+        }
+        options={[
+          { id: "thisTurn", text: "This phase" },
+          { id: "accumulated", text: "Up to this phase" },
+        ]}
+      />
+      <Table
+        columnDefinitions={[
+          {
+            id: "actor",
+            header: "Power",
+            cell: (item) =>
+              item.actor === "NARRATOR" || item.actor === "TOTAL" ? (
+                <b>{item.actor === "NARRATOR" ? "Narrator" : "Total"}</b>
+              ) : (
+                <PowerBadge power={item.actor} />
+              ),
+          },
+          {
+            id: "calls",
+            header: `Calls ${usageLabel.toLowerCase()}`,
+            cell: (item) => formatTokenCount(item[scope].modelCallCount),
+          },
+          {
+            id: "cost",
+            header: `Cost ${usageLabel.toLowerCase()}`,
+            cell: (item) => formatCost(item.cost),
+          },
+          {
+            id: "input",
+            header: `Input ${usageLabel.toLowerCase()}`,
+            cell: (item) => formatTokenCount(item[scope].inputTokens),
+          },
+          {
+            id: "averageInput",
+            header: `Avg. input/call ${usageLabel.toLowerCase()}`,
+            cell: (item) =>
+              formatAverageInputPerCall(
+                item[scope].inputTokens,
+                item[scope].modelCallCount,
+              ),
+          },
+          {
+            id: "output",
+            header: `Output ${usageLabel.toLowerCase()}`,
+            cell: (item) => formatTokenCount(item[scope].outputTokens),
+          },
+          {
+            id: "cacheReads",
+            header: `Cache reads ${usageLabel.toLowerCase()}`,
+            cell: (item) => formatTokenCount(item[scope].cacheReadInputTokens),
+          },
+          {
+            id: "cacheWrites",
+            header: `Cache writes ${usageLabel.toLowerCase()}`,
+            cell: (item) => formatTokenCount(item[scope].cacheWriteInputTokens),
+          },
+        ]}
+        items={costRows}
+        trackBy="actor"
+        variant="embedded"
+      />
+    </SpaceBetween>
+  );
+}
