@@ -44,25 +44,41 @@ export function strArray(payload: Record<string, unknown>, key: string): string[
   return Array.isArray(payload[key]) ? (payload[key] as string[]) : [];
 }
 
+// Renders a submitted/salvaged order. `type` is *expected* to be present, but a malformed
+// model tool-call may omit it (issue #71), so the renderer stays defensive: it never emits the
+// literal "undefined" and, for a missing type, names the malformed field while still surfacing
+// whatever other fields were provided so the bad input is identifiable during replay.
 export function formatOrder(order: {
-  type: string;
-  location: string;
+  type?: string;
+  location?: string;
   destination?: string;
   unitType?: string;
   source?: string;
 }): string {
-  if (order.type === "BUILD") {
-    return `BUILD ${order.unitType ?? "UNIT"} ${order.location}`;
+  const type = order.type;
+  const location = order.location;
+  if (type === "BUILD") {
+    return `BUILD ${order.unitType ?? "UNIT"} ${location ?? "?"}`;
   }
   // SUPPORT always names the supported unit's territory (`source`) so it's unambiguous
   // whether this is a defensive hold-support or an offensive move-support, and of whom.
-  if (order.type === "SUPPORT" && order.source) {
+  if (type === "SUPPORT" && order.source) {
     return order.source === order.destination
-      ? `${order.location} SUPPORT HOLD ${order.source}`
-      : `${order.location} SUPPORT ${order.source} -> ${order.destination}`;
+      ? `${location ?? "?"} SUPPORT HOLD ${order.source}`
+      : `${location ?? "?"} SUPPORT ${order.source} -> ${order.destination}`;
   }
-  if (order.destination) {
-    return `${order.type} ${order.location} -> ${order.destination}`;
+  if (type) {
+    if (order.destination) {
+      return `${type} ${location ?? "?"} -> ${order.destination}`;
+    }
+    return `${type} ${location ?? "?"}`;
   }
-  return `${order.type} ${order.location}`;
+  // `type` is missing: show the malformed field, and retain whatever else we have so the
+  // rejected order is still identifiable (rather than collapsing to "undefined ...").
+  const parts: string[] = ["(missing type)"];
+  if (location) parts.push(location);
+  if (order.destination) parts.push(`-> ${order.destination}`);
+  if (order.unitType) parts.push(order.unitType);
+  if (order.source) parts.push(`(source: ${order.source})`);
+  return parts.join(" ");
 }
