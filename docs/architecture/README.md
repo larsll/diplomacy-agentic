@@ -42,7 +42,7 @@ frame-by-frame transcript in DynamoDB — not a live socket into an in-progress 
 
 - [data-model.md](data-model.md) — `GameConfig`, DynamoDB tables, frame types.
 - [engine.md](engine.md) — `pydip` fork/port, `adjudicator.py`, `map_render.py`.
-- [agents-and-prompts.md](agents-and-prompts.md) — prompt design, guardrails, AgentCore Harness +
+- [agents-and-prompts.md](agents-and-prompts.md) — prompt design, AgentCore Harness +
   Memory, tool contracts, model-catalog lessons.
 - [orchestration.md](orchestration.md) — the Step Functions state machine, retry/degraded-event
   handling, the narrator agent.
