@@ -18,7 +18,8 @@
     "maxNegotiationRounds": 4,
     "maxMessagesPerAgentPerRound": 8,
     "orderRetryLimit": 2,
-    "modelCallTimeoutSeconds": 90
+    "modelCallTimeoutSeconds": 90,
+    "maxGameTurns": 6
   },
   "budget": {
     "maxSpendUsd": 5.00
@@ -32,7 +33,7 @@ Validation rules (JSON Schema, `lib/config/game-config.schema.json`):
   configuration and must match the stage's default configuration; per-game overrides may set only
   `promptOverride`.
 - `maxNegotiationRounds` ∈ [1, 10], `maxMessagesPerAgentPerRound` ∈ [1, 10], `orderRetryLimit` ∈
-  [0, 5].
+  [0, 5], `modelCallTimeoutSeconds` ≥ 1, `maxGameTurns` ∈ [1, 60].
 - `maxSpendUsd` > 0.
 
 ## DynamoDB tables
