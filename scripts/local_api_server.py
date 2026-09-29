@@ -27,6 +27,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from api.abort_game import lambda_handler as abort_game
 from api.create_game import lambda_handler as create_game
+from api.delete_game import lambda_handler as delete_game
 from api.get_config import lambda_handler as get_config
 from api.get_frames import lambda_handler as get_frames
 from api.get_game import lambda_handler as get_game
@@ -42,6 +43,7 @@ _ROUTES: list[tuple[str, re.Pattern[str], Any]] = [
     ("GET", re.compile(r"^/games/(?P<gameId>[^/]+)$"), get_game),
     ("GET", re.compile(r"^/games/(?P<gameId>[^/]+)/frames$"), get_frames),
     ("POST", re.compile(r"^/games/(?P<gameId>[^/]+)/abort$"), abort_game),
+    ("DELETE", re.compile(r"^/games/(?P<gameId>[^/]+)$"), delete_game),
 ]
 
 
@@ -100,7 +102,7 @@ def _make_handler(environment: dict[str, str]) -> type[BaseHTTPRequestHandler]:
             origin = self.headers.get("Origin", "*")
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Access-Control-Allow-Headers", "content-type,authorization")
-            self.send_header("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
+            self.send_header("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS")
 
         def do_OPTIONS(self) -> None:  # noqa: N802 (http.server naming convention)
             self.send_response(204)
@@ -112,6 +114,9 @@ def _make_handler(environment: dict[str, str]) -> type[BaseHTTPRequestHandler]:
 
         def do_POST(self) -> None:  # noqa: N802
             self._dispatch("POST")
+
+        def do_DELETE(self) -> None:  # noqa: N802
+            self._dispatch("DELETE")
 
         def log_message(self, format_str: str, *args: Any) -> None:
             print(f"{self.address_string()} - {format_str % args}", file=sys.stderr)
