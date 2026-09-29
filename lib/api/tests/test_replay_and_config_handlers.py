@@ -380,6 +380,30 @@ def test_delete_game_rejects_non_creator(monkeypatch: Any) -> None:
 
 
 @mock_aws
+def test_delete_game_allows_any_caller_for_local_dev_user(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    games_table = _games_table(dynamodb)
+    _frames_table(dynamodb)
+    games_table.put_item(
+        Item={
+            "PK": "GAME#abc",
+            "SK": "META",
+            "status": "ABORTED",
+            "createdAt": "2026-01-01T00:00:00+00:00",
+            "createdBy": "local-dev-user",
+            "totalSpendUsd": Decimal("0"),
+        }
+    )
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+
+    response = delete_game(_auth_event(sub="user-2"), None)
+
+    assert response["statusCode"] == 200
+    assert "Item" not in games_table.get_item(Key={"PK": "GAME#abc", "SK": "META"})
+
+
+@mock_aws
 def test_delete_game_rejects_running_game(monkeypatch: Any) -> None:
     dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
     games_table = _games_table(dynamodb)

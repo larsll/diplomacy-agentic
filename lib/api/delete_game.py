@@ -28,7 +28,10 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     meta = games_table.get_item(Key={"PK": f"GAME#{game_id}", "SK": "META"}).get("Item")
     if meta is None:
         return _response(event, 404, {"message": "Game not found"})
-    if meta.get("createdBy") != creator:
+    # "local-dev-user" is the fixed fake sub scripts/local_api_server.py stamps on games
+    # created via its Cognito bypass; it can never be a real Cognito sub, so any
+    # authenticated caller may clean those up.
+    if meta.get("createdBy") not in (creator, "local-dev-user"):
         return _response(event, 403, {"message": "You can only delete your own games"})
 
     # A stored RUNNING status must be reconciled against the actual Step
