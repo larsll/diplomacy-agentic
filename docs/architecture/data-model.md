@@ -42,7 +42,20 @@ Validation rules (JSON Schema, `lib/config/game-config.schema.json`):
 
 | PK | SK | attributes |
 |---|---|---|
-| `GAME#<gameId>` | `META` | resolvedConfig (full, post-merge), status (`RUNNING`\|`COMPLETE`\|`BUDGET_STOPPED`), createdAt, createdBy (Cognito sub), totalSpendUsd (atomic counter) |
+| `GAME#<gameId>` | `META` | resolvedConfig (full, post-merge), status (`RUNNING`\|`COMPLETED`\|`FAILED`\|`ABORTED`\|`BUDGET_STOPPED`\|`HUNG`), createdAt, createdBy (Cognito sub), totalSpendUsd (atomic counter), stats (written once by `finalize_game`, see below) |
+
+Status lifecycle: a game starts `RUNNING` and ends in one of the terminal states.
+`COMPLETED`/`FAILED`/`BUDGET_STOPPED`/`ABORTED` are written by the state machine or
+`finalize_game` when the run ends for a known reason. `HUNG` is assigned at read time
+by the API's reconciliation path (`lib/api/step_functions.py`) when a `RUNNING` game has
+no recent activity (threshold `HUNG_AFTER_SECONDS`, default 3600); it is a read-time
+signal, not a state-machine transition.
+
+`stats` (present once the game has been finalized, idempotently — the write is guarded by
+`attribute_not_exists(stats)`): `frameCount` (replay frames), `turnCount` (distinct
+negotiation phases), `endReason` (GAME_END reason such as `SOLO_VICTORY`, `LAST_POWER_STANDING`,
+or the terminal status for non-victory endings), `winners` (list, absent for non-GAME_END
+endings), `endedAt` (ISO timestamp of the final frame). See `lib/orchestration/game_finalizer.py`.
 
 **`Frames`** — the replay transcript, one item per event, in play order:
 

@@ -12,6 +12,7 @@ import boto3
 from api.cors import cors_headers
 from api.step_functions import execution_arn
 from orchestration.frame_writer import write_frame
+from orchestration.game_finalizer import finalize_game
 
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -43,6 +44,7 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             "payload": {"reason": "Manually aborted via API."},
         },
     )
+    finalize_game(game_id, "ABORTED")
     return _response(event, 200, {"gameId": game_id, "status": "ABORTED"})
 
 

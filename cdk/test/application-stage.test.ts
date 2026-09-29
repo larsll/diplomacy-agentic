@@ -96,7 +96,7 @@ describe.each(["dev", "demo"] as const)("%s game creation infrastructure", (name
     const apiTemplate = Template.fromStack(stage.applicationStacks[4]);
 
     orchestrationTemplate.resourceCountIs("AWS::StepFunctions::StateMachine", 1);
-    apiTemplate.resourceCountIs("AWS::Lambda::Function", 6);
+    apiTemplate.resourceCountIs("AWS::Lambda::Function", 7);
     apiTemplate.hasResourceProperties("AWS::Lambda::Function", {
       Handler: "api.create_game.lambda_handler",
       Runtime: "python3.14",

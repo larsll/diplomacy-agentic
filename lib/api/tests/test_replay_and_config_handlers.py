@@ -11,6 +11,7 @@ import boto3
 from moto import mock_aws
 
 from api.abort_game import lambda_handler as abort_game
+from api.delete_game import lambda_handler as delete_game
 from api.get_config import lambda_handler as get_config
 from api.get_frames import lambda_handler as get_frames
 from api.get_game import lambda_handler as get_game
@@ -291,6 +292,147 @@ def test_abort_game_rejects_non_running_game(monkeypatch: Any) -> None:
     response = abort_game({"pathParameters": {"gameId": "abc"}}, None)
 
     assert response["statusCode"] == 409
+
+
+def _auth_event(game_id: str = "abc", sub: str = "user-1") -> dict[str, Any]:
+    return {
+        "pathParameters": {"gameId": game_id},
+        "requestContext": {"authorizer": {"claims": {"sub": sub}}},
+    }
+
+
+@mock_aws
+def test_delete_game_removes_meta_and_frames(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    games_table = _games_table(dynamodb)
+    frames_table = _frames_table(dynamodb)
+    games_table.put_item(
+        Item={
+            "PK": "GAME#abc",
+            "SK": "META",
+            "status": "ABORTED",
+            "createdAt": "2026-01-01T00:00:00+00:00",
+            "createdBy": "user-1",
+            "totalSpendUsd": Decimal("0"),
+        }
+    )
+    for sequence in ("00001", "00002"):
+        frames_table.put_item(
+            Item={
+                "PK": "GAME#abc",
+                "SK": f"FRAME#{sequence}",
+                "type": "BOARD_STATE",
+                "phase": "S1901M",
+                "timestamp": "2026-01-01T00:00:00+00:00",
+            }
+        )
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+
+    response = delete_game(_auth_event(), None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["deleted"] is True
+    assert body["deletedFrames"] == 2
+    assert "Item" not in games_table.get_item(Key={"PK": "GAME#abc", "SK": "META"})
+    frames = frames_table.query(
+        KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("GAME#abc")
+    )["Items"]
+    assert frames == []
+
+
+@mock_aws
+def test_delete_game_returns_404_when_missing(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    _games_table(dynamodb)
+    _frames_table(dynamodb)
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+
+    response = delete_game(_auth_event(), None)
+
+    assert response["statusCode"] == 404
+
+
+@mock_aws
+def test_delete_game_rejects_non_creator(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    games_table = _games_table(dynamodb)
+    _frames_table(dynamodb)
+    games_table.put_item(
+        Item={
+            "PK": "GAME#abc",
+            "SK": "META",
+            "status": "ABORTED",
+            "createdAt": "2026-01-01T00:00:00+00:00",
+            "createdBy": "user-1",
+            "totalSpendUsd": Decimal("0"),
+        }
+    )
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+
+    response = delete_game(_auth_event(sub="user-2"), None)
+
+    assert response["statusCode"] == 403
+    assert "Item" in games_table.get_item(Key={"PK": "GAME#abc", "SK": "META"})
+
+
+@mock_aws
+def test_delete_game_rejects_running_game(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    games_table = _games_table(dynamodb)
+    _frames_table(dynamodb)
+    games_table.put_item(
+        Item={
+            "PK": "GAME#abc",
+            "SK": "META",
+            "status": "RUNNING",
+            "createdAt": "2026-01-01T00:00:00+00:00",
+            "createdBy": "user-1",
+            "totalSpendUsd": Decimal("0"),
+        }
+    )
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
+    # Large threshold so a game with recent activity is treated as genuinely running,
+    # not hung, even though the (fixed) test timestamps are well in the past.
+    monkeypatch.setenv("HUNG_AFTER_SECONDS", "9999999999")
+
+    with patch("api.delete_game.boto3.client", return_value=_stepfunctions_stub("RUNNING")):
+        response = delete_game(_auth_event(), None)
+
+    assert response["statusCode"] == 409
+    assert "Item" in games_table.get_item(Key={"PK": "GAME#abc", "SK": "META"})
+
+
+@mock_aws
+def test_delete_game_allows_hung_game(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    games_table = _games_table(dynamodb)
+    _frames_table(dynamodb)
+    games_table.put_item(
+        Item={
+            "PK": "GAME#abc",
+            "SK": "META",
+            "status": "RUNNING",
+            "createdAt": "2025-01-01T00:00:00+00:00",
+            "createdBy": "user-1",
+            "totalSpendUsd": Decimal("0"),
+        }
+    )
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
+    monkeypatch.setenv("HUNG_AFTER_SECONDS", "60")
+
+    with patch("api.delete_game.boto3.client", return_value=_stepfunctions_stub("RUNNING")):
+        response = delete_game(_auth_event(), None)
+
+    assert response["statusCode"] == 200
+    assert "Item" not in games_table.get_item(Key={"PK": "GAME#abc", "SK": "META"})
 
 
 @mock_aws

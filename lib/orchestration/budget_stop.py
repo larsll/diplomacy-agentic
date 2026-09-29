@@ -10,6 +10,7 @@ import boto3
 from botocore.exceptions import ClientError
 
 from orchestration.frame_writer import write_frame
+from orchestration.game_finalizer import finalize_game
 
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, bool]:
@@ -55,4 +56,5 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, bool]:
             },
         },
     )
+    finalize_game(game_id, "BUDGET_STOPPED")
     return {"budgetStopped": True}
