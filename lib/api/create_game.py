@@ -38,7 +38,6 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         Item={
             "PK": f"GAME#{game_id}",
             "SK": "META",
-            "recordType": "GAME",
             "resolvedConfig": _to_dynamodb_value(resolved_config),
             "status": "RUNNING",
             "createdAt": now,

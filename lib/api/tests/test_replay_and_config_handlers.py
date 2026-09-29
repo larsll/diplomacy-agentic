@@ -31,18 +31,6 @@ def _games_table(dynamodb: Any) -> Any:
         AttributeDefinitions=[
             {"AttributeName": "PK", "AttributeType": "S"},
             {"AttributeName": "SK", "AttributeType": "S"},
-            {"AttributeName": "recordType", "AttributeType": "S"},
-            {"AttributeName": "createdAt", "AttributeType": "S"},
-        ],
-        GlobalSecondaryIndexes=[
-            {
-                "IndexName": "ByCreatedAt",
-                "KeySchema": [
-                    {"AttributeName": "recordType", "KeyType": "HASH"},
-                    {"AttributeName": "createdAt", "KeyType": "RANGE"},
-                ],
-                "Projection": {"ProjectionType": "ALL"},
-            }
         ],
         BillingMode="PAY_PER_REQUEST",
     )
@@ -200,7 +188,6 @@ def test_list_games_sorts_newest_first(monkeypatch: Any) -> None:
             Item={
                 "PK": f"GAME#{game_id}",
                 "SK": "META",
-                "recordType": "GAME",
                 "status": "RUNNING",
                 "createdAt": created_at,
                 "createdBy": "user-1",

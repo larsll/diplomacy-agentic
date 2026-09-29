@@ -17,9 +17,8 @@ import { GAME_STATUS_INDICATOR_TYPE, deleteGame, listGames } from "../api";
 const STATUSES = Object.keys(GAME_STATUS_INDICATOR_TYPE);
 
 // Filtering + sorting run entirely client-side via Cloudscape's built-in
-// collection hooks: the server streams games back in newest-first pages (via
-// a sorted GSI) and the client accumulates them as they arrive, so the first
-// page renders immediately instead of waiting for the whole table.
+// collection hooks: the server returns the full game list once, and the user
+// narrows it with the PropertyFilter and column-header sort controls.
 const FILTER_PROPERTIES: readonly PropertyFilterProperty[] = [
   {
     key: "status",
@@ -142,34 +141,25 @@ export default function GamesList() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
-
-    // Games arrive newest-first (server queries a sorted GSI), so each page can be
-    // appended and rendered as soon as it arrives instead of waiting for every page.
-    async function loadGamesProgressively(): Promise<void> {
+    // useCollection requires the full dataset up front, so page through every cursor before rendering.
+    async function loadAllGames(): Promise<GameSummary[]> {
+      const all: GameSummary[] = [];
       let cursor: string | undefined;
-      let firstPage = true;
       do {
         const page = await listGames(undefined, cursor);
-        if (cancelled) return;
-        setGames((current) => (firstPage ? page.games : [...current, ...page.games]));
-        if (firstPage) {
-          setLoading(false);
-          firstPage = false;
-        }
+        all.push(...page.games);
         cursor = page.nextCursor;
-      } while (cursor && !cancelled);
+      } while (cursor);
+      return all;
     }
 
-    loadGamesProgressively().catch((err: Error) => {
-      if (cancelled) return;
-      setError(err.message);
-      setLoading(false);
-    });
-
-    return () => {
-      cancelled = true;
-    };
+    loadAllGames()
+      .then((allGames) => {
+        setGames(allGames);
+        setError(null);
+      })
+      .catch((err: Error) => setError(err.message))
+      .finally(() => setLoading(false));
   }, []);
 
 
