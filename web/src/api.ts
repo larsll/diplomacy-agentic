@@ -30,21 +30,33 @@ export interface ModelCatalogEntry {
   cacheWritePricePer1k?: number;
 }
 
+export interface GameStats {
+  frameCount: number;
+  turnCount: number;
+  endReason: string;
+  winners?: string[];
+  endedAt: string;
+}
+
 export interface GameSummary {
   gameId: string;
   status: string;
   createdAt: string;
   createdBy: string;
   totalSpendUsd: number;
+  stats?: GameStats;
 }
 
 // Mirrors api/step_functions.py's execution-status -> stored-status mapping
-// (SUCCEEDED -> COMPLETED, FAILED/TIMED_OUT -> FAILED, ABORTED -> ABORTED, plus RUNNING).
+// (SUCCEEDED -> COMPLETED, FAILED/TIMED_OUT -> FAILED, ABORTED -> ABORTED, plus
+// RUNNING and HUNG; BUDGET_STOPPED is set by the budget watchdog).
 export const GAME_STATUS_INDICATOR_TYPE: Record<string, "success" | "error" | "in-progress" | "stopped"> = {
   RUNNING: "in-progress",
   COMPLETED: "success",
   ABORTED: "stopped",
+  BUDGET_STOPPED: "stopped",
   FAILED: "error",
+  HUNG: "error",
 };
 
 export interface GameDetail extends GameSummary {
@@ -113,8 +125,28 @@ export function createGame(
   });
 }
 
-export function listGames(cursor?: string): Promise<{ games: GameSummary[]; nextCursor?: string }> {
-  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+export interface GameFilters {
+  status?: string;
+  endReason?: string;
+  createdFrom?: string;
+  createdTo?: string;
+  minTurns?: number;
+  maxTurns?: number;
+  minFrames?: number;
+  minSpendUsd?: number;
+  maxSpendUsd?: number;
+}
+
+export function listGames(
+  filters?: GameFilters,
+  cursor?: string,
+): Promise<{ games: GameSummary[]; nextCursor?: string }> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters ?? {})) {
+    if (value !== undefined && value !== "") params.set(key, String(value));
+  }
+  if (cursor) params.set("cursor", cursor);
+  const query = params.toString() ? `?${params.toString()}` : "";
   return request(`/games${query}`);
 }
 
@@ -137,4 +169,8 @@ export function frameCursorAfter(gameId: string, sequence: string): string {
 
 export function abortGame(gameId: string): Promise<{ gameId: string; status: string }> {
   return request(`/games/${gameId}/abort`, { method: "POST" });
+}
+
+export function deleteGame(gameId: string): Promise<{ gameId: string; deleted: boolean }> {
+  return request(`/games/${gameId}`, { method: "DELETE" });
 }

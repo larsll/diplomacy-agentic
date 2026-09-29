@@ -114,6 +114,14 @@ export class ApiStack extends StageStack {
     props.framesTable.grantWriteData(abortGame);
     props.gameStateMachine.grantExecution(abortGame, "states:StopExecution");
 
+    const deleteGame = pythonFunction("DeleteGame", "api.delete_game.lambda_handler");
+    deleteGame.addEnvironment("GAMES_TABLE_NAME", props.gamesTable.tableName);
+    deleteGame.addEnvironment("FRAMES_TABLE_NAME", props.framesTable.tableName);
+    deleteGame.addEnvironment("STATE_MACHINE_ARN", props.gameStateMachine.stateMachineArn);
+    props.gamesTable.grantReadWriteData(deleteGame);
+    props.framesTable.grantReadWriteData(deleteGame);
+    props.gameStateMachine.grantRead(deleteGame);
+
     // Admin-created users only (no self-signup) — appropriate for an internal demo (§9).
     this.userPool = new cognito.UserPool(this, "UserPool", {
       userPoolName: `ai-diplomacy-${props.namespace}`,
@@ -180,6 +188,7 @@ export class ApiStack extends StageStack {
 
     const game = games.addResource("{gameId}");
     game.addMethod("GET", new apigateway.LambdaIntegration(getGame), authOptions);
+    game.addMethod("DELETE", new apigateway.LambdaIntegration(deleteGame), authOptions);
 
     const frames = game.addResource("frames");
     frames.addMethod("GET", new apigateway.LambdaIntegration(getFrames), authOptions);

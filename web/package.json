@@ -13,6 +13,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@cloudscape-design/collection-hooks": "^1.0.110",
     "@cloudscape-design/components": "^3.0.1356",
     "@cloudscape-design/global-styles": "^1.0.67",
     "react": "^19.2.8",
