@@ -4,8 +4,9 @@ Stats are computed from the game's replay frames at write-time so the Games
 table stays the single source of truth for listing and filtering:
 
 - ``frameCount`` — total number of replay frames;
-- ``turnCount`` — number of distinct negotiation phases observed
-  (a new season always starts with its negotiation phase);
+- ``turnCount`` — number of distinct phases that had negotiation activity (a
+  ``MESSAGE`` or ``NEGOTIATION_READY`` frame); negotiation frames carry the
+  season's movement phase, not a phase name of their own;
 - ``endReason`` — the GAME_END reason (SOLO_VICTORY, LAST_POWER_STANDING,
   TURN_LIMIT) when the game ended naturally, otherwise the terminal status
   (BUDGET_STOPPED, ABORTED, FAILED, HUNG);
@@ -26,6 +27,7 @@ from typing import Any
 
 import boto3
 from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
 
 
 def _pk_condition(game_id: str):
@@ -59,7 +61,7 @@ def compute_stats(game_id: str, *, end_reason: str) -> dict[str, Any]:
     for frame in _scan_frames(game_id):
         frame_count += 1
         phase = frame.get("phase")
-        if isinstance(phase, str) and phase.endswith("NEGOTIATION"):
+        if isinstance(phase, str) and frame.get("type") in ("MESSAGE", "NEGOTIATION_READY"):
             negotiations.add(phase)
         timestamp = frame.get("timestamp")
         if isinstance(timestamp, str) and (last_timestamp is None or timestamp > last_timestamp):
@@ -76,6 +78,10 @@ def compute_stats(game_id: str, *, end_reason: str) -> dict[str, Any]:
     }
     if game_end is not None:
         payload = game_end.get("payload") or {}
+        # a natural GAME_END carries its own reason (SOLO_VICTORY/LAST_POWER_STANDING/TURN_LIMIT);
+        # that's more informative than the terminal status (COMPLETED) passed in by the caller.
+        if isinstance(payload.get("reason"), str) and payload["reason"]:
+            stats["endReason"] = payload["reason"]
         if isinstance(payload.get("winners"), list) and payload["winners"]:
             stats["winners"] = list(payload["winners"])
     return stats
@@ -93,13 +99,18 @@ def finalize_game(game_id: str, status: str) -> None:
     stats = compute_stats(game_id, end_reason=status)
     if not stats:
         return
-    games_table.update_item(
-        Key={"PK": f"GAME#{game_id}", "SK": "META"},
-        UpdateExpression="SET #status = :status, stats = :stats",
-        ConditionExpression="attribute_not_exists(stats)",
-        ExpressionAttributeNames={"#status": "status"},
-        ExpressionAttributeValues={":status": status, ":stats": stats},
-    )
+    try:
+        games_table.update_item(
+            Key={"PK": f"GAME#{game_id}", "SK": "META"},
+            UpdateExpression="SET #status = :status, stats = :stats",
+            ConditionExpression="attribute_not_exists(stats)",
+            ExpressionAttributeNames={"#status": "status"},
+            ExpressionAttributeValues={":status": status, ":stats": stats},
+        )
+    except ClientError as error:
+        # a concurrent finalize_game call already wrote stats first; that write wins.
+        if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
 
 
 def latest_activity_iso(game_id: str) -> str | None:
