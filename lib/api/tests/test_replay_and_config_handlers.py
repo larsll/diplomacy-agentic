@@ -218,6 +218,43 @@ def test_list_games_sorts_newest_first(monkeypatch: Any) -> None:
 
 
 @mock_aws
+def test_list_games_serializes_decimal_stats(monkeypatch: Any) -> None:
+    # regression: DynamoDB returns Decimal for numeric attributes, and json.dumps can't
+    # serialize those directly.
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    table = _games_table(dynamodb)
+    table.put_item(
+        Item={
+            "PK": "GAME#abc",
+            "SK": "META",
+            "status": "COMPLETED",
+            "createdAt": "2026-01-01T00:00:00+00:00",
+            "createdBy": "user-1",
+            "totalSpendUsd": Decimal("0"),
+            "stats": {
+                "frameCount": Decimal("182"),
+                "turnCount": Decimal("2"),
+                "endReason": "COMPLETED",
+                "endedAt": "2026-01-01T00:00:00+00:00",
+            },
+        }
+    )
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
+
+    response = list_games({"queryStringParameters": None}, None)
+
+    assert response["statusCode"] == 200
+    stats = json.loads(response["body"])["games"][0]["stats"]
+    assert stats == {
+        "frameCount": 182,
+        "turnCount": 2,
+        "endReason": "COMPLETED",
+        "endedAt": "2026-01-01T00:00:00+00:00",
+    }
+
+
+@mock_aws
 def test_get_frames_returns_frames_in_order(monkeypatch: Any) -> None:
     dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
     table = _frames_table(dynamodb)
