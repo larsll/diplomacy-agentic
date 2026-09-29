@@ -7,7 +7,8 @@ Supports optional filters via query-string parameters (see ``_apply_filters``):
 Because HUNG status (and, for games whose stats have not yet been finalized,
 the stats block itself) can only be discovered by reconciling each META item
 against Step Functions at read time, all filtering is done in memory *after*
-reconciliation rather than via a DynamoDB FilterExpression.
+reconciliation rather than via a DynamoDB FilterExpression; only ordering
+(newest first) is pushed down, via the ``ByCreatedAt`` GSI.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ import os
 from typing import Any, cast
 
 import boto3
-from boto3.dynamodb.conditions import Attr
+from boto3.dynamodb.conditions import Key
 
 from api.cors import cors_headers
 from api.step_functions import reconcile_status
@@ -27,14 +28,18 @@ from orchestration.game_finalizer import finalize_game
 
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
-    """Scan the games table for META items, newest-created first."""
+    """Query the games table's ByCreatedAt GSI for META items, newest first."""
     table = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
-    scan_kwargs: dict[str, Any] = {"FilterExpression": Attr("SK").eq("META")}
+    query_kwargs: dict[str, Any] = {
+        "IndexName": "ByCreatedAt",
+        "KeyConditionExpression": Key("recordType").eq("GAME"),
+        "ScanIndexForward": False,
+    }
     cursor = (event.get("queryStringParameters") or {}).get("cursor")
     if cursor:
-        scan_kwargs["ExclusiveStartKey"] = _decode_cursor(cursor)
+        query_kwargs["ExclusiveStartKey"] = _decode_cursor(cursor)
 
-    result = table.scan(**scan_kwargs)
+    result = table.query(**query_kwargs)
     stepfunctions = boto3.client("stepfunctions")
     state_machine_arn = os.environ["STATE_MACHINE_ARN"]
     games = [
@@ -43,7 +48,6 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     ]
     filters = _parse_filters(event.get("queryStringParameters") or {})
     games = _apply_filters(games, filters)
-    games.sort(key=lambda game: game["createdAt"], reverse=True)
     body: dict[str, Any] = {"games": games}
     if "LastEvaluatedKey" in result:
         body["nextCursor"] = _encode_cursor(result["LastEvaluatedKey"])
