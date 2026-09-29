@@ -16,6 +16,7 @@ import base64
 import contextlib
 import json
 import os
+from decimal import Decimal
 from typing import Any, cast
 
 import boto3
@@ -79,8 +80,15 @@ def _reconciled_game(
     }
     stats = item.get("stats")
     if isinstance(stats, dict) and stats:
-        game["stats"] = stats
+        game["stats"] = _json_safe_stats(stats)
     return game
+
+
+def _json_safe_stats(stats: dict[str, Any]) -> dict[str, Any]:
+    """Convert DynamoDB's Decimal counts to plain ints so json.dumps doesn't choke on them."""
+    return {
+        key: int(value) if isinstance(value, Decimal) else value for key, value in stats.items()
+    }
 
 
 def _write_status(item: dict[str, Any], status: str) -> None:
