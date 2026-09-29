@@ -174,26 +174,44 @@ export default function GamesList() {
     sorting: {
       defaultState: { sortingColumn: { sortingField: "createdAt" }, isDescending: true },
     },
+    selection: {},
   });
 
-  const removeGame = (game: GameSummary) => {
-    if (!window.confirm(`Delete game ${game.gameId}? This removes its history permanently.`)) {
-      return;
-    }
-    deleteGame(game.gameId)
-      .then(() => setGames((current) => current.filter((item) => item.gameId !== game.gameId)))
+  const selectedGames = collection.collectionProps.selectedItems ?? [];
+
+  const removeSelectedGames = () => {
+    const count = selectedGames.length;
+    if (count === 0) return;
+    const message =
+      count === 1
+        ? `Delete game ${selectedGames[0].gameId}? This removes its history permanently.`
+        : `Delete ${count} games? This removes their history permanently.`;
+    if (!window.confirm(message)) return;
+    const ids = selectedGames.map((game) => game.gameId);
+    Promise.all(ids.map((gameId) => deleteGame(gameId)))
+      .then(() => setGames((current) => current.filter((item) => !ids.includes(item.gameId))))
       .catch((err: Error) => setError(err.message));
   };
 
   return (
     <SpaceBetween size="l">
-      <Header variant="h1">Games</Header>
+      <Header
+        variant="h1"
+        actions={
+          <Button disabled={selectedGames.length === 0} onClick={removeSelectedGames}>
+            Delete{selectedGames.length > 0 ? ` (${selectedGames.length})` : ""}
+          </Button>
+        }
+      >
+        Games
+      </Header>
       {error && <StatusIndicator type="error">{error}</StatusIndicator>}
       <Table
         {...collection.collectionProps}
         items={collection.items}
         loading={loading}
         trackBy={(item) => item.gameId}
+        selectionType="multi"
         filter={
           <PropertyFilter
             {...collection.propertyFilterProps}
@@ -246,15 +264,6 @@ export default function GamesList() {
             header: "Spend (USD)",
             sortingField: "totalSpendUsd",
             cell: (item) => `$${item.totalSpendUsd.toFixed(2)}`,
-          },
-          {
-            id: "delete",
-            header: "",
-            cell: (item) => (
-              <Button variant="link" onClick={() => removeGame(item)}>
-                Delete
-              </Button>
-            ),
           },
         ]}
       />
