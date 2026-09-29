@@ -24,7 +24,7 @@ const FILTER_PROPERTIES: readonly PropertyFilterProperty[] = [
     key: "status",
     propertyLabel: "Status",
     groupValuesLabel: "Statuses",
-    operators: ["=", "!="].map((operator) => ({ operator, tokenType: "enum" })),
+    operators: ["=", "!="],
   },
   {
     key: "endReason",
@@ -195,19 +195,22 @@ export default function GamesList() {
 
   return (
     <SpaceBetween size="l">
-      <Header
-        variant="h1"
-        actions={
-          <Button disabled={selectedGames.length === 0} onClick={removeSelectedGames}>
-            Delete{selectedGames.length > 0 ? ` (${selectedGames.length})` : ""}
-          </Button>
-        }
-      >
-        Games
-      </Header>
+      <Header variant="h1">Games</Header>
       {error && <StatusIndicator type="error">{error}</StatusIndicator>}
       <Table
         {...collection.collectionProps}
+        header={
+          <Header
+            counter={`(${collection.items.length})`}
+            actions={
+              <Button disabled={selectedGames.length === 0} onClick={removeSelectedGames}>
+                Delete{selectedGames.length > 0 ? ` (${selectedGames.length})` : ""}
+              </Button>
+            }
+          >
+            Games
+          </Header>
+        }
         items={collection.items}
         loading={loading}
         trackBy={(item) => item.gameId}
