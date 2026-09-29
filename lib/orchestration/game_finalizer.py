@@ -78,6 +78,10 @@ def compute_stats(game_id: str, *, end_reason: str) -> dict[str, Any]:
     }
     if game_end is not None:
         payload = game_end.get("payload") or {}
+        # a natural GAME_END carries its own reason (SOLO_VICTORY/LAST_POWER_STANDING/TURN_LIMIT);
+        # that's more informative than the terminal status (COMPLETED) passed in by the caller.
+        if isinstance(payload.get("reason"), str) and payload["reason"]:
+            stats["endReason"] = payload["reason"]
         if isinstance(payload.get("winners"), list) and payload["winners"]:
             stats["winners"] = list(payload["winners"])
     return stats

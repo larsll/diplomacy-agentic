@@ -58,7 +58,9 @@ def test_compute_stats_counts_phases_with_negotiation_activity(monkeypatch: Any)
                 "type": frame_type,
                 "phase": phase,
                 "timestamp": f"2026-01-01T00:00:0{sequence[-1]}+00:00",
-                "payload": {"winners": ["FRANCE"]} if frame_type == "GAME_END" else {},
+                "payload": {"reason": "SOLO_VICTORY", "winners": ["FRANCE"]}
+                if frame_type == "GAME_END"
+                else {},
             }
         )
 
@@ -66,8 +68,30 @@ def test_compute_stats_counts_phases_with_negotiation_activity(monkeypatch: Any)
 
     assert stats["frameCount"] == 7
     assert stats["turnCount"] == 2
-    assert stats["endReason"] == "COMPLETED"
+    assert stats["endReason"] == "SOLO_VICTORY"
     assert stats["winners"] == ["FRANCE"]
+
+
+@mock_aws
+def test_compute_stats_falls_back_to_status_when_no_game_end_frame(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    frames = _frames_table(dynamodb)
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    frames.put_item(
+        Item={
+            "PK": "GAME#abc",
+            "SK": "FRAME#00001",
+            "type": "BUDGET_STOPPED",
+            "phase": "1901-SPRING-MOVEMENT",
+            "timestamp": "2026-01-01T00:00:00+00:00",
+            "payload": {},
+        }
+    )
+
+    stats = compute_stats("abc", end_reason="BUDGET_STOPPED")
+
+    assert stats["endReason"] == "BUDGET_STOPPED"
+    assert "winners" not in stats
 
 
 @mock_aws
