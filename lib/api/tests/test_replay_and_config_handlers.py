@@ -142,6 +142,7 @@ def test_get_game_aggregates_embedded_usage_without_double_counting(monkeypatch:
 def test_get_game_reconciles_a_finished_execution(monkeypatch: Any) -> None:
     dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
     table = _games_table(dynamodb)
+    frames = _frames_table(dynamodb)
     table.put_item(
         Item={
             "PK": "GAME#abc",
@@ -153,7 +154,17 @@ def test_get_game_reconciles_a_finished_execution(monkeypatch: Any) -> None:
             "createdBy": "user-1",
         }
     )
+    frames.put_item(
+        Item={
+            "PK": "GAME#abc",
+            "SK": "FRAME#00001",
+            "type": "ORDER_SUBMITTED",
+            "phase": "1901-SPRING-NEGOTIATION",
+            "timestamp": "2026-01-01T00:00:00+00:00",
+        }
+    )
     monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
     monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
 
     with patch("api.get_game.boto3.client", return_value=_stepfunctions_stub("SUCCEEDED")):
@@ -162,6 +173,8 @@ def test_get_game_reconciles_a_finished_execution(monkeypatch: Any) -> None:
     assert json.loads(response["body"])["status"] == "COMPLETED"
     stored = table.get_item(Key={"PK": "GAME#abc", "SK": "META"})["Item"]
     assert stored["status"] == "COMPLETED"
+    # regression: opening a game's detail page must finalize stats, not just freeze status
+    assert stored["stats"]["frameCount"] == 1
 
 
 @mock_aws
