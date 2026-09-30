@@ -57,7 +57,13 @@ export function NarrationCard({
   );
 }
 
-export function FrameLine({ frame }: { frame: Frame }) {
+export function FrameLine({
+  frame,
+  showPowerBadge = true,
+}: {
+  frame: Frame;
+  showPowerBadge?: boolean;
+}) {
   const payload = frame.payload as Record<string, unknown>;
   switch (frame.type) {
     case "DEGRADED_EVENT": {
@@ -144,7 +150,10 @@ export function FrameLine({ frame }: { frame: Frame }) {
       return (
         <SpaceBetween size="xxs">
           <Box color="text-body-secondary">
-            <PowerBadge power={str(payload, "power")} /> {str(payload, "summary")}
+            {showPowerBadge ? (
+              <PowerBadge power={str(payload, "power")} />
+            ) : null}{" "}
+            {str(payload, "summary")}
           </Box>
           {str(payload, "plan") ? (
             <Box color="text-body-secondary">
@@ -208,13 +217,25 @@ export function FrameLine({ frame }: { frame: Frame }) {
   }
 }
 
-export function FrameList({ frames }: { frames: Frame[] }) {
+export function FrameList({
+  frames,
+  showPowerBadge = true,
+}: {
+  frames: Frame[];
+  showPowerBadge?: boolean;
+}) {
   return (
     <SpaceBetween size="xs">
       {frames.length === 0 ? (
         <Box>No frames.</Box>
       ) : (
-        frames.map((frame) => <FrameLine key={frame.sequence} frame={frame} />)
+        frames.map((frame) => (
+          <FrameLine
+            key={frame.sequence}
+            frame={frame}
+            showPowerBadge={showPowerBadge}
+          />
+        ))
       )}
     </SpaceBetween>
   );
@@ -232,12 +253,13 @@ function DiaryList({ frames }: { frames: Frame[] }) {
       {powers.map((power, index) => (
         <div key={power || index}>
           <Divider>
-            <PowerBadge power={power} /> {power}
+            <PowerBadge power={power} />
           </Divider>
           <FrameList
             frames={frames.filter(
               (frame) => str(frame.payload as Record<string, unknown>, "power") === power,
             )}
+            showPowerBadge={false}
           />
         </div>
       ))}
