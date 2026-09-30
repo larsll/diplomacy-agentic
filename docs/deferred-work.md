@@ -15,11 +15,6 @@ than entries here; this list is a snapshot carried over from the original planni
   (`send_message`/`submit_orders`/`end_negotiation`/`diary_entry`) are the current requirements.
   Add Gateway when an agent-initiated, read-only `get_inbox` refresh or similar safely-scoped
   service tool becomes necessary.
-- **Per-round message cap not surfaced to the model** — `lib/orchestration/negotiation_writer.py`
-  hard-rejects (fallback `SKIP`) any negotiation turn where a power's `send_message` calls exceed
-  `maxMessagesPerAgentPerRound`, but the harness prompt doesn't tell the model that limit. Observed
-  live: 5 of 7 powers exceeded a `maxMessagesPerAgentPerRound: 2` cap and were skipped as
-  `MALFORMED_OUTPUT` degraded events.
 - **`cdk deploy`/`cdk synth` always builds every namespace stage's stacks, even for a single-stack
   target** — combined with `bundlePythonDependencies` defaulting to `true`, every deploy
   Docker-bundles every Python Lambda layer, dominating synth time. Needs a deploy-time flag to
