@@ -3,6 +3,7 @@ import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
 import Header from "@cloudscape-design/components/header";
 import Link from "@cloudscape-design/components/link";
+import Pagination from "@cloudscape-design/components/pagination";
 import PropertyFilter from "@cloudscape-design/components/property-filter";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
@@ -16,9 +17,10 @@ import { GAME_STATUS_INDICATOR_TYPE, deleteGame, listGames } from "../api";
 
 const STATUSES = Object.keys(GAME_STATUS_INDICATOR_TYPE);
 
-// Filtering + sorting run entirely client-side via Cloudscape's built-in
-// collection hooks: the server returns the full game list once, and the user
-// narrows it with the PropertyFilter and column-header sort controls.
+// Filtering + sorting + pagination run entirely client-side via Cloudscape's built-in
+// collection hooks: the server streams games back in newest-first pages (via
+// a sorted GSI) and the client accumulates them as they arrive, so the first
+// page renders immediately instead of waiting for the whole table.
 const FILTER_PROPERTIES: readonly PropertyFilterProperty[] = [
   {
     key: "status",
@@ -141,25 +143,34 @@ export default function GamesList() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    // useCollection requires the full dataset up front, so page through every cursor before rendering.
-    async function loadAllGames(): Promise<GameSummary[]> {
-      const all: GameSummary[] = [];
+    let cancelled = false;
+
+    // Games arrive newest-first (server queries a sorted GSI), so each page can be
+    // appended and rendered as soon as it arrives instead of waiting for every page.
+    async function loadGamesProgressively(): Promise<void> {
       let cursor: string | undefined;
+      let firstPage = true;
       do {
         const page = await listGames(undefined, cursor);
-        all.push(...page.games);
+        if (cancelled) return;
+        setGames((current) => (firstPage ? page.games : [...current, ...page.games]));
+        if (firstPage) {
+          setLoading(false);
+          firstPage = false;
+        }
         cursor = page.nextCursor;
-      } while (cursor);
-      return all;
+      } while (cursor && !cancelled);
     }
 
-    loadAllGames()
-      .then((allGames) => {
-        setGames(allGames);
-        setError(null);
-      })
-      .catch((err: Error) => setError(err.message))
-      .finally(() => setLoading(false));
+    loadGamesProgressively().catch((err: Error) => {
+      if (cancelled) return;
+      setError(err.message);
+      setLoading(false);
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
 
@@ -174,6 +185,7 @@ export default function GamesList() {
     sorting: {
       defaultState: { sortingColumn: { sortingField: "createdAt" }, isDescending: true },
     },
+    pagination: { pageSize: 20 },
     selection: {},
   });
 
@@ -223,6 +235,7 @@ export default function GamesList() {
             }`}
           />
         }
+        pagination={<Pagination {...collection.paginationProps} />}
         columnDefinitions={[
           {
             id: "gameId",

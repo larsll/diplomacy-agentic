@@ -31,6 +31,18 @@ def _games_table(dynamodb: Any) -> Any:
         AttributeDefinitions=[
             {"AttributeName": "PK", "AttributeType": "S"},
             {"AttributeName": "SK", "AttributeType": "S"},
+            {"AttributeName": "recordType", "AttributeType": "S"},
+            {"AttributeName": "createdAt", "AttributeType": "S"},
+        ],
+        GlobalSecondaryIndexes=[
+            {
+                "IndexName": "ByCreatedAt",
+                "KeySchema": [
+                    {"AttributeName": "recordType", "KeyType": "HASH"},
+                    {"AttributeName": "createdAt", "KeyType": "RANGE"},
+                ],
+                "Projection": {"ProjectionType": "ALL"},
+            }
         ],
         BillingMode="PAY_PER_REQUEST",
     )
@@ -201,6 +213,7 @@ def test_list_games_sorts_newest_first(monkeypatch: Any) -> None:
             Item={
                 "PK": f"GAME#{game_id}",
                 "SK": "META",
+                "recordType": "GAME",
                 "status": "RUNNING",
                 "createdAt": created_at,
                 "createdBy": "user-1",
@@ -227,6 +240,7 @@ def test_list_games_serializes_decimal_stats(monkeypatch: Any) -> None:
         Item={
             "PK": "GAME#abc",
             "SK": "META",
+            "recordType": "GAME",
             "status": "COMPLETED",
             "createdAt": "2026-01-01T00:00:00+00:00",
             "createdBy": "user-1",
@@ -252,6 +266,39 @@ def test_list_games_serializes_decimal_stats(monkeypatch: Any) -> None:
         "endReason": "COMPLETED",
         "endedAt": "2026-01-01T00:00:00+00:00",
     }
+
+
+@mock_aws
+def test_list_games_paginates_in_pages_of_twenty(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    table = _games_table(dynamodb)
+    for index in range(25):
+        table.put_item(
+            Item={
+                "PK": f"GAME#{index:02d}",
+                "SK": "META",
+                "recordType": "GAME",
+                "status": "RUNNING",
+                "createdAt": f"2026-01-{index + 1:02d}T00:00:00+00:00",
+                "createdBy": "user-1",
+                "totalSpendUsd": Decimal("0"),
+            }
+        )
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
+
+    with patch("api.list_games.boto3.client", return_value=_stepfunctions_stub("RUNNING")):
+        first = list_games({"queryStringParameters": None}, None)
+        first_body = json.loads(first["body"])
+        assert len(first_body["games"]) == 20
+        assert "nextCursor" in first_body
+
+        second = list_games(
+            {"queryStringParameters": {"cursor": first_body["nextCursor"]}}, None
+        )
+        second_body = json.loads(second["body"])
+        assert len(second_body["games"]) == 5
+        assert "nextCursor" not in second_body
 
 
 @mock_aws

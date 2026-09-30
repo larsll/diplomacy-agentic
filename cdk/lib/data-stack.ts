@@ -21,6 +21,11 @@ export class DataStack extends StageStack {
     super(scope, id, props);
 
     this.gamesTable = this.createTable("Games");
+    this.gamesTable.addGlobalSecondaryIndex({
+      indexName: "ByCreatedAt",
+      partitionKey: { name: "recordType", type: AttributeType.STRING },
+      sortKey: { name: "createdAt", type: AttributeType.STRING },
+    });
     this.framesTable = this.createTable("Frames");
     this.defaultGameConfigParameter = new ssm.StringParameter(this, "DefaultGameConfig", {
       parameterName: `/ai-diplomacy/${props.namespace}/default-game-config`,
