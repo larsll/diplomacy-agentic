@@ -240,6 +240,7 @@ def test_list_games_serializes_decimal_stats(monkeypatch: Any) -> None:
         Item={
             "PK": "GAME#abc",
             "SK": "META",
+            "recordType": "GAME",
             "status": "COMPLETED",
             "createdAt": "2026-01-01T00:00:00+00:00",
             "createdBy": "user-1",
