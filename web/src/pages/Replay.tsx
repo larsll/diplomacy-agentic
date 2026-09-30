@@ -357,10 +357,13 @@ function LiveView({
         )}
       </Container>
 
-      {/* Workspace: the authoritative board on the left, the current briefing
-          on the right. */}
-      <Grid gridDefinition={[{ colspan: 4 }, { colspan: 8 }]}>
-        <Container header={<Header variant="h3">Current board</Header>}>
+      {/* Workspace: the authoritative board on the left (5 cols), the current
+          briefing and activity timeline on the right (7 cols). */}
+      <Grid gridDefinition={[{ colspan: 5 }, { colspan: 7 }]}>
+        <SpaceBetween size="m">
+          <Box>
+            <Header variant="h3">Current board</Header>
+          </Box>
           {boardRef ? (
             <div style={{ maxWidth: 500, margin: "0 auto" }}>
               <ReplayMap board={boardRef.board} />
@@ -370,9 +373,9 @@ function LiveView({
               No board yet. The board updates from adjudicated results.
             </Box>
           )}
-        </Container>
+        </SpaceBetween>
 
-        <Container header={<Header variant="h3">Current briefing</Header>}>
+        <SpaceBetween size="m">
           <div style={{ maxHeight: 460, overflowY: "auto" }}>
             {narration ? (
               <NarrationCard payload={narration.frame.payload} />
@@ -387,70 +390,67 @@ function LiveView({
               </Box>
             )}
           </div>
-        </Container>
-      </Grid>
 
-      {/* Phase-grouped activity timeline, newest first. Each phase is a section
-          that expands into its detail tabs. */}
-      <Container
-        header={
-          <Header
-            variant="h3"
-            actions={
-              effectiveExpanded && effectiveExpanded !== newestPhase ? (
-                <Button onClick={() => setExpandedPhase(null)}>
-                  Follow live
-                </Button>
-              ) : undefined
-            }
-          >
-            Activity
-          </Header>
-        }
-      >
-        <SpaceBetween size="m">
-          {timeline.length === 0 ? (
-            <Box color="text-body-secondary">No frames yet.</Box>
-          ) : (
-            timeline.map((group) => {
-              const isExpanded = group.phase === effectiveExpanded;
-              const groupFrames = frames.filter(
-                (frame) => frame.phase === group.phase,
-              );
-              return (
-                <div key={group.phase}>
-                  <Divider>
-                    <SpaceBetween direction="horizontal" size="xs">
-                      <Button
-                        variant={isExpanded ? "link" : "primary"}
-                        onClick={() =>
-                          setExpandedPhase(
-                            isExpanded ? null : group.phase,
-                          )
-                        }
-                      >
-                        {group.label}
-                      </Button>
-                      {group.degraded > 0 && (
-                        <Badge color="red">
-                          {group.degraded} degraded
-                        </Badge>
-                      )}
-                    </SpaceBetween>
-                  </Divider>
-                  {isExpanded ? (
-                    <FrameTabs frames={groupFrames} />
-                  ) : (
-                    <Box color="text-body-secondary" fontSize="body-s">
-                      {group.frameCount} frame(s) — expand to view.
-                    </Box>
-                  )}
-                </div>
-              );
-            })
-          )}
+          {/* Phase-grouped activity timeline, newest first. Each phase is a
+              section that expands into its detail tabs. */}
+          <Box>
+            <Header
+              variant="h3"
+              actions={
+                effectiveExpanded && effectiveExpanded !== newestPhase ? (
+                  <Button onClick={() => setExpandedPhase(null)}>
+                    Follow live
+                  </Button>
+                ) : undefined
+              }
+            >
+              Activity
+            </Header>
+          </Box>
+          <SpaceBetween size="m">
+            {timeline.length === 0 ? (
+              <Box color="text-body-secondary">No frames yet.</Box>
+            ) : (
+              timeline.map((group) => {
+                const isExpanded = group.phase === effectiveExpanded;
+                const groupFrames = frames.filter(
+                  (frame) => frame.phase === group.phase,
+                );
+                return (
+                  <div key={group.phase}>
+                    <Divider>
+                      <SpaceBetween direction="horizontal" size="xs">
+                        <Button
+                          variant={isExpanded ? "link" : "primary"}
+                          onClick={() =>
+                            setExpandedPhase(
+                              isExpanded ? null : group.phase,
+                            )
+                          }
+                        >
+                          {group.label}
+                        </Button>
+                        {group.degraded > 0 && (
+                          <Badge color="red">
+                            {group.degraded} degraded
+                          </Badge>
+                        )}
+                      </SpaceBetween>
+                    </Divider>
+                    {isExpanded ? (
+                      <FrameTabs frames={groupFrames} />
+                    ) : (
+                      <Box color="text-body-secondary" fontSize="body-s">
+                        {group.frameCount} frame(s) — expand to view.
+                      </Box>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </SpaceBetween>
         </SpaceBetween>
-      </Container>
+      </Grid>
     </SpaceBetween>
   );
 }

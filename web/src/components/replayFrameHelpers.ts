@@ -1,26 +1,27 @@
 import type { Frame } from "../api";
 
-export type TurnTabId = "narrator" | "negotiations" | "orders" | "cleanup";
+export type TurnTabId = "diaries" | "narrator" | "negotiations" | "orders" | "cleanup";
 
 // Maps a DEGRADED_EVENT's originating stage (see cdk/lib/orchestration-stack.ts) to the tab it
 // should surface in, so a failed negotiation/order/etc. shows up next to its normal frames.
 export const STAGE_TAB: Record<string, TurnTabId> = {
   NARRATION: "narrator",
-  DIARY: "narrator",
+  DIARY: "diaries",
   NEGOTIATION: "negotiations",
   ORDERS: "orders",
   RETREATS: "orders",
   BUILDS: "orders",
 };
 
-// Maps a frame to the turn phase it belongs to: narration/diaries happen at turn start,
-// then negotiations, then orders, then adjudication/cleanup.
+// Maps a frame to the turn phase it belongs to: diaries and narration happen at turn start
+// (kept on separate tabs, issue #90), then negotiations, then orders, then adjudication/cleanup.
 export function tabForFrame(frame: Frame): TurnTabId | null {
   switch (frame.type) {
     case "BOARD_STATE":
       return null;
-    case "NARRATION":
     case "DIARY_ENTRY":
+      return "diaries";
+    case "NARRATION":
       return "narrator";
     case "MESSAGE":
     case "NEGOTIATION_READY":

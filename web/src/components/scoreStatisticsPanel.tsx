@@ -1,7 +1,6 @@
 import { useState } from "react";
 import Badge from "@cloudscape-design/components/badge";
 import Box from "@cloudscape-design/components/box";
-import Header from "@cloudscape-design/components/header";
 import SegmentedControl from "@cloudscape-design/components/segmented-control";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import Table from "@cloudscape-design/components/table";
@@ -77,7 +76,6 @@ export default function ScoreStatisticsPanel({
           label: "Statistics",
           content: (
             <OrderStatisticsPanel
-              phase={selectedPhase}
               phaseFrames={phaseFrames}
               cumulativeFrames={cumulativeFrames}
               powers={powers}
@@ -120,15 +118,13 @@ function ScoreTable({ board }: { board: BoardPayload }) {
     ...new Set([...Object.keys(scCounts), ...Object.keys(unitCounts)]),
   ].sort();
   return (
-    <SpaceBetween size="xs">
-      <Header variant="h3">Score</Header>
-      <Table
-        columnDefinitions={[
-          {
-            id: "power",
-            header: "Power",
-            cell: (item) => <PowerBadge power={item} />,
-          },
+    <Table
+      columnDefinitions={[
+        {
+          id: "power",
+          header: "Power",
+          cell: (item) => <PowerBadge power={item} />,
+        },
           {
             id: "sc",
             header: "Supply centers",
@@ -148,7 +144,6 @@ function ScoreTable({ board }: { board: BoardPayload }) {
         items={powers}
         trackBy={(item) => item}
       />
-    </SpaceBetween>
   );
 }
 
@@ -225,17 +220,13 @@ function formatResolution(statistics: OrderStatistics): string {
 }
 
 function OrderStatisticsTable({
-  heading,
   statistics,
 }: {
-  heading: string;
   statistics: OrderStatistics[];
 }) {
   return (
-    <SpaceBetween size="xxs">
-      <Header variant="h3">{heading}</Header>
-      <Table
-        columnDefinitions={[
+    <Table
+      columnDefinitions={[
           { id: "power", header: "Power", cell: (item) => <PowerBadge power={item.power} /> },
           { id: "intent", header: "Intent", cell: (item) => formatIntent(item) },
           { id: "complexity", header: "Complexity", cell: (item) => formatComplexity(item) },
@@ -247,17 +238,14 @@ function OrderStatisticsTable({
         trackBy="power"
         variant="embedded"
       />
-    </SpaceBetween>
   );
 }
 
 function OrderStatisticsPanel({
-  phase,
   phaseFrames,
   cumulativeFrames,
   powers,
 }: {
-  phase: string;
   phaseFrames: Frame[];
   cumulativeFrames: Frame[];
   powers: string[];
@@ -275,7 +263,6 @@ function OrderStatisticsPanel({
         ]}
       />
       <OrderStatisticsTable
-        heading={cumulative ? `Up to now: through ${phase}` : `This phase: ${phase}`}
         statistics={summarizeOrderStatistics(cumulative ? cumulativeFrames : phaseFrames, powers)}
       />
     </SpaceBetween>
