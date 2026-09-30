@@ -27,6 +27,8 @@ from api.cors import cors_headers
 from api.step_functions import reconcile_status
 from orchestration.game_finalizer import finalize_game
 
+_PAGE_SIZE = 20
+
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Query the games table's ByCreatedAt GSI for META items, newest first."""
@@ -35,6 +37,7 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         "IndexName": "ByCreatedAt",
         "KeyConditionExpression": Key("recordType").eq("GAME"),
         "ScanIndexForward": False,
+        "Limit": _PAGE_SIZE,
     }
     cursor = (event.get("queryStringParameters") or {}).get("cursor")
     if cursor:

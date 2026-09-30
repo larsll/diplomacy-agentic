@@ -269,6 +269,39 @@ def test_list_games_serializes_decimal_stats(monkeypatch: Any) -> None:
 
 
 @mock_aws
+def test_list_games_paginates_in_pages_of_twenty(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    table = _games_table(dynamodb)
+    for index in range(25):
+        table.put_item(
+            Item={
+                "PK": f"GAME#{index:02d}",
+                "SK": "META",
+                "recordType": "GAME",
+                "status": "RUNNING",
+                "createdAt": f"2026-01-{index + 1:02d}T00:00:00+00:00",
+                "createdBy": "user-1",
+                "totalSpendUsd": Decimal("0"),
+            }
+        )
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
+
+    with patch("api.list_games.boto3.client", return_value=_stepfunctions_stub("RUNNING")):
+        first = list_games({"queryStringParameters": None}, None)
+        first_body = json.loads(first["body"])
+        assert len(first_body["games"]) == 20
+        assert "nextCursor" in first_body
+
+        second = list_games(
+            {"queryStringParameters": {"cursor": first_body["nextCursor"]}}, None
+        )
+        second_body = json.loads(second["body"])
+        assert len(second_body["games"]) == 5
+        assert "nextCursor" not in second_body
+
+
+@mock_aws
 def test_get_frames_returns_frames_in_order(monkeypatch: Any) -> None:
     dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
     table = _frames_table(dynamodb)
