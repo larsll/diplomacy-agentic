@@ -6,29 +6,16 @@ than entries here; this list is a snapshot carried over from the original planni
 - Live/streaming replay of an in-progress game (AppSync/WebSocket) — replay is post-hoc only.
 - "Alliance durability"/"betrayal" metrics — the scoreboard is win progress + rules-compliance
   only.
-- Prompt caching optimization — apply once cost/latency is measured, not upfront.
 - Multiple map variants beyond `standard`.
 - Cross-account/multi-tenant concerns — single-account internal demo.
-- **Data retention/TTL on `Games` and `Frames` items** — no cleanup mechanism ships yet; revisit
-  with a DynamoDB native TTL attribute once retention becomes a real concern.
 - AgentCore Gateway and Identity — Harness + Memory and the inline intent tools
   (`send_message`/`submit_orders`/`end_negotiation`/`diary_entry`) are the current requirements.
   Add Gateway when an agent-initiated, read-only `get_inbox` refresh or similar safely-scoped
   service tool becomes necessary.
-- **`cdk deploy`/`cdk synth` always builds every namespace stage's stacks, even for a single-stack
-  target** — combined with `bundlePythonDependencies` defaulting to `true`, every deploy
-  Docker-bundles every Python Lambda layer, dominating synth time. Needs a deploy-time flag to
-  scope synthesis to the requested namespace, and/or a fast-iteration flag to skip Docker bundling
-  outside of real deploys.
 - Chained per-phase Step Functions executions — see
   [architecture/orchestration.md](architecture/orchestration.md#recorded-decision-chained-per-phase-executions-not-yet-implemented).
-- Mantle model support — add only when the AWS SDK publishes a compatible service model, after
-  per-model forced-tool-use conformance tests pass.
-- Custom domain for the API (Route53 + ACM regional API Gateway domain + alias record).
-- React Testing Library tests for the SPA — not yet implemented; a Playwright/Cypress pass against
-  a real dev stage is a further stretch goal.
-- JS bundle code-splitting for the web SPA (currently a single >1MB chunk).
-- Retreats/builds-phase narration — only movement-phase narration is implemented.
+- React Testing Library tests for the SPA — not yet implemented (see #13); a Playwright/Cypress
+  pass against a real dev stage is a further stretch goal.
 - CDK Pipelines-based deploy automation (`cdk/lib/pipeline-stack.ts`) — deploys are currently
   manual, human-triggered `make deploy`/`make deploy.web` runs; see
   [development.md](development.md#local-vs-deploy).

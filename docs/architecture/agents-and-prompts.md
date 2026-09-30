@@ -115,7 +115,8 @@ deploy-time error.
   Bedrock — the reliability baseline.
 - Meta Llama (3.1+) and Mistral Large support function calling but have historically been less
   consistent with strict schema adherence under forced tool-use.
-- Mantle support is deferred (see [../deferred-work.md](../deferred-work.md)).
+- Mantle (OpenAI-compatible) models are supported via the `responses` / `converse_stream`
+  `apiFormat` entries in `lib/config/model-catalog.json`.
 - **Different models fail differently under the same forced-tool-use harness.** Claude Haiku 4.5
   tends to *forget to call the tool at all* (protocol compliance — doesn't respond well to more
   specific rejection reasons, since there's no prior rejection to react to). Amazon Nova Pro
