@@ -228,16 +228,18 @@ function DiaryList({ frames }: { frames: Frame[] }) {
   if (frames.length === 0) return <Box>No frames.</Box>;
   const powers = Array.from(new Set(frames.map((frame) => str(frame.payload as Record<string, unknown>, "power"))));
   return (
-    <SpaceBetween size="xs">
+    <SpaceBetween size="s">
       {powers.map((power, index) => (
-        <Box key={power || index}>
-          {index > 0 ? <Divider /> : null}
+        <div key={power || index}>
+          <Divider>
+            <PowerBadge power={power} /> {power}
+          </Divider>
           <FrameList
             frames={frames.filter(
               (frame) => str(frame.payload as Record<string, unknown>, "power") === power,
             )}
           />
-        </Box>
+        </div>
       ))}
     </SpaceBetween>
   );
@@ -262,13 +264,13 @@ function NegotiationRounds({ frames }: { frames: Frame[] }) {
       (frame) => (frame.payload as { round?: unknown } | undefined)?.round === round,
     );
   return (
-    <SpaceBetween size="xs">
+    <SpaceBetween size="s">
       {hasRounds
         ? rounds.map((round) => (
-            <Box key={round}>
+            <div key={round}>
               <Divider>Round {round}</Divider>
               <FrameList frames={groupFrames(round)} />
-            </Box>
+            </div>
           ))
         : (
           <>
