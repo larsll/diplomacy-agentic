@@ -2,10 +2,11 @@ import Tabs from "@cloudscape-design/components/tabs";
 import Alert from "@cloudscape-design/components/alert";
 import Box from "@cloudscape-design/components/box";
 import SpaceBetween from "@cloudscape-design/components/space-between";
+import Divider from "@cloudscape-design/components/divider";
 
 import type { Frame } from "../api";
 import { PowerBadge } from "./powerBadge";
-import { formatOrder, str, strArray, tabForFrame } from "./replayFrameHelpers";
+import { formatOrder, str, strArray, tabForFrame, type TurnTabId } from "./replayFrameHelpers";
 
 export function NarrationCard({
   payload,
@@ -51,16 +52,18 @@ export function NarrationCard({
           </ul>
         </Box>
       ) : null}
-      {summary ? (
-        <Box color="text-body-secondary">
-          <small>{summary}</small>
-        </Box>
-      ) : null}
+      {summary ? <Box color="text-body-secondary">{summary}</Box> : null}
     </SpaceBetween>
   );
 }
 
-export function FrameLine({ frame }: { frame: Frame }) {
+export function FrameLine({
+  frame,
+  showPowerBadge = true,
+}: {
+  frame: Frame;
+  showPowerBadge?: boolean;
+}) {
   const payload = frame.payload as Record<string, unknown>;
   switch (frame.type) {
     case "DEGRADED_EVENT": {
@@ -145,14 +148,19 @@ export function FrameLine({ frame }: { frame: Frame }) {
       return <NarrationCard payload={payload} />;
     case "DIARY_ENTRY":
       return (
-        <Box color="text-body-secondary">
-          <PowerBadge power={str(payload, "power")} /> {str(payload, "summary")}
+        <SpaceBetween size="xxs">
+          <Box color="text-body-secondary">
+            {showPowerBadge ? (
+              <PowerBadge power={str(payload, "power")} />
+            ) : null}{" "}
+            {str(payload, "summary")}
+          </Box>
           {str(payload, "plan") ? (
-            <Box color="text-body-secondary" fontSize="body-s">
-              Plan: {str(payload, "plan")}
+            <Box color="text-body-secondary">
+              <i>Plan: {str(payload, "plan")}</i>
             </Box>
           ) : null}
-        </Box>
+        </SpaceBetween>
       );
     case "ELIMINATION":
       return (
@@ -209,30 +217,105 @@ export function FrameLine({ frame }: { frame: Frame }) {
   }
 }
 
-export function FrameList({ frames }: { frames: Frame[] }) {
+export function FrameList({
+  frames,
+  showPowerBadge = true,
+}: {
+  frames: Frame[];
+  showPowerBadge?: boolean;
+}) {
   return (
     <SpaceBetween size="xs">
       {frames.length === 0 ? (
         <Box>No frames.</Box>
       ) : (
-        frames.map((frame) => <FrameLine key={frame.sequence} frame={frame} />)
+        frames.map((frame) => (
+          <FrameLine
+            key={frame.sequence}
+            frame={frame}
+            showPowerBadge={showPowerBadge}
+          />
+        ))
       )}
     </SpaceBetween>
   );
 }
 
 /**
- * Groups a phase's frames into the four standard detail tabs (Narrator & diaries,
+ * Renders each power's diary entries grouped by power, with a Cloudscape
+ * `Divider` between powers so the boundaries are visually distinct (issue #90).
+ */
+function DiaryList({ frames }: { frames: Frame[] }) {
+  if (frames.length === 0) return <Box>No frames.</Box>;
+  const powers = Array.from(new Set(frames.map((frame) => str(frame.payload as Record<string, unknown>, "power"))));
+  return (
+    <SpaceBetween size="s">
+      {powers.map((power, index) => (
+        <div key={power || index}>
+          <Divider>
+            <PowerBadge power={power} />
+          </Divider>
+          <FrameList
+            frames={frames.filter(
+              (frame) => str(frame.payload as Record<string, unknown>, "power") === power,
+            )}
+            showPowerBadge={false}
+          />
+        </div>
+      ))}
+    </SpaceBetween>
+  );
+}
+
+/**
+ * Renders negotiation frames grouped by round, with a labeled Cloudscape `Divider`
+ * before each round so it's clear which message belongs to which round (issue #90).
+ */
+function NegotiationRounds({ frames }: { frames: Frame[] }) {
+  if (frames.length === 0) return <Box>No frames.</Box>;
+  const rounds = Array.from(
+    new Set(
+      frames
+        .map((frame) => (frame.payload as { round?: unknown } | undefined)?.round)
+        .filter((round): round is number | string => round != null),
+    ),
+  ).sort((a, b) => Number(a) - Number(b));
+  const hasRounds = rounds.length > 0;
+  const groupFrames = (round: number | string | undefined) =>
+    frames.filter(
+      (frame) => (frame.payload as { round?: unknown } | undefined)?.round === round,
+    );
+  return (
+    <SpaceBetween size="s">
+      {hasRounds
+        ? rounds.map((round) => (
+            <div key={round}>
+              <Divider>Round {round}</Divider>
+              <FrameList frames={groupFrames(round)} />
+            </div>
+          ))
+        : (
+          <>
+            <FrameList frames={frames} />
+          </>
+        )}
+    </SpaceBetween>
+  );
+}
+
+/**
+ * Groups a phase's frames into the five standard detail tabs (Diaries, Narrator,
  * Negotiations, Orders, Adjudication) using the shared stage-to-tab mapping and
- * renders them with a Cloudscape `Tabs` component. Negotiation rounds within a
- * single phase group are surfaced as a header so they're visually distinct.
- * Empty tabs are omitted; when nothing is present an explicit "No frames" state is
- * shown.
+ * renders them with a Cloudscape `Tabs` component. Diaries and the narrator feed
+ * are separate tabs (issue #90); negotiation rounds are surfaced as labeled
+ * dividers so they're visually distinct. Empty tabs are omitted; when nothing is
+ * present an explicit "No frames" state is shown.
  *
  * Shared between the live and completed views so both present identical detail.
  */
 export function FrameTabs({ frames }: { frames: Frame[] }) {
-  const byTab: Record<string, Frame[]> = {
+  const byTab: Record<TurnTabId, Frame[]> = {
+    diaries: [],
     narrator: [],
     negotiations: [],
     orders: [],
@@ -243,39 +326,21 @@ export function FrameTabs({ frames }: { frames: Frame[] }) {
     if (tab) byTab[tab].push(frame);
   });
 
-  const negotiationRounds = Array.from(
-    new Set(
-      byTab.negotiations
-        .map((frame) => (frame.payload as { round?: unknown } | undefined)?.round)
-        .filter((round): round is number | string => round != null),
-    ),
-  ).sort();
-  const roundLabel =
-    negotiationRounds.length > 0
-      ? `Round(s) ${negotiationRounds
-          .map((round) => Number(round))
-          .join(", ")}`
-      : undefined;
-
   const tabs = [
     {
+      id: "diaries" as const,
+      label: "Diaries",
+      content: <DiaryList frames={byTab.diaries} />,
+    },
+    {
       id: "narrator" as const,
-      label: "Narrator & diaries",
+      label: "Narrator",
       content: <FrameList frames={byTab.narrator} />,
     },
     {
       id: "negotiations" as const,
       label: "Negotiations",
-      content: (
-        <SpaceBetween size="xs">
-          {roundLabel && (
-            <Box color="text-body-secondary" fontSize="body-s">
-              {roundLabel}
-            </Box>
-          )}
-          <FrameList frames={byTab.negotiations} />
-        </SpaceBetween>
-      ),
+      content: <NegotiationRounds frames={byTab.negotiations} />,
     },
     {
       id: "orders" as const,
