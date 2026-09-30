@@ -52,14 +52,25 @@ def _render_turn_context(event: Mapping[str, Any]) -> str:
         if round_number == 1
         else ""
     )
+    # The engine hard-rejects a turn whose send_messages calls exceed this cap (the caller then
+    # degrades it as MALFORMED_OUTPUT), so the model must know the limit up front - it was
+    # previously only revealed after a turn was already discarded (issue #6).
+    max_messages = event.get("config", {}).get("timing", {}).get("maxMessagesPerAgentPerRound")
+    cap_note = (
+        f"Hard limit: you may send at most {max_messages} message(s) in total this round, "
+        "counted across all of your send_messages calls combined; a turn that exceeds this is "
+        "discarded entirely, so stay within it.\n"
+        if max_messages is not None
+        else ""
+    )
     return (
         f"{game_phase} Negotiation round {round_number}. {notice}\n"
         "Use send_messages for private or public press - you may include multiple messages in "
         "a single call. Call end_negotiation once you have nothing more to say this round - it "
         "only signals readiness and does not submit any orders. submit_orders is for the "
         "separate orders phase later; calling it now will not record or execute your orders, "
-        "so you must still call submit_orders again once the orders phase begins.\n\n"
-        f"Received messages:\n{messages}" + board_state
+        "so you must still call submit_orders again once the orders phase begins.\n" + cap_note +
+        "\nReceived messages:\n" + messages + board_state
     )
 
 

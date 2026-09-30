@@ -631,6 +631,34 @@ def test_narration_is_injected_into_first_negotiation_round() -> None:
     assert "The announcer's recap of the season that just ended" not in prompt2
 
 
+def test_negotiation_context_surfaces_per_round_message_cap() -> None:
+    prompt = _render_turn_context(
+        {
+            "phase": "negotiate",
+            "round": 1,
+            "inbox": [],
+            "gameState": {"phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"maxMessagesPerAgentPerRound": 2}},
+        }
+    )
+
+    assert "Hard limit: you may send at most 2 message(s) in total this round" in prompt
+    assert "counted across all of your send_messages calls combined" in prompt
+
+
+def test_negotiation_context_omits_cap_when_unset() -> None:
+    prompt = _render_turn_context(
+        {
+            "phase": "negotiate",
+            "round": 1,
+            "inbox": [],
+            "gameState": {"phase": "1901-SPRING-MOVEMENT"},
+        }
+    )
+
+    assert "Hard limit" not in prompt
+
+
 def test_harness_bridge_translates_throttling(monkeypatch: pytest.MonkeyPatch) -> None:
     harness_client = Mock()
     harness_client.invoke_harness.side_effect = ClientError(
