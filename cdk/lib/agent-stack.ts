@@ -15,6 +15,7 @@ const NARRATOR_MODEL_ID = "openai.gpt-oss-120b";
 export interface AgentStackProps extends StageStackProps {
   readonly bundlePythonDependencies?: boolean;
   readonly gameConfigPath?: string;
+  readonly modelCatalogPath?: string;
 }
 
 interface DeploymentPowerConfig {
@@ -28,6 +29,7 @@ interface DeploymentGameConfig {
 interface ModelCatalogEntry {
   readonly additionalParams?: Record<string, unknown>;
   readonly apiFormat?: string;
+  readonly injectRules?: boolean;
   readonly modelId: string;
 }
 
@@ -45,7 +47,10 @@ export class AgentStack extends StageStack {
       ),
     ) as DeploymentGameConfig;
     const modelCatalog = JSON.parse(
-      readFileSync(`${__dirname}/../../lib/config/model-catalog.json`, "utf8"),
+      readFileSync(
+        props.modelCatalogPath ?? `${__dirname}/../../lib/config/model-catalog.json`,
+        "utf8",
+      ),
     ) as ModelCatalogEntry[];
     const modelCatalogById = new Map(modelCatalog.map((entry) => [entry.modelId, entry]));
     const stageLabel = props.namespace
@@ -164,6 +169,7 @@ export class AgentStack extends StageStack {
           },
           EnvironmentVariables: {
             DIPLOMACY_MEMORY_ID: memory.ref,
+            DIPLOMACY_INJECT_RULES: String(modelConfig?.injectRules ?? true),
             DIPLOMACY_MODEL_ID: modelId,
             DIPLOMACY_MODEL_API_FORMAT: modelConfig?.apiFormat ?? "converse_stream",
             DIPLOMACY_MODEL_ADDITIONAL_PARAMS: JSON.stringify(modelConfig?.additionalParams ?? {}),

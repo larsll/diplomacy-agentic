@@ -51,9 +51,12 @@ def _system_prompt() -> str:
     role = os.environ["DIPLOMACY_ROLE"]
     if role == "NARRATOR":
         return (_PROMPTS / "narrator_prompt.md").read_text(encoding="utf-8").strip()
-    rules = (_PROMPTS / "rules_layer.md").read_text(encoding="utf-8").strip()
     persona = (_PROMPTS / "persona_template.md").read_text(encoding="utf-8").strip()
-    return f"{rules}\n\n{persona.replace('{power}', role)}\n\nMap adjacency:\n{render_static_map()}"
+    map_block = f"Map adjacency:\n{render_static_map()}"
+    if os.environ.get("DIPLOMACY_INJECT_RULES", "true") == "false":
+        return f"{persona.replace('{power}', role)}\n\n{map_block}"
+    rules = (_PROMPTS / "rules_layer.md").read_text(encoding="utf-8").strip()
+    return f"{rules}\n\n{persona.replace('{power}', role)}\n\n{map_block}"
 
 
 def _tool_names() -> set[str]:
