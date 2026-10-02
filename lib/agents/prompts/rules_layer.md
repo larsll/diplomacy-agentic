@@ -1,5 +1,4 @@
-This primer is additive context only: `pydip` remains the sole authority for order legality and
-adjudication (ADR 0001), and this text must never be treated as a rules engine.
+# Diplomacy — Consolidated Rules Primer
 
 ## 1. Objective and scope
 
