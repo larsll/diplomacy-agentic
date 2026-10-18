@@ -10,7 +10,7 @@ from typing import Any
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 from bedrock_agentcore.runtime.context import RequestContext
 from memory.session import get_memory_session_manager
-from model import load_model
+from model import load_model, system_prompt_content
 from protocol import RuntimeRequest, parse_request, response_json
 from strands import Agent, tool
 from strands.agent.conversation_manager.summarizing_conversation_manager import (
@@ -154,7 +154,7 @@ def agent_factory() -> Any:
                 model=load_model(),
                 session_manager=get_memory_session_manager(session_id, actor_id),
                 conversation_manager=_make_conversation_manager(),
-                system_prompt=_system_prompt(),
+                system_prompt=system_prompt_content(_system_prompt()),
                 tools=_inline_tools(),
                 checkpointing=True,
             )

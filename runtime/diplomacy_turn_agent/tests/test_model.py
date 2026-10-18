@@ -68,3 +68,59 @@ def test_bedrock_non_claude_models_skip_prompt_cache_points(
     request = _converse_request(monkeypatch, "qwen.qwen3-32b")
 
     assert json.dumps(request).count("cachePoint") == 0
+
+
+def test_bedrock_nova_caches_only_the_system_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DIPLOMACY_MODEL_ID", "eu.amazon.nova-pro-v1:0")
+    monkeypatch.setenv("DIPLOMACY_MODEL_API_FORMAT", "converse_stream")
+    monkeypatch.setenv("AWS_REGION", "eu-central-1")
+    loaded = model.load_model()
+    tool_result_turn = [
+        {"role": "user", "content": [{"text": "Submit orders."}]},
+        {
+            "role": "assistant",
+            "content": [{"toolUse": {"toolUseId": "t1", "name": "submit_orders", "input": {}}}],
+        },
+        {
+            "role": "user",
+            "content": [
+                {"toolResult": {"toolUseId": "t1", "status": "error", "content": [{"text": "x"}]}}
+            ],
+        },
+    ]
+
+    request = loaded.format_request(
+        tool_result_turn,
+        tool_specs=[
+            {
+                "name": "submit_orders",
+                "description": "Submit orders.",
+                "inputSchema": {"json": {"type": "object", "properties": {}}},
+            }
+        ],
+        system_prompt_content=model.system_prompt_content("You are Germany."),
+    )
+
+    assert request["system"] == [
+        {"text": "You are Germany."},
+        {"cachePoint": {"type": "default"}},
+    ]
+    assert "cachePoint" not in json.dumps(request["toolConfig"])
+    assert "cachePoint" not in json.dumps(request["messages"])
+
+
+@pytest.mark.parametrize(
+    ("model_id", "api_format"),
+    [
+        ("eu.anthropic.claude-sonnet-5", "converse_stream"),
+        ("qwen.qwen3-32b", "converse_stream"),
+        ("amazon.nova-pro-v1:0", "chat_completions"),
+    ],
+)
+def test_system_prompt_content_is_plain_text_outside_nova_converse(
+    monkeypatch: pytest.MonkeyPatch, model_id: str, api_format: str
+) -> None:
+    monkeypatch.setenv("DIPLOMACY_MODEL_ID", model_id)
+    monkeypatch.setenv("DIPLOMACY_MODEL_API_FORMAT", api_format)
+
+    assert model.system_prompt_content("prompt") == "prompt"
