@@ -39,6 +39,7 @@ class RuntimeInvocation:
     tool_calls: list[dict[str, Any]]
     text_output: str
     model_invocations: list[RuntimeModelInvocation]
+    stop_reason: str | None = None
 
 
 @cache
@@ -129,10 +130,14 @@ def _parse_runtime_response(body: bytes) -> RuntimeInvocation:
     invocations = payload["modelInvocations"]
     if not isinstance(invocations, list):
         raise TypeError("modelInvocations must be a list")
+    stop_reason = payload.get("stopReason")
+    if stop_reason not in (None, "max_tokens"):
+        raise ValueError(f"unsupported Runtime stopReason: {stop_reason!r}")
     return RuntimeInvocation(
         tool_calls=normalized_calls,
         text_output=text_output,
         model_invocations=[_parse_model_invocation(item) for item in invocations],
+        stop_reason=stop_reason,
     )
 
 

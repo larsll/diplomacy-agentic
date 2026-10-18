@@ -49,11 +49,11 @@ def _send_confirmation(
     timeout_s: int = _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS,
     model_invocations: list[RuntimeModelInvocation] | None = None,
 ) -> None:
-    """Send a final toolResult turn so the Harness session records this turn's outcome.
+    """Record a final toolResult without generating another response on direct Runtimes.
 
-    Fire-and-forget: the turn's work is already validated and persisted, so a timeout or
-    malformed reply here is not fatal to the caller - it would only leave the model's own
-    session memory of "did this succeed?" incomplete for its next turn.
+    The legacy Harness still invokes its model. A timeout or malformed reply is not fatal
+    to the caller: the action is already validated, and a failed confirmation must not
+    replace it with a fallback.
     """
     try:
         _invoke_once(
@@ -64,15 +64,13 @@ def _send_confirmation(
             messages=_tool_result_message(tool_calls, tool_results),
             timeout_s=timeout_s,
             model_invocations=model_invocations,
+            stage="CONFIRMATION",
         )
     except (AgentTimeoutError, AgentMalformedOutputError, ClientError) as error:
-        # Any failure here (including the harness's streaming "maximum token limit"
-        # EventStreamError/ClientError) must never propagate: the caller has already
-        # written this turn's frames, so a confirmation-call failure degrading the turn
-        # would clobber work that was already valid and persisted.
+        # A legacy Harness streaming error must not clobber an already validated action.
         _log_event(
             logging.WARNING,
-            "Confirmation call failed (ignored; turn already persisted)",
+            "Confirmation call failed (ignored; action already validated)",
             gameId=game_id,
             power=power,
             error=repr(error),

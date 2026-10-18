@@ -42,7 +42,11 @@ def parse_request(payload: object) -> RuntimeRequest:
 
 
 def response_json(
-    *, tool_calls: list[dict[str, Any]], text_output: str, model_invocations: list[dict[str, Any]]
+    *,
+    tool_calls: list[dict[str, Any]],
+    text_output: str,
+    model_invocations: list[dict[str, Any]],
+    stop_reason: str | None = None,
 ) -> str:
     return json.dumps(
         {
@@ -50,5 +54,6 @@ def response_json(
             "toolCalls": tool_calls,
             "textOutput": text_output,
             "modelInvocations": model_invocations,
+            **({"stopReason": stop_reason} if stop_reason is not None else {}),
         }
     )

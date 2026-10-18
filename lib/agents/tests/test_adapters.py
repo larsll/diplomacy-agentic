@@ -157,6 +157,7 @@ def test_harness_bridge_passes_thinking_config_when_model_id_given(
     assert harness_client.invoke_harness.call_args.kwargs["model"] == {
         "bedrockModelConfig": {
             "modelId": "eu.anthropic.claude-sonnet-5",
+            "maxTokens": 8192,
             "additionalParams": {
                 "additionalModelRequestFields": {
                     "thinking": {"type": "adaptive"},
@@ -867,10 +868,8 @@ def test_orders_frame_aggregates_runtime_retry_token_usage(
             ),
             RuntimeInvocation(
                 tool_calls=[],
-                text_output="Turn recorded.",
-                model_invocations=[
-                    RuntimeModelInvocation("call-3", "model-1", 10, 3, 2, 1, 1)
-                ],
+                text_output="",
+                model_invocations=[],
             ),
         ]
     )
@@ -893,12 +892,110 @@ def test_orders_frame_aggregates_runtime_retry_token_usage(
 
     payload = write_frames_mock.call_args.args[1][0]["payload"]
     assert payload["tokenUsage"] == {
-        "modelCallCount": 3,
-        "inputTokens": 160,
-        "outputTokens": 33,
-        "cacheReadInputTokens": 47,
-        "cacheWriteInputTokens": 46,
+        "modelCallCount": 2,
+        "inputTokens": 150,
+        "outputTokens": 30,
+        "cacheReadInputTokens": 45,
+        "cacheWriteInputTokens": 45,
     }
+
+
+@pytest.mark.parametrize("recover", [True, False])
+def test_diary_runtime_truncation_accounts_usage_and_retries(
+    monkeypatch: pytest.MonkeyPatch,
+    recover: bool,
+) -> None:
+    truncated_usage = RuntimeModelInvocation("truncated", "model-1", 21430, 4096, 0, 0, 47822)
+    success_usage = RuntimeModelInvocation("success", "model-1", 25000, 100, 0, 0, 1000)
+    truncated = RuntimeInvocation([], "", [truncated_usage], stop_reason="max_tokens")
+    success = RuntimeInvocation(
+        [
+            {
+                "id": "diary",
+                "name": "diary_entry",
+                "input": {
+                    "summary": "Italy entered Trieste. Russia entered Galicia.",
+                    "plan": "Defend the home centers.",
+                },
+            }
+        ],
+        "",
+        [success_usage],
+    )
+    runtime_call = Mock(
+        side_effect=(
+            [truncated, success]
+            if recover
+            else [truncated] * (_MAX_DIARY_NARRATOR_RETRY_ATTEMPTS + 1)
+        )
+    )
+    account = Mock(return_value=[])
+    frames = Mock()
+    monkeypatch.setattr("agents.harness_bridge.client.invoke_runtime_once", runtime_call)
+    monkeypatch.setattr("agents.runtime_bridge.usage.account_invocation_costs", account)
+    monkeypatch.setattr("agents.harness_bridge.diary.write_frames", frames)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", frames)
+
+    diary_turn_handler(
+        {
+            "runtimeArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:runtime/austria",
+            "harnessArn": "unused",
+            "gameId": "game-123",
+            "power": "AUSTRIA",
+            "gameState": {"map": "standard", "phase": "1901-FALL-MOVEMENT"},
+            "config": {"timing": {"modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    frame = frames.call_args.args[1][0]
+    assert frame["type"] == ("DIARY_ENTRY" if recover else "DEGRADED_EVENT")
+    expected_calls = 2 if recover else _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS + 1
+    assert runtime_call.call_count == expected_calls
+    assert account.call_count == expected_calls
+    account.assert_any_call("game-123", [truncated_usage])
+    assert frame["payload"]["tokenUsage"]["modelCallCount"] == expected_calls
+    assert frame["payload"]["tokenUsage"]["outputTokens"] == (
+        4196 if recover else 4096 * expected_calls
+    )
+    correction = runtime_call.call_args_list[1].kwargs["messages"][0]["content"][0]["text"]
+    assert "exhausted its output token limit" in correction
+    if not recover:
+        assert frame["payload"]["reason"] == "MALFORMED_OUTPUT"
+
+
+def test_runtime_order_confirmation_is_persistence_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime_call = Mock(
+        side_effect=[
+            RuntimeInvocation(
+                [{"id": "order", "name": "submit_orders", "input": {"orders": []}}], "", []
+            ),
+            RuntimeInvocation([], "", []),
+        ]
+    )
+    monkeypatch.setattr("agents.harness_bridge.client.invoke_runtime_once", runtime_call)
+    monkeypatch.setattr("agents.harness_bridge.orders._validate_orders", Mock(return_value=None))
+    frames = Mock()
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", frames)
+
+    result = orders_turn_handler(
+        {
+            "runtimeArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:runtime/austria",
+            "harnessArn": "unused",
+            "gameId": "game-123",
+            "power": "AUSTRIA",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"orderRetryLimit": 2, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"power": "AUSTRIA", "orders": []}
+    assert [call.kwargs["stage"] for call in runtime_call.call_args_list] == [
+        "TURN",
+        "CONFIRMATION",
+    ]
+    assert frames.call_args.args[1][0]["type"] == "ORDER_SUBMITTED"
 
 
 def test_orders_turn_handler_recovers_move_destination_from_to_field(

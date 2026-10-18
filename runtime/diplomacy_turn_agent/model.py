@@ -46,9 +46,14 @@ def load_model() -> Any:
         )
     if api_format != "converse_stream":
         raise ValueError(f"unsupported DIPLOMACY_MODEL_API_FORMAT: {api_format}")
-    return BedrockModel(
-        model_id=model_id,
-        region_name=region_name,
-        additional_request_fields=additional_params.get("additionalModelRequestFields"),
-        cache_config=_bedrock_cache_config(model_id),
-    )
+    max_tokens = os.environ.get("DIPLOMACY_MODEL_MAX_TOKENS")
+    model_config: BedrockModel.BedrockConfig = {
+        "model_id": model_id,
+        "additional_request_fields": additional_params.get("additionalModelRequestFields"),
+        "cache_config": _bedrock_cache_config(model_id),
+    }
+    if max_tokens is not None:
+        if not max_tokens.isdecimal() or int(max_tokens) < 1:
+            raise ValueError("DIPLOMACY_MODEL_MAX_TOKENS must be a positive integer")
+        model_config["max_tokens"] = int(max_tokens)
+    return BedrockModel(region_name=region_name, **model_config)

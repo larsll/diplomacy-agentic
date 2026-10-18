@@ -91,6 +91,27 @@ displayName, inputPricePer1k, outputPricePer1k}` — feeding deployment-time Har
 spend tracking. No live `ListFoundationModels` calls, to avoid mid-demo surprises from an
 unavailable model.
 
+For the direct Strands Runtime, optional catalog `maxTokens` is a deployment-only Converse
+output limit, passed through `DIPLOMACY_MODEL_MAX_TOKENS` to `BedrockModel.max_tokens`.
+The retained Harness adapter forwards it as `bedrockModelConfig.maxTokens`. Both Claude
+Sonnet 5 profiles use 8,192 tokens to leave room for adaptive thinking plus the tool call;
+models without this field keep their provider defaults. It is not a per-game API/UI override.
+Thinking counts against this output limit; a larger limit reduces truncation risk, not a
+guarantee of completion within the turn timeout.
+
+If Strands raises `MaxTokensReachedException`, the Runtime returns `stopReason: "max_tokens"`
+with measured invocation usage and **no tool calls**, never a partially generated action.
+The bridge accounts spend and accumulates usage before raising a retryable malformed-output
+error. Existing per-stage retry limits still apply; exhaustion produces the usual
+`MALFORMED_OUTPUT` degraded event rather than an opaque HTTP 500. Unrelated runtime errors
+are not converted to token exhaustion.
+
+Final successful action confirmations use a `CONFIRMATION` Runtime request: validate the pending
+tool IDs and append the tool result through Strands' message-added persistence hooks without
+calling the model. A repeat of the already-persisted result is a no-op. Normal corrections
+and negotiation continuations still invoke the model. This prevents unused premature diary
+calls between accepted orders and the actual post-adjudication diary turn.
+
 **IAM scoping is generated from deployment configuration, not hand-maintained.** Each national
 Harness execution role authorizes only its configured `modelId`; CDK derives all seven roles from
 the stage default configuration. A `cdk-nag` finding for broad model access signals this generation

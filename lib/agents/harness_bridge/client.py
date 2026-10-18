@@ -59,6 +59,7 @@ def _invoke_once(
     messages: list[dict[str, Any]],
     timeout_s: int = _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS,
     model_invocations: list[RuntimeModelInvocation] | None = None,
+    stage: str = "TURN",
 ) -> list[dict[str, Any]]:
     """Call invoke_harness once and return its tool calls, raising on infra/protocol failures."""
     if ":runtime/" in harness_arn:
@@ -66,7 +67,7 @@ def _invoke_once(
             runtime_arn=harness_arn,
             game_id=game_id,
             power=power,
-            stage="TURN",
+            stage=stage,
             logical_turn_id=f"{game_id}:{power}:runtime-call",
             messages=messages,
             timeout_s=timeout_s,
@@ -86,6 +87,13 @@ def _invoke_once(
                 )
         if model_invocations is not None:
             model_invocations.extend(result.model_invocations)
+        if result.stop_reason == "max_tokens":
+            raise AgentMalformedOutputError(
+                "Model exhausted its output token limit before completing a tool call. "
+                "Keep reasoning brief and invoke the required tool."
+            )
+        if stage == "CONFIRMATION":
+            return result.tool_calls
         if not result.tool_calls:
             raise AgentMalformedOutputError(
                 f"Runtime returned no tool use. Output was: {result.text_output or '(empty)'!r}"
@@ -122,6 +130,8 @@ def _invoke_once(
         api_format = catalog_entry.get("apiFormat")
         if api_format:
             bedrock_model_config["apiFormat"] = api_format
+        if "maxTokens" in catalog_entry:
+            bedrock_model_config["maxTokens"] = catalog_entry["maxTokens"]
         invoke_kwargs["model"] = {"bedrockModelConfig": bedrock_model_config}
     try:
         response = _agentcore_client(timeout_s).invoke_harness(**invoke_kwargs)

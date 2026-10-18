@@ -287,6 +287,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (namespace) =
       EnvironmentVariables: {
         DIPLOMACY_MEMORY_ID: Match.anyValue(),
         DIPLOMACY_MODEL_ID: "eu.anthropic.claude-sonnet-5",
+        DIPLOMACY_MODEL_MAX_TOKENS: "8192",
         DIPLOMACY_MODEL_API_FORMAT: "converse_stream",
         DIPLOMACY_MODEL_ADDITIONAL_PARAMS:
           '{"additionalModelRequestFields":{"thinking":{"type":"adaptive"},"output_config":{"effort":"medium"}}}',
