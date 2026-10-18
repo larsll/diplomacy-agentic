@@ -1127,6 +1127,19 @@ export class OrchestrationStack extends StageStack {
       retention: logs.RetentionDays.ONE_WEEK,
       removalPolicy: undefined,
     });
+    // Lambda returns a 409 CodeArtifactUserPendingException while it re-provisions a function
+    // that went inactive (e.g. an idle container-image Lambda). It isn't covered by the default
+    // LambdaInvoke service-exception retrier, so without this the first invoke fails the game.
+    for (const task of this.node.findAll()) {
+      if (task instanceof sfnTasks.LambdaInvoke) {
+        task.addRetry({
+          errors: ["Lambda.CodeArtifactUserPendingException"],
+          interval: Duration.seconds(5),
+          backoffRate: 2,
+          maxAttempts: 6,
+        });
+      }
+    }
     this.gameStateMachine = new sfn.StateMachine(this, "GameStateMachine", {
       stateMachineName: `AiDiplomacy-Orchestration-${props.namespace}-Game`,
       definitionBody: sfn.DefinitionBody.fromChainable(
