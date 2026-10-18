@@ -198,6 +198,9 @@ def _usage_from_event(event: object, started_at: float) -> dict[str, Any] | None
     }
     if not all(isinstance(value, int) and value >= 0 for value in fields.values()):
         return None
+    if os.environ.get("DIPLOMACY_MODEL_API_FORMAT", "converse_stream") == "converse_stream":
+        # Converse excludes cached tokens from inputTokens; callers expect them as a subset.
+        fields["inputTokens"] += fields["cacheReadInputTokens"] + fields["cacheWriteInputTokens"]
     metrics = metadata.get("metrics", {})
     latency_ms = metrics.get("latencyMs") if isinstance(metrics, dict) else None
     fields["latencyMs"] = (

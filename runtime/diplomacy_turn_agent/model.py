@@ -4,7 +4,15 @@ import json
 import os
 from typing import Any
 
-from strands.models import BedrockModel, OpenAIModel, OpenAIResponsesModel
+from strands.models import BedrockModel, CacheConfig, OpenAIModel, OpenAIResponsesModel
+
+
+def _bedrock_cache_config(model_id: str) -> CacheConfig | None:
+    # Strands only auto-caches Anthropic models and warns on every call for others.
+    lowered = model_id.lower()
+    if "claude" not in lowered and "anthropic" not in lowered:
+        return None
+    return CacheConfig(strategy="auto", tools_ttl=True)
 
 
 def load_model() -> Any:
@@ -31,4 +39,5 @@ def load_model() -> Any:
         model_id=model_id,
         region_name=region_name,
         additional_request_fields=additional_params.get("additionalModelRequestFields"),
+        cache_config=_bedrock_cache_config(model_id),
     )
