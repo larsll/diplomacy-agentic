@@ -1,6 +1,7 @@
 """Session-backed AgentCore Runtime entrypoint for Diplomacy turns."""
 
 import json
+import logging
 import os
 import time
 import uuid
@@ -16,6 +17,7 @@ from strands import Agent, tool
 from strands.agent.conversation_manager.summarizing_conversation_manager import (
     SummarizingConversationManager,
 )
+from strands.types.exceptions import MaxTokensReachedException
 
 from engine.map_render import render_static_map
 
@@ -175,9 +177,7 @@ def _tool_result_message(prompt: object) -> dict[str, Any] | None:
     content = message.get("content")
     if not isinstance(content, list) or not content:
         return None
-    is_tool_result = all(
-        isinstance(block, dict) and "toolResult" in block for block in content
-    )
+    is_tool_result = all(isinstance(block, dict) and "toolResult" in block for block in content)
     return message if is_tool_result else None
 
 
@@ -220,24 +220,56 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
     prompt: str | list[dict[str, Any]] | None = request.prompt
     tool_result = _tool_result_message(prompt)
     awaiting_tool_result = agent.messages and _has_inline_function_call([agent.messages[-1]])
+    if request.stage == "CONFIRMATION":
+        if tool_result is None:
+            raise ValueError("Confirmation requires a toolResult message")
+        if (
+            agent.messages
+            and agent.messages[-1].get("role") == tool_result["role"]
+            and agent.messages[-1].get("content") == tool_result["content"]
+        ):
+            return response_json(tool_calls=[], text_output="", model_invocations=[])
+        if not awaiting_tool_result:
+            raise ValueError("Confirmation requires a pending tool call")
+        pending_ids = {
+            block["toolUse"]["toolUseId"]
+            for block in agent.messages[-1]["content"]
+            if "toolUse" in block
+        }
+        result_ids = [block["toolResult"]["toolUseId"] for block in tool_result["content"]]
+        if len(result_ids) != len(pending_ids) or set(result_ids) != pending_ids:
+            raise ValueError("Confirmation toolResult IDs must match pending tool calls")
+        await agent._append_messages(tool_result)
+        return response_json(tool_calls=[], text_output="", model_invocations=[])
     if tool_result is not None and awaiting_tool_result:
         await agent._append_messages(tool_result)
         prompt = None
     first_new_message = len(agent.messages)
     started_at = time.monotonic()
-    async for item in agent.stream_async(prompt):
-        event = item.get("event") if isinstance(item, dict) else None
-        if not isinstance(event, dict):
-            continue
-        usage = _usage_from_event(event, started_at)
-        if usage is not None:
-            model_invocations.append(usage)
-        delta = event.get("contentBlockDelta")
-        if isinstance(delta, dict):
-            content_delta = delta.get("delta")
-            text = content_delta.get("text") if isinstance(content_delta, dict) else None
-            if isinstance(text, str):
-                text_output.append(text)
+    try:
+        async for item in agent.stream_async(prompt):
+            event = item.get("event") if isinstance(item, dict) else None
+            if not isinstance(event, dict):
+                continue
+            usage = _usage_from_event(event, started_at)
+            if usage is not None:
+                model_invocations.append(usage)
+            delta = event.get("contentBlockDelta")
+            if isinstance(delta, dict):
+                content_delta = delta.get("delta")
+                text = content_delta.get("text") if isinstance(content_delta, dict) else None
+                if isinstance(text, str):
+                    text_output.append(text)
+    except MaxTokensReachedException:
+        logging.getLogger(__name__).warning(
+            "Model output exhausted token limit: logicalTurnId=%s", request.logical_turn_id
+        )
+        return response_json(
+            tool_calls=[],
+            text_output="",
+            model_invocations=model_invocations,
+            stop_reason="max_tokens",
+        )
     return response_json(
         tool_calls=_inline_function_calls(agent.messages[first_new_message:]),
         text_output="".join(text_output),
@@ -249,7 +281,8 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
 async def invoke(payload: object, context: RequestContext) -> dict[str, Any]:
     request = parse_request(payload)
     session_id = context.session_id or request.actor_id
-    return json.loads(await _run_turn(request, session_id))
+    result: dict[str, Any] = json.loads(await _run_turn(request, session_id))
+    return result
 
 
 if __name__ == "__main__":

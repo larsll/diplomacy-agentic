@@ -136,3 +136,48 @@ def test_maps_runtime_throttling(monkeypatch: pytest.MonkeyPatch) -> None:
             messages=[{"role": "user", "content": [{"text": "prompt"}]}],
             timeout_s=90,
         )
+
+
+@pytest.mark.parametrize("stop_reason", ["max_tokens", None])
+def test_parses_optional_stop_reason(
+    monkeypatch: pytest.MonkeyPatch,
+    stop_reason: str | None,
+) -> None:
+    payload = _payload()
+    payload["stopReason"] = stop_reason
+    payload["toolCalls"] = []
+    client = Mock()
+    client.invoke_agent_runtime.return_value = _response(payload)
+    monkeypatch.setattr("agents.runtime_bridge.client.boto3.client", Mock(return_value=client))
+
+    result = invoke_runtime_once(
+        runtime_arn="runtime",
+        game_id="game",
+        power="AUSTRIA",
+        stage="TURN",
+        logical_turn_id="turn",
+        messages=[],
+        timeout_s=90,
+    )
+
+    assert result.stop_reason == stop_reason
+    assert result.model_invocations[0].output_tokens == 20
+
+
+def test_rejects_unknown_stop_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    payload = _payload()
+    payload["stopReason"] = "unrecognized"
+    client = Mock()
+    client.invoke_agent_runtime.return_value = _response(payload)
+    monkeypatch.setattr("agents.runtime_bridge.client.boto3.client", Mock(return_value=client))
+
+    with pytest.raises(AgentMalformedOutputError, match="unsupported Runtime stopReason"):
+        invoke_runtime_once(
+            runtime_arn="runtime",
+            game_id="game",
+            power="AUSTRIA",
+            stage="TURN",
+            logical_turn_id="turn",
+            messages=[],
+            timeout_s=90,
+        )

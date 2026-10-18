@@ -27,6 +27,7 @@ interface DeploymentGameConfig {
 }
 
 interface ModelCatalogEntry {
+  readonly maxTokens?: number;
   readonly additionalParams?: Record<string, unknown>;
   readonly apiFormat?: string;
   readonly injectRules?: boolean;
@@ -173,6 +174,9 @@ export class AgentStack extends StageStack {
             DIPLOMACY_MODEL_ID: modelId,
             DIPLOMACY_MODEL_API_FORMAT: modelConfig?.apiFormat ?? "converse_stream",
             DIPLOMACY_MODEL_ADDITIONAL_PARAMS: JSON.stringify(modelConfig?.additionalParams ?? {}),
+            ...(modelConfig?.maxTokens !== undefined
+              ? { DIPLOMACY_MODEL_MAX_TOKENS: String(modelConfig.maxTokens) }
+              : {}),
             DIPLOMACY_ROLE: resourceName,
             DIPLOMACY_TOOL_NAMES: toolNames,
           },

@@ -1,10 +1,16 @@
 import asyncio
 import json
-from unittest.mock import Mock
+from copy import deepcopy
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 import main
 import pytest
 from protocol import SCHEMA_VERSION, parse_request, response_json
+from strands import Agent
+from strands.models import BedrockModel
+from strands.session.file_session_manager import FileSessionManager
+from strands.types.exceptions import MaxTokensReachedException
 
 
 def test_parse_request_accepts_harness_messages() -> None:
@@ -224,6 +230,333 @@ def test_tool_result_continues_the_existing_agent_session(
     response = json.loads(asyncio.run(main._run_turn(request, "session-1")))
 
     assert agent.appended == [result_message]
-    assert response["toolCalls"] == [
-        {"id": "tool-2", "name": "end_negotiation", "input": {}}
-    ]
+    assert response["toolCalls"] == [{"id": "tool-2", "name": "end_negotiation", "input": {}}]
+
+
+def test_confirmation_persists_result_without_generating(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    call = {
+        "role": "assistant",
+        "content": [{"toolUse": {"toolUseId": "t1", "name": "submit_orders", "input": {}}}],
+    }
+    result = {
+        "role": "user",
+        "content": [
+            {
+                "toolResult": {
+                    "toolUseId": "t1",
+                    "status": "success",
+                    "content": [{"text": "Orders accepted."}],
+                }
+            }
+        ],
+    }
+    agent = Mock(messages=[call], _append_messages=AsyncMock())
+    monkeypatch.setattr(main, "get_or_create_agent", lambda *_: agent)
+    request = parse_request(
+        {
+            "schemaVersion": SCHEMA_VERSION,
+            "logicalTurnId": "confirm",
+            "role": "AUSTRIA",
+            "stage": "CONFIRMATION",
+            "actorId": "actor",
+            "messages": [call, result],
+        }
+    )
+
+    response = json.loads(asyncio.run(main._run_turn(request, "session")))
+
+    agent._append_messages.assert_awaited_once_with(result)
+    agent.stream_async.assert_not_called()
+    assert response["toolCalls"] == []
+    assert response["modelInvocations"] == []
+
+
+def test_truncation_returns_usage_but_never_partial_tool_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class TruncatedAgent:
+        messages: list = []
+
+        async def stream_async(self, prompt: object):
+            self.messages.append(
+                {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "toolUse": {
+                                "toolUseId": "partial",
+                                "name": "submit_orders",
+                                "input": {"orders": []},
+                            }
+                        }
+                    ],
+                }
+            )
+            yield {
+                "event": {
+                    "metadata": {
+                        "usage": {"inputTokens": 21430, "outputTokens": 4096},
+                    }
+                }
+            }
+            raise MaxTokensReachedException("maximum token limit")
+
+    monkeypatch.setenv("DIPLOMACY_MODEL_ID", "eu.anthropic.claude-sonnet-5")
+    monkeypatch.setattr(main, "get_or_create_agent", lambda *_: TruncatedAgent())
+    request = parse_request(
+        {
+            "schemaVersion": SCHEMA_VERSION,
+            "logicalTurnId": "diary",
+            "role": "AUSTRIA",
+            "stage": "TURN",
+            "actorId": "actor",
+            "prompt": "Record diary.",
+        }
+    )
+
+    response = json.loads(asyncio.run(main._run_turn(request, "session")))
+
+    assert response["stopReason"] == "max_tokens"
+    assert response["toolCalls"] == []
+    assert response["modelInvocations"][0]["outputTokens"] == 4096
+    assert response["modelInvocations"][0]["inputTokens"] == 21430
+
+
+def test_real_strands_stream_preserves_truncated_usage_and_can_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DIPLOMACY_MODEL_ID", "eu.anthropic.claude-sonnet-5")
+    loaded = BedrockModel(model_id="test", region_name="eu-central-1")
+    calls = 0
+
+    async def stream(messages: object, *args: object, **kwargs: object):
+        nonlocal calls
+        calls += 1
+        yield {"messageStart": {"role": "assistant"}}
+        yield {"contentBlockStart": {"contentBlockIndex": 0, "start": {}}}
+        yield {
+            "contentBlockDelta": {
+                "contentBlockIndex": 0,
+                "delta": {"reasoningContent": {"signature": "opaque-test-signature"}},
+            }
+        }
+        yield {"contentBlockStop": {"contentBlockIndex": 0}}
+        yield {"messageStop": {"stopReason": "max_tokens"}}
+        yield {
+            "metadata": {
+                "usage": {
+                    "inputTokens": 2,
+                    "outputTokens": 4096,
+                    "cacheReadInputTokens": 17375,
+                    "cacheWriteInputTokens": 4053,
+                },
+                "metrics": {"latencyMs": 47822},
+            }
+        }
+
+    monkeypatch.setattr(loaded, "stream", stream)
+    agent = Agent(model=loaded, checkpointing=True, callback_handler=None)
+    monkeypatch.setattr(main, "get_or_create_agent", lambda *_: agent)
+    request = parse_request(
+        {
+            "schemaVersion": SCHEMA_VERSION,
+            "logicalTurnId": "diary",
+            "role": "AUSTRIA",
+            "stage": "TURN",
+            "actorId": "actor",
+            "prompt": "Record diary.",
+        }
+    )
+
+    first = json.loads(asyncio.run(main._run_turn(request, "session")))
+    second = json.loads(asyncio.run(main._run_turn(request, "session")))
+
+    assert calls == 2
+    for response in (first, second):
+        assert response["stopReason"] == "max_tokens"
+        assert response["toolCalls"] == []
+        assert response["textOutput"] == ""
+        assert response["modelInvocations"][0]["inputTokens"] == 21430
+        assert response["modelInvocations"][0]["outputTokens"] == 4096
+        assert response["modelInvocations"][0]["latencyMs"] == 47822
+    assert (
+        first["modelInvocations"][0]["invocationId"]
+        != (second["modelInvocations"][0]["invocationId"])
+    )
+
+
+def test_real_strands_confirmation_survives_session_reload_without_generation(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    loaded = BedrockModel(model_id="test", region_name="eu-central-1")
+    histories: list = []
+
+    async def stream(messages: object, *args: object, **kwargs: object):
+        histories.append(deepcopy(messages))
+        yield {"messageStart": {"role": "assistant"}}
+        yield {
+            "contentBlockStart": {
+                "contentBlockIndex": 0,
+                "start": {
+                    "toolUse": {
+                        "toolUseId": f"tool-{len(histories)}",
+                        "name": "submit_orders",
+                    }
+                },
+            }
+        }
+        yield {
+            "contentBlockDelta": {
+                "contentBlockIndex": 0,
+                "delta": {"toolUse": {"input": '{"orders":[]}'}},
+            }
+        }
+        yield {"contentBlockStop": {"contentBlockIndex": 0}}
+        yield {"messageStop": {"stopReason": "tool_use"}}
+
+    monkeypatch.setattr(loaded, "stream", stream)
+
+    def new_agent() -> Agent:
+        return Agent(
+            model=loaded,
+            checkpointing=True,
+            callback_handler=None,
+            session_manager=FileSessionManager("test-session", storage_dir=str(tmp_path)),
+        )
+
+    agent = new_agent()
+    monkeypatch.setattr(main, "get_or_create_agent", lambda *_: agent)
+    request = parse_request(
+        {
+            "schemaVersion": SCHEMA_VERSION,
+            "logicalTurnId": "orders",
+            "role": "AUSTRIA",
+            "stage": "TURN",
+            "actorId": "actor",
+            "prompt": "Submit orders.",
+        }
+    )
+    response = json.loads(asyncio.run(main._run_turn(request, "session")))
+    assert response["toolCalls"][0]["id"] == "tool-1"
+    result_message = {
+        "role": "user",
+        "content": [
+            {
+                "toolResult": {
+                    "toolUseId": "tool-1",
+                    "status": "success",
+                    "content": [{"text": "Orders accepted."}],
+                }
+            }
+        ],
+    }
+    confirmation = parse_request(
+        {
+            "schemaVersion": SCHEMA_VERSION,
+            "logicalTurnId": "confirm",
+            "role": "AUSTRIA",
+            "stage": "CONFIRMATION",
+            "actorId": "actor",
+            "messages": [result_message],
+        }
+    )
+    asyncio.run(main._run_turn(confirmation, "session"))
+    assert len(histories) == 1
+
+    agent = new_agent()
+    assert agent.messages[-1] == result_message
+    confirmation = parse_request(
+        {
+            "schemaVersion": SCHEMA_VERSION,
+            "logicalTurnId": "confirm",
+            "role": "AUSTRIA",
+            "stage": "CONFIRMATION",
+            "actorId": "actor",
+            "messages": [{"role": "user", "content": result_message["content"]}],
+        }
+    )
+    asyncio.run(main._run_turn(confirmation, "session"))
+    assert len(histories) == 1
+    json.loads(asyncio.run(main._run_turn(request, "session")))
+    assert len(histories) == 2
+    assert histories[1][-2]["content"] == result_message["content"]
+    assert "Tool was interrupted." not in json.dumps(histories[1])
+
+
+def test_unrelated_runtime_exception_is_not_masked(monkeypatch: pytest.MonkeyPatch) -> None:
+    class BrokenAgent:
+        messages: list = []
+
+        async def stream_async(self, prompt: object):
+            raise RuntimeError("Unexpected failure")
+            yield
+
+    monkeypatch.setattr(main, "get_or_create_agent", lambda *_: BrokenAgent())
+    request = parse_request(
+        {
+            "schemaVersion": SCHEMA_VERSION,
+            "logicalTurnId": "diary",
+            "role": "AUSTRIA",
+            "stage": "TURN",
+            "actorId": "actor",
+            "prompt": "Record diary.",
+        }
+    )
+
+    with pytest.raises(RuntimeError, match="Unexpected failure"):
+        asyncio.run(main._run_turn(request, "session"))
+
+
+@pytest.mark.parametrize("case", ["no-result", "no-pending", "wrong-id", "duplicate-id"])
+def test_confirmation_rejects_invalid_or_unmatched_results_without_generating(
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    call = {
+        "role": "assistant",
+        "content": [
+            {
+                "toolUse": {
+                    "toolUseId": "t1",
+                    "name": "submit_orders",
+                    "input": {},
+                }
+            }
+        ],
+    }
+    result = {
+        "toolResult": {
+            "toolUseId": "wrong" if case == "wrong-id" else "t1",
+            "status": "success",
+            "content": [{"text": "Orders accepted."}],
+        }
+    }
+    messages = (
+        [{"role": "user", "content": [{"text": "not a result"}]}]
+        if case == "no-result"
+        else [{"role": "user", "content": [result, result] if case == "duplicate-id" else [result]}]
+    )
+    agent = Mock(
+        messages=[] if case == "no-pending" else [call],
+        _append_messages=AsyncMock(),
+    )
+    monkeypatch.setattr(main, "get_or_create_agent", lambda *_: agent)
+    request = parse_request(
+        {
+            "schemaVersion": SCHEMA_VERSION,
+            "logicalTurnId": "confirm",
+            "role": "AUSTRIA",
+            "stage": "CONFIRMATION",
+            "actorId": "actor",
+            "messages": messages,
+        }
+    )
+
+    with pytest.raises(ValueError, match="Confirmation"):
+        asyncio.run(main._run_turn(request, "session"))
+
+    agent._append_messages.assert_not_called()
+    agent.stream_async.assert_not_called()

@@ -35,6 +35,33 @@ def test_load_model_rejects_unknown_api_format(monkeypatch: pytest.MonkeyPatch) 
         model.load_model()
 
 
+def test_catalogued_max_tokens_reaches_converse_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DIPLOMACY_MODEL_MAX_TOKENS", "8192")
+
+    request = _converse_request(monkeypatch, "eu.anthropic.claude-sonnet-5")
+
+    assert request["inferenceConfig"]["maxTokens"] == 8192
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", "invalid", ""])
+def test_invalid_max_tokens_is_explicit_error(
+    monkeypatch: pytest.MonkeyPatch,
+    value: str,
+) -> None:
+    monkeypatch.setenv("DIPLOMACY_MODEL_MAX_TOKENS", value)
+
+    with pytest.raises(ValueError, match="must be a positive integer"):
+        _converse_request(monkeypatch, "eu.anthropic.claude-sonnet-5")
+
+
+def test_unconfigured_max_tokens_preserves_sdk_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DIPLOMACY_MODEL_MAX_TOKENS", raising=False)
+
+    request = _converse_request(monkeypatch, "eu.amazon.nova-pro-v1:0")
+
+    assert "maxTokens" not in request["inferenceConfig"]
+
+
 def _converse_request(monkeypatch: pytest.MonkeyPatch, model_id: str) -> dict:
     monkeypatch.setenv("DIPLOMACY_MODEL_ID", model_id)
     monkeypatch.setenv("DIPLOMACY_MODEL_API_FORMAT", "converse_stream")
