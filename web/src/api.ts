@@ -1,4 +1,12 @@
-import { getIdToken } from "./auth";
+import { getIdToken, redirectToLogin } from "./auth";
+
+/** Raised when the API reports the session as unauthorized (HTTP 401). */
+export class UnauthorizedError extends Error {
+  constructor() {
+    super("Your session has expired or you have been signed out.");
+    this.name = "UnauthorizedError";
+  }
+}
 
 export interface PowerSelection {
   provider: string;
@@ -93,6 +101,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
+    if (response.status === 401) {
+      // The session is no longer valid (logged out, revoked, or expired server-side).
+      // Redirect to the Hosted UI sign-in screen rather than surfacing "Unauthorized" in the UI.
+      void redirectToLogin();
+      throw new UnauthorizedError();
+    }
     throw new Error(body.message ?? `Request to ${path} failed with ${response.status}`);
   }
   return body as T;
