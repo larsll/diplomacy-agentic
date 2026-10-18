@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import Alert from "@cloudscape-design/components/alert";
 import Badge from "@cloudscape-design/components/badge";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
@@ -29,12 +28,11 @@ import type { BoardPayload } from "../components/replayMapSvg";
 import ScoreStatisticsPanel, {
   type NotableEvent,
 } from "../components/scoreStatisticsPanel";
-import { FrameTabs, NarrationCard } from "../components/replayParts";
+import { FrameTabs } from "../components/replayParts";
 import {
   buildSeasonSteps,
   groupByPhase,
   latestBoard,
-  latestNarration,
   latestPhaseInfo,
   seasonInNegotiation,
 } from "../liveView";
@@ -207,9 +205,8 @@ interface LiveViewProps {
 /**
  * The live "situation room": a persistent phase/season header with season
  * progress, the authoritative board (rendered directly from `BOARD_STATE`, no
- * animation in v1) alongside the current narration briefing, and a
- * phase-grouped activity timeline where each phase is an expandable section
- * showing its detail tabs.
+ * animation in v1) alongside a phase-grouped activity timeline where each
+ * phase is an expandable section showing its detail tabs, including narration.
  */
 function LiveView({
   frames,
@@ -225,24 +222,11 @@ function LiveView({
 
   const phase = latestPhaseInfo(frames, maxNegotiationRounds);
   const boardRef = latestBoard(frames);
-  const narration = latestNarration(frames);
   const groups = useMemo(
     () => groupByPhase(frames, maxNegotiationRounds),
     [frames, maxNegotiationRounds],
   );
   const currentGroup = groups[groups.length - 1] ?? null;
-
-  // A degraded narrator (DEGRADED_EVENT with stage NARRATION) should be surfaced
-  // as "unavailable" in the briefing rather than silently leaving it blank.
-  const narratorDegraded = useMemo(
-    () =>
-      frames.some(
-        (frame) =>
-          frame.type === "DEGRADED_EVENT" &&
-          (frame.payload as Record<string, unknown>).stage === "NARRATION",
-      ),
-    [frames],
-  );
 
   const currentPhase = phase?.label ?? "Game in progress";
   const seasonSteps = phase
@@ -257,6 +241,19 @@ function LiveView({
   );
   const effectiveExpanded = expandedPhase ?? timeline[0]?.phase ?? null;
   const newestPhase = timeline[0]?.phase ?? null;
+  const selectedGroup = groups.find((group) => group.phase === effectiveExpanded);
+  const selectedFrames = useMemo(
+    () => frames.filter((frame) => frame.phase === effectiveExpanded),
+    [frames, effectiveExpanded],
+  );
+  const selectedEndIndex = selectedGroup?.lastIndex ?? -1;
+  const cumulativeFrames = useMemo(
+    () => frames.slice(0, selectedEndIndex + 1),
+    [frames, selectedEndIndex],
+  );
+  // A phase without its own board uses the last authoritative snapshot known
+  // at that point, never a snapshot from a later phase.
+  const selectedBoard = useMemo(() => latestBoard(cumulativeFrames), [cumulativeFrames]);
 
   // Notable events aggregated per phase (degraded / elimination / game end),
   // used by the shared split panel.
@@ -282,22 +279,16 @@ function LiveView({
       .filter((event) => event.degraded > 0 || event.eliminated || event.gameEnd);
   }, [frames]);
 
-  // Score for the currently displayed authoritative board, refreshed as boards
-  // arrive. Depend on the board's `sequence` (a stable primitive) rather than
-  // the freshly-allocated `boardRef` object, which would have a new identity
-  // every render and trigger an infinite update loop (React error #185).
-  const boardSequence = boardRef?.sequence ?? null;
   useEffect(() => {
-    const board = boardRef?.board;
-    if (board) {
+    if (selectedBoard && effectiveExpanded) {
       setPanel({
         header: "Score and Statistics",
         body: (
           <ScoreStatisticsPanel
-            board={board}
-            selectedPhase={boardRef!.phase}
-            phaseFrames={frames.filter((frame) => frame.phase === boardRef!.phase)}
-            cumulativeFrames={frames}
+            board={selectedBoard.board}
+            selectedPhase={effectiveExpanded}
+            phaseFrames={selectedFrames}
+            cumulativeFrames={cumulativeFrames}
             notableEvents={notableEvents}
             powers={powers}
             powerModelIds={powerModelIds}
@@ -309,8 +300,7 @@ function LiveView({
     return () => {
       setPanel(null);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boardSequence]);
+  }, [selectedBoard, effectiveExpanded, selectedFrames, cumulativeFrames, notableEvents, powers, powerModelIds, modelCatalog, setPanel]);
 
   return (
     <SpaceBetween size="m">
@@ -346,7 +336,12 @@ function LiveView({
             orientation="horizontal"
             steps={seasonSteps.map((step) => ({
               status: step.statusType,
-              header: step.label,
+              statusIconAriaLabel: step.status,
+              header: (
+                <span aria-current={step.status === "current" ? "step" : undefined}>
+                  {step.status === "current" ? <strong>{step.label}</strong> : step.label}
+                </span>
+              ),
               details: step.details,
             }))}
           />
@@ -357,43 +352,19 @@ function LiveView({
         )}
       </Container>
 
-      {/* Workspace: the authoritative board on the left (5 cols), the current
-          briefing and activity timeline on the right (7 cols). */}
-      <Grid gridDefinition={[{ colspan: 5 }, { colspan: 7 }]}>
-        <SpaceBetween size="m">
-          <Box>
-            <Header variant="h3">Current board</Header>
-          </Box>
+      <Grid gridDefinition={[{ colspan: 4 }, { colspan: 8 }]}>
+        <Container header={<Header variant="h3">Current board</Header>}>
           {boardRef ? (
-            <div style={{ maxWidth: 500, margin: "0 auto" }}>
-              <ReplayMap board={boardRef.board} />
-            </div>
+            <ReplayMap board={boardRef.board} />
           ) : (
             <Box color="text-body-secondary">
               No board yet. The board updates from adjudicated results.
             </Box>
           )}
-        </SpaceBetween>
+        </Container>
 
-        <SpaceBetween size="m">
-          <div style={{ maxHeight: 460, overflowY: "auto" }}>
-            {narration ? (
-              <NarrationCard payload={narration.frame.payload} />
-            ) : narratorDegraded ? (
-              <Alert type="warning">
-                The narrator is unavailable this season — no briefing is
-                available.
-              </Alert>
-            ) : (
-              <Box color="text-body-secondary">
-                Waiting for the narrator to brief this season.
-              </Box>
-            )}
-          </div>
-
-          {/* Phase-grouped activity timeline, newest first. Each phase is a
-              section that expands into its detail tabs. */}
-          <Box>
+        <Container
+          header={
             <Header
               variant="h3"
               actions={
@@ -406,7 +377,8 @@ function LiveView({
             >
               Activity
             </Header>
-          </Box>
+          }
+        >
           <SpaceBetween size="m">
             {timeline.length === 0 ? (
               <Box color="text-body-secondary">No frames yet.</Box>
@@ -449,7 +421,7 @@ function LiveView({
               })
             )}
           </SpaceBetween>
-        </SpaceBetween>
+        </Container>
       </Grid>
     </SpaceBetween>
   );

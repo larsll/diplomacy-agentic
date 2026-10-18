@@ -292,7 +292,7 @@ describe("buildSeasonSteps", () => {
 });
 
 describe("seasonInNegotiation", () => {
-  it("is true while the season has messages but no orders or board yet", () => {
+  it("is true while the season has messages but no orders yet", () => {
     const frames: Frame[] = [
       frame({ sequence: "1", phase: "1901-SPRING-MOVEMENT", type: "NARRATION" }),
       frame({ sequence: "2", phase: "1901-SPRING-MOVEMENT", type: "MESSAGE" }),
@@ -302,20 +302,40 @@ describe("seasonInNegotiation", () => {
     );
   });
 
-  it("is false once orders or a board state have been written", () => {
+  it("keeps negotiating after an opening board snapshot", () => {
     const frames: Frame[] = [
-      frame({ sequence: "1", phase: "1901-SPRING-MOVEMENT", type: "MESSAGE" }),
       frame({
-        sequence: "2",
+        sequence: "1",
         phase: "1901-SPRING-MOVEMENT",
         type: "BOARD_STATE",
         payload: BOARD,
       }),
+      frame({ sequence: "2", phase: "1901-SPRING-MOVEMENT", type: "MESSAGE" }),
     ];
     expect(seasonInNegotiation(frames, parsePhase("1901-SPRING-MOVEMENT")!)).toBe(
-      false,
+      true,
     );
   });
+
+  it.each(["BOARD_STATE", "DIARY_ENTRY", "NARRATION", "NEGOTIATION_READY"])(
+    "starts on negotiation for opening %s frames",
+    (type) => {
+      expect(seasonInNegotiation(
+        [frame({ sequence: "1", phase: BOARD.phase, type })],
+        parsePhase(BOARD.phase)!,
+      )).toBe(true);
+    },
+  );
+
+  it.each(["ORDER_SUBMITTED", "RESOLUTION"])(
+    "advances past negotiation after %s",
+    (type) => {
+      expect(seasonInNegotiation([
+        frame({ sequence: "1", phase: BOARD.phase, type: "MESSAGE" }),
+        frame({ sequence: "2", phase: BOARD.phase, type }),
+      ], parsePhase(BOARD.phase)!)).toBe(false);
+    },
+  );
 
   it("is false when no negotiation activity has been observed", () => {
     const frames: Frame[] = [
@@ -333,7 +353,7 @@ describe("seasonInNegotiation", () => {
   it("only considers frames in the same season", () => {
     const frames: Frame[] = [
       frame({ sequence: "1", phase: "1901-SUMMER-MOVEMENT", type: "MESSAGE" }),
-      frame({ sequence: "2", phase: "1901-SPRING-MOVEMENT", type: "NARRATION" }),
+      frame({ sequence: "2", phase: "1901-SPRING-MOVEMENT", type: "ORDER_SUBMITTED" }),
     ];
     expect(seasonInNegotiation(frames, parsePhase("1901-SPRING-MOVEMENT")!)).toBe(
       false,

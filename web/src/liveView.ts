@@ -335,7 +335,8 @@ export function buildSeasonSteps(
 
 /**
  * True while the season referenced by `phase` has negotiation activity but no
- * orders yet. In the deployed frame schema the whole season is written under a
+ * orders yet, including its opening board, diary, and narration. In the deployed
+ * frame schema the whole season is written under a
  * single phase token (e.g. `1901-SPRING-MOVEMENT`), so this is what lets the
  * season-progress header tell "still negotiating" apart from "orders
  * submitted". Returns false when no negotiation has been observed (the bar
@@ -348,13 +349,15 @@ export function seasonInNegotiation(frames: Frame[], phase: PhaseInfo): boolean 
     (frame) =>
       frame.type === "MESSAGE" ||
       frame.type === "NEGOTIATION_READY" ||
+      frame.type === "BOARD_STATE" ||
+      frame.type === "DIARY_ENTRY" ||
+      frame.type === "NARRATION" ||
       frame.phase.includes("NEGOTIATION"),
   );
   const hasOrders = seasonFrames.some(
     (frame) =>
       frame.type === "ORDER_SUBMITTED" ||
-      frame.type === "RESOLUTION" ||
-      frame.type === "BOARD_STATE",
+      frame.type === "RESOLUTION",
   );
   return hasNegotiation && !hasOrders;
 }

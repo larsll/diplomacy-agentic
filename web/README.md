@@ -4,6 +4,23 @@ Cloudscape SPA over the API Gateway + Cognito backend described in
 `docs/architecture/api-and-web.md`:
 New Game, Games (list), Replay (frame-by-frame playback + abort), Scoreboard.
 
+## Live replay
+
+Running games show the latest authoritative board and phase-grouped Activity in
+separate cards (a 4 + 8 column split). The map fills its card; narration appears
+only in each phase's Narrator tab, including narrator degradation notices.
+Expanding an earlier phase updates Score and Statistics using that phase's
+frames and cumulative history through its last frame. If it has no board yet,
+the score uses the last authoritative board available at that point. The map
+and season header continue following live activity; **Follow live** returns
+the activity selection and statistics to the newest phase.
+
+The read-only season steps mark the current stage and completed predecessors.
+Opening board snapshots do not end negotiation; submitted orders or resolutions
+advance movement seasons to Orders, followed by Retreats when applicable.
+Winter shows Adjustments. Cloudscape Steps uses per-step statuses, not an
+`activeStepIndex` prop.
+
 ## Local development
 
 1. Deploy `AiDiplomacy-Api-<stage>` and `AiDiplomacy-Web-<stage>` (`cd ../cdk && npx cdk deploy
