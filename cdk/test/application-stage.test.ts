@@ -321,6 +321,54 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (namespace) =
 });
 
 describe.each(["dev", "demo"] as const)("%s game initialization workflow", (namespace) => {
+  test("retries Lambda-initializing 409s on every Lambda task", () => {
+    const app = new App();
+    const stage = new AiDiplomacyStage(app, namespace, {
+      env: { account: "111111111111", region: "eu-central-1" },
+      namespace,
+      bundlePythonDependencies: false,
+      gameConfigPath: TEST_GAME_CONFIG_PATH,
+    });
+    const orchestrationTemplate = Template.fromStack(stage.applicationStacks[3]);
+
+    type AnyState = {
+      Type?: string;
+      Retry?: { ErrorEquals: string[] }[];
+      ItemProcessor?: { States: Record<string, AnyState> };
+      Iterator?: { States: Record<string, AnyState> };
+      Branches?: { States: Record<string, AnyState> }[];
+    };
+    const tasks: [string, AnyState][] = [];
+    const collect = (states: Record<string, AnyState>) => {
+      for (const [name, state] of Object.entries(states)) {
+        if (state.Type === "Task") tasks.push([name, state]);
+        if (state.ItemProcessor) collect(state.ItemProcessor.States);
+        if (state.Iterator) collect(state.Iterator.States);
+        state.Branches?.forEach((branch) => collect(branch.States));
+      }
+    };
+    collect(stateMachineStates(orchestrationTemplate) as Record<string, AnyState>);
+
+    expect(tasks.map(([name]) => name)).toContain("InitializeBoard");
+    expect(tasks.length).toBe(29);
+    for (const [name, state] of tasks) {
+      const retriers = (state.Retry ?? []).filter((retry) =>
+        retry.ErrorEquals.includes("Lambda.CodeArtifactUserPendingException"),
+      );
+      expect({ name, retriers }).toEqual({
+        name,
+        retriers: [
+          {
+            ErrorEquals: ["Lambda.CodeArtifactUserPendingException"],
+            IntervalSeconds: 5,
+            MaxAttempts: 6,
+            BackoffRate: 2,
+          },
+        ],
+      });
+    }
+  });
+
   test("initializes the board and invokes all seven national Runtimes", () => {
     const app = new App();
     const stage = new AiDiplomacyStage(app, namespace, {
