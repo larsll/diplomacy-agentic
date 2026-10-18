@@ -10,7 +10,7 @@ from typing import Any
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 from bedrock_agentcore.runtime.context import RequestContext
 from memory.session import get_memory_session_manager
-from model import load_model
+from model import load_model, system_prompt_content
 from protocol import RuntimeRequest, parse_request, response_json
 from strands import Agent, tool
 from strands.agent.conversation_manager.summarizing_conversation_manager import (
@@ -154,7 +154,7 @@ def agent_factory() -> Any:
                 model=load_model(),
                 session_manager=get_memory_session_manager(session_id, actor_id),
                 conversation_manager=_make_conversation_manager(),
-                system_prompt=_system_prompt(),
+                system_prompt=system_prompt_content(_system_prompt()),
                 tools=_inline_tools(),
                 checkpointing=True,
             )
@@ -198,6 +198,9 @@ def _usage_from_event(event: object, started_at: float) -> dict[str, Any] | None
     }
     if not all(isinstance(value, int) and value >= 0 for value in fields.values()):
         return None
+    if os.environ.get("DIPLOMACY_MODEL_API_FORMAT", "converse_stream") == "converse_stream":
+        # Converse excludes cached tokens from inputTokens; callers expect them as a subset.
+        fields["inputTokens"] += fields["cacheReadInputTokens"] + fields["cacheWriteInputTokens"]
     metrics = metadata.get("metrics", {})
     latency_ms = metrics.get("latencyMs") if isinstance(metrics, dict) else None
     fields["latencyMs"] = (

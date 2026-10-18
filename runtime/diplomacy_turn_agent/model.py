@@ -4,7 +4,26 @@ import json
 import os
 from typing import Any
 
-from strands.models import BedrockModel, OpenAIModel, OpenAIResponsesModel
+from strands.models import BedrockModel, CacheConfig, OpenAIModel, OpenAIResponsesModel
+from strands.types.content import SystemContentBlock
+
+
+def _bedrock_cache_config(model_id: str) -> CacheConfig | None:
+    # Strands only auto-caches Anthropic models and warns on every call for others.
+    lowered = model_id.lower()
+    if "claude" not in lowered and "anthropic" not in lowered:
+        return None
+    return CacheConfig(strategy="auto", tools_ttl=True)
+
+
+def system_prompt_content(prompt: str) -> str | list[SystemContentBlock]:
+    # Nova rejects cache points on tools and next to toolResult blocks, so Strands' automatic
+    # message caching would break order retries; cache only the static system prompt instead.
+    model_id = os.environ["DIPLOMACY_MODEL_ID"].lower()
+    api_format = os.environ.get("DIPLOMACY_MODEL_API_FORMAT", "converse_stream")
+    if api_format == "converse_stream" and "amazon.nova" in model_id:
+        return [{"text": prompt}, {"cachePoint": {"type": "default"}}]
+    return prompt
 
 
 def load_model() -> Any:
@@ -31,4 +50,5 @@ def load_model() -> Any:
         model_id=model_id,
         region_name=region_name,
         additional_request_fields=additional_params.get("additionalModelRequestFields"),
+        cache_config=_bedrock_cache_config(model_id),
     )

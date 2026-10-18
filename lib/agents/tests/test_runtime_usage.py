@@ -17,7 +17,7 @@ from agents.runtime_bridge.usage import (
 def _invocation(**overrides: object) -> RuntimeModelInvocation:
     values: dict[str, object] = {
         "invocation_id": "call-1",
-        "model_id": "eu.amazon.nova-pro-v1:0",
+        "model_id": "qwen.qwen3-32b",
         "input_tokens": 1000,
         "output_tokens": 500,
         "cache_read_input_tokens": 100,
@@ -31,11 +31,18 @@ def _invocation(**overrides: object) -> RuntimeModelInvocation:
 def test_computes_cost_from_measured_usage_with_explicit_cache_fallback() -> None:
     cost, assumptions = compute_cost_usd([_invocation()])
 
-    assert cost == Decimal("0.00315000")
+    assert cost == Decimal("0.000595")
     assert assumptions == [
-        "eu.amazon.nova-pro-v1:0: cache-read tokens billed at input rate.",
-        "eu.amazon.nova-pro-v1:0: cache-write tokens billed at input rate.",
+        "qwen.qwen3-32b: cache-read tokens billed at input rate.",
+        "qwen.qwen3-32b: cache-write tokens billed at input rate.",
     ]
+
+
+def test_computes_cost_with_catalogued_cache_prices() -> None:
+    cost, assumptions = compute_cost_usd([_invocation(model_id="eu.amazon.nova-pro-v1:0")])
+
+    assert cost == Decimal("0.00307125")
+    assert assumptions == []
 
 
 def test_aggregate_usage_embeds_invocation_detail() -> None:
@@ -43,7 +50,7 @@ def test_aggregate_usage_embeds_invocation_detail() -> None:
 
     assert usage["inputTokens"] == 1000
     assert usage["outputTokens"] == 500
-    assert usage["costUsd"] == 0.00315
+    assert usage["costUsd"] == 0.000595
     assert usage["invocations"][0]["invocationId"] == "call-1"
 
 
@@ -87,10 +94,10 @@ def test_accounts_each_runtime_invocation_by_its_id(monkeypatch: pytest.MonkeyPa
     )
 
     assert assumptions == [
-        "eu.amazon.nova-pro-v1:0: cache-read tokens billed at input rate.",
-        "eu.amazon.nova-pro-v1:0: cache-write tokens billed at input rate.",
-        "eu.amazon.nova-pro-v1:0: cache-read tokens billed at input rate.",
-        "eu.amazon.nova-pro-v1:0: cache-write tokens billed at input rate.",
+        "qwen.qwen3-32b: cache-read tokens billed at input rate.",
+        "qwen.qwen3-32b: cache-write tokens billed at input rate.",
+        "qwen.qwen3-32b: cache-read tokens billed at input rate.",
+        "qwen.qwen3-32b: cache-write tokens billed at input rate.",
     ]
     assert dynamodb.transact_write_items.call_count == 2
     first_transaction = dynamodb.transact_write_items.call_args_list[0].kwargs["TransactItems"]
