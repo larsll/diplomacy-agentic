@@ -10,7 +10,7 @@
     "TURKEY": {"provider": "bedrock", "modelId": "openai.gpt-oss-120b", "promptOverride": null}
   },
   "timing": {
-    "maxNegotiationRounds": 4,
+    "maxNegotiationRounds": 3,
     "maxMessagesPerAgentPerRound": 8,
     "orderRetryLimit": 2,
     "modelCallTimeoutSeconds": 90,
