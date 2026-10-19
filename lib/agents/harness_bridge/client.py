@@ -71,6 +71,7 @@ def _invoke_once(
             logical_turn_id=f"{game_id}:{power}:runtime-call",
             messages=messages,
             timeout_s=timeout_s,
+            model_id=model_id,
         )
         if result.model_invocations:
             # Import locally to avoid a client <-> usage module import cycle.
@@ -87,6 +88,8 @@ def _invoke_once(
                 )
         if model_invocations is not None:
             model_invocations.extend(result.model_invocations)
+        if result.stop_reason == "model_unavailable":
+            raise BedrockThrottlingError("Model was temporarily unavailable inside the Runtime")
         if result.stop_reason == "max_tokens":
             raise AgentMalformedOutputError(
                 "Model exhausted its output token limit before completing a tool call. "

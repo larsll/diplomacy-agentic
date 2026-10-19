@@ -87,12 +87,32 @@ the authoritative replay contains their validated effects) — treat DynamoDB `F
 authoritative and use `scripts/inspect_agentcore_memory.py` for read-only diagnostics only.
 
 **Model catalog** (`lib/config/model-catalog.json`) is hardcoded — `{provider, modelId,
-displayName, inputPricePer1k, outputPricePer1k}` — feeding deployment-time Harness assignment and
-spend tracking. No live `ListFoundationModels` calls, to avoid mid-demo surprises from an
-unavailable model.
+displayName, inputPricePer1k, outputPricePer1k}` plus optional `apiFormat`, `additionalParams`,
+`maxTokens`, `injectRules`, and cache prices — feeding per-game model selection, Runtime model
+construction, IAM, and spend tracking. No live `ListFoundationModels` calls, to avoid mid-demo
+surprises from an unavailable model.
 
-For the direct Strands Runtime, optional catalog `maxTokens` is a deployment-only Converse
-output limit, passed through `DIPLOMACY_MODEL_MAX_TOKENS` to `BedrockModel.max_tokens`.
+**`provider` is the Bedrock endpoint that serves the model**, set explicitly per entry:
+
+| `provider` | `apiFormat` | Strands model | Endpoint |
+| --- | --- | --- | --- |
+| `bedrock-runtime` | absent / `converse_stream` | `BedrockModel` | `bedrock-runtime` Converse |
+| `bedrock-runtime` | `responses` / `chat_completions` | `OpenAIResponsesModel` / `OpenAIModel` | `https://bedrock-runtime.{region}.amazonaws.com/openai/v1` |
+| `bedrock-mantle` | `responses` / `chat_completions` | `OpenAIResponsesModel` / `OpenAIModel` | `bedrock-mantle` (via Strands `bedrock_mantle_config`) |
+
+Mantle serves only in-Region model IDs; cross-region inference profiles (`global.`, `us.`, `eu.`,
+…) must use `bedrock-runtime`. For example, `global.openai.gpt-5.6-terra` uses `bedrock-runtime`
++ `responses`; on Mantle it returns 404. `lib/config/tests/test_model_catalog.py` enforces these
+combinations. The bedrock-runtime OpenAI-compatible path mints a short-lived Bedrock bearer token
+per request, because Runtime agents are cached per session and outlive one token.
+
+**The Runtime builds its model from the catalog.** The image bundles `model-catalog.json`. Each
+Runtime request carries the game's `modelId` (from the resolved `GameConfig`). The Runtime binds
+the session's agent to that model on first use and rejects a different model for the same
+session. `DIPLOMACY_MODEL_ID` is only the deployed default, used when a request has no `modelId`
+(e.g. the Narrator).
+
+Optional catalog `maxTokens` is a Converse output limit applied to `BedrockModel.max_tokens`.
 The retained Harness adapter forwards it as `bedrockModelConfig.maxTokens`. Both Claude
 Sonnet 5 profiles use 8,192 tokens to leave room for adaptive thinking plus the tool call;
 models without this field keep their provider defaults. It is not a per-game API/UI override.
@@ -112,10 +132,12 @@ calling the model. A repeat of the already-persisted result is a no-op. Normal c
 and negotiation continuations still invoke the model. This prevents unused premature diary
 calls between accepted orders and the actual post-adjudication diary turn.
 
-**IAM scoping is generated from deployment configuration, not hand-maintained.** Each national
-Harness execution role authorizes only its configured `modelId`; CDK derives all seven roles from
-the stage default configuration. A `cdk-nag` finding for broad model access signals this generation
-step is missing.
+**IAM is generated from the model catalog, not hand-maintained.** All seven national Runtimes and
+the Narrator share one execution role. It grants `bedrock:InvokeModel*` for every catalog model,
+`bedrock:CallWithBearerToken` + `bedrock:InvokeModel` on `project/default` when the catalog has
+bedrock-runtime OpenAI-compatible models, and `bedrock-mantle:*` grants when it has Mantle models.
+The grant is still an explicit, finite resource list, not `bedrock:*` on `*`. See
+[ADR 0011](../adr/0011-catalog-wide-runtime-model-access.md).
 
 **Cross-region inference profile IAM grants must wildcard the region.** Bedrock's cross-region
 inference profile prefixes (`global.`, `us.`, `eu.`, `apac.`) can route the actual model invocation
@@ -136,8 +158,8 @@ deploy-time error.
   Bedrock — the reliability baseline.
 - Meta Llama (3.1+) and Mistral Large support function calling but have historically been less
   consistent with strict schema adherence under forced tool-use.
-- Mantle (OpenAI-compatible) models are supported via the `responses` / `converse_stream`
-  `apiFormat` entries in `lib/config/model-catalog.json`.
+- OpenAI-compatible models are supported via the `responses` / `chat_completions` `apiFormat`
+  entries in `lib/config/model-catalog.json`, served by either endpoint (see the table above).
 - **Different models fail differently under the same forced-tool-use harness.** Claude Haiku 4.5
   tends to *forget to call the tool at all* (protocol compliance — doesn't respond well to more
   specific rejection reasons, since there's no prior rejection to react to). Amazon Nova Pro

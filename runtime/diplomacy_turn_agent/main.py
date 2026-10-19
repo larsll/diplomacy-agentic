@@ -1,23 +1,31 @@
 """Session-backed AgentCore Runtime entrypoint for Diplomacy turns."""
 
+import asyncio
 import json
 import logging
 import os
+import threading
 import time
 import uuid
 from pathlib import Path
 from typing import Any
 
+import openai
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 from bedrock_agentcore.runtime.context import RequestContext
+from botocore.exceptions import ClientError
 from memory.session import get_memory_session_manager
-from model import load_model, system_prompt_content
+from model import api_format, inject_rules, load_model, system_prompt_content
 from protocol import RuntimeRequest, parse_request, response_json
 from strands import Agent, tool
 from strands.agent.conversation_manager.summarizing_conversation_manager import (
     SummarizingConversationManager,
 )
-from strands.types.exceptions import MaxTokensReachedException
+from strands.types.exceptions import (
+    ConcurrencyException,
+    MaxTokensReachedException,
+    ModelThrottledException,
+)
 
 from engine.map_render import render_static_map
 
@@ -41,6 +49,38 @@ _INLINE_FUNCTION_NAMES = {
     "diary_entry",
     "narrate",
 }
+# Bedrock reports these both as API errors and, mid-stream, as lower-camel EventStreamError codes.
+_UNAVAILABLE_ERROR_CODES = {
+    "serviceunavailableexception",
+    "throttlingexception",
+    "modelnotreadyexception",
+    "internalserverexception",
+}
+# Finish before the caller's own timeout so a stalled stream never outlives the request.
+_DEADLINE_MARGIN_SECONDS = 5
+
+
+def _is_model_unavailable(error: Exception) -> bool:
+    # ConcurrencyException: an abandoned call is still holding this session's agent.
+    if isinstance(error, ModelThrottledException | ConcurrencyException):
+        return True
+    if isinstance(error, ClientError):
+        code = str(error.response.get("Error", {}).get("Code", ""))
+        return code.lower() in _UNAVAILABLE_ERROR_CODES
+    return isinstance(
+        error, openai.RateLimitError | openai.InternalServerError | openai.APIConnectionError
+    )
+
+
+def _repeats_unanswered_message(agent_messages: Any, prompt: object) -> bool:
+    if not isinstance(prompt, list) or not prompt or not agent_messages:
+        return False
+    last, incoming = agent_messages[-1], prompt[-1]
+    return bool(
+        last.get("role") == "user"
+        and incoming.get("role") == "user"
+        and last.get("content") == incoming.get("content")
+    )
 
 
 def _tool_input_schema(schema_file: str, tool_name: str) -> dict[str, Any]:
@@ -49,13 +89,13 @@ def _tool_input_schema(schema_file: str, tool_name: str) -> dict[str, Any]:
     return {"json": definition["inputSchema"]}
 
 
-def _system_prompt() -> str:
+def _system_prompt(*, inject_rules: bool = True) -> str:
     role = os.environ["DIPLOMACY_ROLE"]
     if role == "NARRATOR":
         return (_PROMPTS / "narrator_prompt.md").read_text(encoding="utf-8").strip()
     persona = (_PROMPTS / "persona_template.md").read_text(encoding="utf-8").strip()
     map_block = f"Map adjacency:\n{render_static_map()}"
-    if os.environ.get("DIPLOMACY_INJECT_RULES", "true") == "false":
+    if not inject_rules:
         return f"{persona.replace('{power}', role)}\n\n{map_block}"
     rules = (_PROMPTS / "rules_layer.md").read_text(encoding="utf-8").strip()
     return f"{rules}\n\n{persona.replace('{power}', role)}\n\n{map_block}"
@@ -147,20 +187,28 @@ def _make_conversation_manager() -> SummarizingConversationManager:
 
 
 def agent_factory() -> Any:
-    cache: dict[str, Agent] = {}
+    cache: dict[str, tuple[str, Agent]] = {}
 
-    def get_or_create_agent(session_id: str, actor_id: str) -> Agent:
+    def get_or_create_agent(session_id: str, actor_id: str, model_id: str) -> Agent:
         key = f"{session_id}/{actor_id}"
         if key not in cache:
-            cache[key] = Agent(
-                model=load_model(),
+            agent = Agent(
+                model=load_model(model_id),
                 session_manager=get_memory_session_manager(session_id, actor_id),
                 conversation_manager=_make_conversation_manager(),
-                system_prompt=system_prompt_content(_system_prompt()),
+                system_prompt=system_prompt_content(
+                    _system_prompt(inject_rules=inject_rules(model_id)), model_id
+                ),
                 tools=_inline_tools(),
                 checkpointing=True,
             )
-        return cache[key]
+            cache[key] = (model_id, agent)
+        bound_model_id, agent = cache[key]
+        if bound_model_id != model_id:
+            raise ValueError(
+                f"session {key} is bound to model {bound_model_id!r}, not {model_id!r}"
+            )
+        return agent
 
     return get_or_create_agent
 
@@ -181,7 +229,7 @@ def _tool_result_message(prompt: object) -> dict[str, Any] | None:
     return message if is_tool_result else None
 
 
-def _usage_from_event(event: object, started_at: float) -> dict[str, Any] | None:
+def _usage_from_event(event: object, started_at: float, model_id: str) -> dict[str, Any] | None:
     if not isinstance(event, dict):
         return None
     metadata = event.get("metadata")
@@ -198,7 +246,7 @@ def _usage_from_event(event: object, started_at: float) -> dict[str, Any] | None
     }
     if not all(isinstance(value, int) and value >= 0 for value in fields.values()):
         return None
-    if os.environ.get("DIPLOMACY_MODEL_API_FORMAT", "converse_stream") == "converse_stream":
+    if api_format(model_id) == "converse_stream":
         # Converse excludes cached tokens from inputTokens; callers expect them as a subset.
         fields["inputTokens"] += fields["cacheReadInputTokens"] + fields["cacheWriteInputTokens"]
     metrics = metadata.get("metrics", {})
@@ -209,14 +257,15 @@ def _usage_from_event(event: object, started_at: float) -> dict[str, Any] | None
         else int((time.monotonic() - started_at) * 1000)
     )
     fields["invocationId"] = str(uuid.uuid4())
-    fields["modelId"] = os.environ["DIPLOMACY_MODEL_ID"]
+    fields["modelId"] = model_id
     return fields
 
 
 async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
     text_output: list[str] = []
     model_invocations: list[dict[str, Any]] = []
-    agent = get_or_create_agent(session_id, request.actor_id)
+    model_id = request.model_id or os.environ["DIPLOMACY_MODEL_ID"]
+    agent = get_or_create_agent(session_id, request.actor_id, model_id)
     prompt: str | list[dict[str, Any]] | None = request.prompt
     tool_result = _tool_result_message(prompt)
     awaiting_tool_result = agent.messages and _has_inline_function_call([agent.messages[-1]])
@@ -244,14 +293,25 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
     if tool_result is not None and awaiting_tool_result:
         await agent._append_messages(tool_result)
         prompt = None
+    elif _repeats_unanswered_message(agent.messages, prompt):
+        # A transient model failure left this exact message unanswered; resume, don't duplicate.
+        prompt = None
     first_new_message = len(agent.messages)
     started_at = time.monotonic()
+    cancel = threading.Event()
+    deadline = (
+        asyncio.get_running_loop().call_later(
+            max(request.timeout_seconds - _DEADLINE_MARGIN_SECONDS, 1), cancel.set
+        )
+        if request.timeout_seconds
+        else None
+    )
     try:
-        async for item in agent.stream_async(prompt):
+        async for item in agent.stream_async(prompt, cancel_signal=cancel):
             event = item.get("event") if isinstance(item, dict) else None
             if not isinstance(event, dict):
                 continue
-            usage = _usage_from_event(event, started_at)
+            usage = _usage_from_event(event, started_at, model_id)
             if usage is not None:
                 model_invocations.append(usage)
             delta = event.get("contentBlockDelta")
@@ -270,10 +330,36 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
             model_invocations=model_invocations,
             stop_reason="max_tokens",
         )
+    except Exception as error:
+        if not _is_model_unavailable(error):
+            raise
+        logging.getLogger(__name__).warning(
+            "Model unavailable: logicalTurnId=%s error=%r", request.logical_turn_id, error
+        )
+        return _model_unavailable_response(model_invocations)
+    finally:
+        if deadline is not None:
+            deadline.cancel()
+    if cancel.is_set():
+        logging.getLogger(__name__).warning(
+            "Model call cancelled at deadline: logicalTurnId=%s timeoutSeconds=%s",
+            request.logical_turn_id,
+            request.timeout_seconds,
+        )
+        return _model_unavailable_response(model_invocations)
     return response_json(
         tool_calls=_inline_function_calls(agent.messages[first_new_message:]),
         text_output="".join(text_output),
         model_invocations=model_invocations,
+    )
+
+
+def _model_unavailable_response(model_invocations: list[dict[str, Any]]) -> str:
+    return response_json(
+        tool_calls=[],
+        text_output="",
+        model_invocations=model_invocations,
+        stop_reason="model_unavailable",
     )
 
 

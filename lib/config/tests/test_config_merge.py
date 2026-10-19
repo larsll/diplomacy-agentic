@@ -25,10 +25,28 @@ def test_partial_override_is_deeply_merged_with_defaults() -> None:
         {"timing": {"maxNegotiationRounds": 0}},
         {"budget": {"maxSpendUsd": 0}},
         {"powers": {"ENGLAND": {"modelId": "missing-model"}}},
-        {"powers": {"ENGLAND": {"provider": "bedrock-mantle"}}},
+        {"powers": {"ENGLAND": {"provider": "bedrock"}}},
+        {"powers": {"ENGLAND": {"provider": "bedrock-runtime"}}},
         {"powers": {"ENGLAND": {"modelId": "amazon.nova-pro"}}},
     ],
 )
 def test_invalid_overrides_are_rejected(override: dict[str, object]) -> None:
     with pytest.raises(InvalidGameConfigError):
         merge_game_config(override)
+
+
+def test_any_catalog_model_can_be_selected_per_game() -> None:
+    config = merge_game_config(
+        {
+            "powers": {
+                "ENGLAND": {
+                    "provider": "bedrock-runtime",
+                    "modelId": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+                }
+            }
+        }
+    )
+
+    assert (
+        config["powers"]["ENGLAND"]["modelId"] == "global.anthropic.claude-haiku-4-5-20251001-v1:0"
+    )

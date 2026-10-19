@@ -1,16 +1,23 @@
 import asyncio
 import json
+import time
+from collections.abc import AsyncIterator, Iterator
 from copy import deepcopy
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import main
 import pytest
+from botocore.exceptions import ClientError, EventStreamError
 from protocol import SCHEMA_VERSION, parse_request, response_json
 from strands import Agent
 from strands.models import BedrockModel
 from strands.session.file_session_manager import FileSessionManager
-from strands.types.exceptions import MaxTokensReachedException
+from strands.types.exceptions import (
+    ConcurrencyException,
+    MaxTokensReachedException,
+    ModelThrottledException,
+)
 
 
 def test_parse_request_accepts_harness_messages() -> None:
@@ -195,7 +202,7 @@ def test_tool_result_continues_the_existing_agent_session(
             self.appended.append(message)
             self.messages.append(message)
 
-        async def stream_async(self, prompt: object):
+        async def stream_async(self, prompt: object, **_: object):
             assert prompt is None
             self.messages.append(
                 {
@@ -273,13 +280,201 @@ def test_confirmation_persists_result_without_generating(
     assert response["modelInvocations"] == []
 
 
+def _turn_payload(**extra: object) -> dict[str, object]:
+    return {
+        "schemaVersion": SCHEMA_VERSION,
+        "logicalTurnId": "turn",
+        "role": "GERMANY",
+        "stage": "ORDERS",
+        "actorId": "actor",
+        "prompt": "Submit orders.",
+        **extra,
+    }
+
+
+@pytest.mark.parametrize(
+    ("payload_model", "expected_model"),
+    [
+        ({"modelId": "global.openai.gpt-5.6-terra"}, "global.openai.gpt-5.6-terra"),
+        ({}, "global.anthropic.claude-sonnet-5"),
+    ],
+)
+def test_request_model_selects_the_agent_model(
+    monkeypatch: pytest.MonkeyPatch, payload_model: dict[str, str], expected_model: str
+) -> None:
+    selected: list[str] = []
+    agent = Mock(messages=[], _append_messages=AsyncMock())
+
+    async def no_events(_prompt: object, **_: object) -> AsyncIterator[dict[str, object]]:
+        return
+        yield
+
+    agent.stream_async = no_events
+
+    def get_agent(_session: str, _actor: str, model_id: str) -> Mock:
+        selected.append(model_id)
+        return agent
+
+    monkeypatch.setattr(main, "get_or_create_agent", get_agent)
+
+    asyncio.run(main._run_turn(parse_request(_turn_payload(**payload_model)), "session"))
+
+    assert selected == [expected_model]
+
+
+def test_parse_request_rejects_an_empty_model_id() -> None:
+    with pytest.raises(ValueError, match="modelId"):
+        parse_request(_turn_payload(modelId=""))
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        EventStreamError(
+            {"Error": {"Code": "serviceUnavailableException", "Message": "unavailable"}},
+            "ConverseStream",
+        ),
+        ClientError(
+            {"Error": {"Code": "ServiceUnavailableException", "Message": "unavailable"}},
+            "ConverseStream",
+        ),
+        ClientError({"Error": {"Code": "ModelNotReadyException", "Message": "x"}}, "Converse"),
+        ModelThrottledException("throttled"),
+    ],
+)
+def test_transient_model_errors_are_reported_as_unavailable(error: Exception) -> None:
+    assert main._is_model_unavailable(error)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ClientError({"Error": {"Code": "ValidationException", "Message": "bad"}}, "Converse"),
+        ClientError({"Error": {"Code": "AccessDeniedException", "Message": "no"}}, "Converse"),
+        RuntimeError("bug"),
+    ],
+)
+def test_permanent_errors_are_not_reported_as_unavailable(error: Exception) -> None:
+    assert not main._is_model_unavailable(error)
+
+
+def test_real_strands_unavailable_stream_resumes_without_duplicating_the_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaded = BedrockModel(model_id="test", region_name="eu-central-1")
+    calls = 0
+
+    async def stream(
+        messages: object, *args: object, **kwargs: object
+    ) -> AsyncIterator[dict[str, object]]:
+        nonlocal calls
+        calls += 1
+        yield {"messageStart": {"role": "assistant"}}
+        if calls == 1:
+            raise EventStreamError(
+                {"Error": {"Code": "serviceUnavailableException", "Message": "unavailable"}},
+                "ConverseStream",
+            )
+        yield {"contentBlockStart": {"contentBlockIndex": 0, "start": {}}}
+        yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "Ready."}}}
+        yield {"contentBlockStop": {"contentBlockIndex": 0}}
+        yield {"messageStop": {"stopReason": "end_turn"}}
+
+    monkeypatch.setattr(loaded, "stream", stream)
+    agent = Agent(model=loaded, checkpointing=True, callback_handler=None)
+    monkeypatch.setattr(main, "get_or_create_agent", lambda *_: agent)
+    request = parse_request(
+        _turn_payload(messages=[{"role": "user", "content": [{"text": "Negotiate."}]}])
+    )
+
+    first = json.loads(asyncio.run(main._run_turn(request, "session")))
+    second = json.loads(asyncio.run(main._run_turn(request, "session")))
+
+    assert first["stopReason"] == "model_unavailable"
+    assert "stopReason" not in second
+    assert second["textOutput"] == "Ready."
+    assert calls == 2
+    assert [message["role"] for message in agent.messages] == ["user", "assistant"]
+
+
+def test_stalled_model_stream_is_cancelled_at_the_caller_deadline_and_session_recovers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaded = BedrockModel(model_id="test", region_name="eu-central-1")
+    calls = 0
+
+    def stalled_stream() -> Iterator[dict[str, object]]:
+        yield {"messageStart": {"role": "assistant"}}
+        time.sleep(3)
+
+    def answered_stream() -> Iterator[dict[str, object]]:
+        yield {"messageStart": {"role": "assistant"}}
+        yield {"contentBlockStart": {"contentBlockIndex": 0, "start": {}}}
+        yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "Ready."}}}
+        yield {"contentBlockStop": {"contentBlockIndex": 0}}
+        yield {"messageStop": {"stopReason": "end_turn"}}
+
+    def converse_stream(**_: object) -> dict[str, object]:
+        nonlocal calls
+        calls += 1
+        return {"stream": stalled_stream() if calls == 1 else answered_stream()}
+
+    monkeypatch.setattr(loaded.client, "converse_stream", converse_stream)
+    monkeypatch.setattr(main, "_DEADLINE_MARGIN_SECONDS", 0)
+    agent = Agent(model=loaded, checkpointing=True, callback_handler=None, retry_strategy=None)
+    monkeypatch.setattr(main, "get_or_create_agent", lambda *_: agent)
+    request = parse_request(
+        _turn_payload(
+            messages=[{"role": "user", "content": [{"text": "Negotiate."}]}], timeoutSeconds=1
+        )
+    )
+
+    started = time.monotonic()
+    first = json.loads(asyncio.run(main._run_turn(request, "session")))
+    second = json.loads(asyncio.run(main._run_turn(request, "session")))
+
+    assert first["stopReason"] == "model_unavailable"
+    assert time.monotonic() - started < 6
+    assert "stopReason" not in second
+    assert second["textOutput"] == "Ready."
+
+
+def test_busy_session_agent_is_reported_as_unavailable() -> None:
+    assert main._is_model_unavailable(ConcurrencyException("busy"))
+
+
+@pytest.mark.parametrize("value", [0, -5, True, "90", 1.5])
+def test_parse_request_rejects_invalid_timeout_seconds(value: object) -> None:
+    with pytest.raises(ValueError, match="timeoutSeconds"):
+        parse_request(_turn_payload(timeoutSeconds=value))
+
+
+def test_parse_request_accepts_timeout_seconds() -> None:
+    assert parse_request(_turn_payload(timeoutSeconds=90)).timeout_seconds == 90
+
+
+def test_session_agent_is_bound_to_its_first_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(main, "load_model", lambda model_id: Mock(name=model_id))
+    monkeypatch.setattr(main, "get_memory_session_manager", lambda *_: None)
+    monkeypatch.setattr(main, "Agent", lambda **_: Mock())
+    monkeypatch.setenv("DIPLOMACY_ROLE", "GERMANY")
+    monkeypatch.setenv("DIPLOMACY_TOOL_NAMES", "submit_orders")
+    get_agent = main.agent_factory()
+
+    first = get_agent("session", "actor", "global.openai.gpt-5.6-terra")
+
+    assert get_agent("session", "actor", "global.openai.gpt-5.6-terra") is first
+    with pytest.raises(ValueError, match="bound to model"):
+        get_agent("session", "actor", "eu.anthropic.claude-sonnet-5")
+
+
 def test_truncation_returns_usage_but_never_partial_tool_calls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class TruncatedAgent:
         messages: list = []
 
-        async def stream_async(self, prompt: object):
+        async def stream_async(self, prompt: object, **_: object):
             self.messages.append(
                 {
                     "role": "assistant",
@@ -303,7 +498,6 @@ def test_truncation_returns_usage_but_never_partial_tool_calls(
             }
             raise MaxTokensReachedException("maximum token limit")
 
-    monkeypatch.setenv("DIPLOMACY_MODEL_ID", "eu.anthropic.claude-sonnet-5")
     monkeypatch.setattr(main, "get_or_create_agent", lambda *_: TruncatedAgent())
     request = parse_request(
         {
@@ -327,7 +521,6 @@ def test_truncation_returns_usage_but_never_partial_tool_calls(
 def test_real_strands_stream_preserves_truncated_usage_and_can_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("DIPLOMACY_MODEL_ID", "eu.anthropic.claude-sonnet-5")
     loaded = BedrockModel(model_id="test", region_name="eu-central-1")
     calls = 0
 
@@ -490,7 +683,7 @@ def test_unrelated_runtime_exception_is_not_masked(monkeypatch: pytest.MonkeyPat
     class BrokenAgent:
         messages: list = []
 
-        async def stream_async(self, prompt: object):
+        async def stream_async(self, prompt: object, **_: object):
             raise RuntimeError("Unexpected failure")
             yield
 

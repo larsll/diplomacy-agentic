@@ -55,6 +55,7 @@ def test_invokes_runtime_with_harness_messages(monkeypatch: pytest.MonkeyPatch) 
         logical_turn_id="game-123:1901-SPRING:ORDERS:FRANCE",
         messages=[{"role": "user", "content": [{"text": "Submit your orders."}]}],
         timeout_s=90,
+        model_id="eu.anthropic.claude-sonnet-5",
     )
 
     assert result.tool_calls == [{"id": "tool-1", "name": "submit_orders", "input": {"orders": []}}]
@@ -70,6 +71,8 @@ def test_invokes_runtime_with_harness_messages(monkeypatch: pytest.MonkeyPatch) 
         "role": "FRANCE",
         "stage": "ORDERS",
         "actorId": "GAME-game-123-POWER-FRANCE-XXXXXXX",
+        "timeoutSeconds": 90,
+        "modelId": "eu.anthropic.claude-sonnet-5",
     }
 
 
@@ -138,7 +141,7 @@ def test_maps_runtime_throttling(monkeypatch: pytest.MonkeyPatch) -> None:
         )
 
 
-@pytest.mark.parametrize("stop_reason", ["max_tokens", None])
+@pytest.mark.parametrize("stop_reason", ["max_tokens", "model_unavailable", None])
 def test_parses_optional_stop_reason(
     monkeypatch: pytest.MonkeyPatch,
     stop_reason: str | None,

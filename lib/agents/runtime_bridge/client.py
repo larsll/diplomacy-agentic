@@ -59,6 +59,7 @@ def invoke_runtime_once(
     logical_turn_id: str,
     messages: list[dict[str, Any]],
     timeout_s: int,
+    model_id: str | None = None,
 ) -> RuntimeInvocation:
     """Invoke the Runtime once and validate its JSON protocol response."""
     payload = {
@@ -68,6 +69,8 @@ def invoke_runtime_once(
         "role": power,
         "stage": stage,
         "actorId": _runtime_actor_id(game_id, power),
+        "timeoutSeconds": timeout_s,
+        **({"modelId": model_id} if model_id else {}),
     }
     try:
         response = _agentcore_runtime_client(timeout_s).invoke_agent_runtime(
@@ -131,7 +134,7 @@ def _parse_runtime_response(body: bytes) -> RuntimeInvocation:
     if not isinstance(invocations, list):
         raise TypeError("modelInvocations must be a list")
     stop_reason = payload.get("stopReason")
-    if stop_reason not in (None, "max_tokens"):
+    if stop_reason not in (None, "max_tokens", "model_unavailable"):
         raise ValueError(f"unsupported Runtime stopReason: {stop_reason!r}")
     return RuntimeInvocation(
         tool_calls=normalized_calls,

@@ -9,14 +9,15 @@ import Form from "@cloudscape-design/components/form";
 import FormField from "@cloudscape-design/components/form-field";
 import Header from "@cloudscape-design/components/header";
 import Input from "@cloudscape-design/components/input";
+import Select from "@cloudscape-design/components/select";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import Spinner from "@cloudscape-design/components/spinner";
 import Table from "@cloudscape-design/components/table";
 import Textarea from "@cloudscape-design/components/textarea";
 import { useNavigate } from "react-router-dom";
 
-import type { GameConfig, ModelCatalogEntry } from "../api";
-import { createGame, getConfig } from "../api";
+import type { GameConfig, ModelCatalogEntry, PowerSelection } from "../api";
+import { createGame, getConfig, modelLabel } from "../api";
 
 const POWERS = ["AUSTRIA", "ENGLAND", "FRANCE", "GERMANY", "ITALY", "RUSSIA", "TURKEY"] as const;
 
@@ -27,6 +28,7 @@ export default function NewGame() {
   const [timing, setTiming] = useState<GameConfig["timing"] | null>(null);
   const [maxSpendUsd, setMaxSpendUsd] = useState("5");
   const [promptOverrides, setPromptOverrides] = useState<Record<string, string>>({});
+  const [modelSelections, setModelSelections] = useState<Record<string, string>>({});
   const [debugTrace, setDebugTrace] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -50,25 +52,49 @@ export default function NewGame() {
   }, []);
 
   const modelDisplayName = useMemo(() => {
-    const catalog = new Map(modelCatalog.map((entry) => [entry.modelId, entry.displayName]));
+    const catalog = new Map(modelCatalog.map((entry) => [entry.modelId, modelLabel(entry)]));
     return (modelId: string) => catalog.get(modelId) ?? modelId;
   }, [modelCatalog]);
+  const modelOptions = useMemo(
+    () =>
+      modelCatalog
+        .map((entry) => ({
+          value: entry.modelId,
+          label: modelLabel(entry),
+          description: entry.modelId,
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
+    [modelCatalog],
+  );
 
   if (loading) return <Spinner />;
   if (!defaultConfig || !timing) {
     return <Alert type="error">{error ?? "Unable to load game configuration."}</Alert>;
   }
 
+  const selectedModelId = (power: string) =>
+    modelSelections[power] ?? defaultConfig.powers[power].modelId;
+
   async function handleSubmit() {
     setSubmitting(true);
     setError(null);
     try {
-      const powers = Object.fromEntries(
-        POWERS.filter((power) => promptOverrides[power]?.trim()).map((power) => [
-          power,
-          { promptOverride: promptOverrides[power].trim() },
-        ])
-      );
+      const powers: Record<string, Partial<PowerSelection>> = {};
+      for (const power of POWERS) {
+        const override: Partial<PowerSelection> = {};
+        const modelId = selectedModelId(power);
+        if (modelId !== defaultConfig!.powers[power].modelId) {
+          const entry = modelCatalog.find((candidate) => candidate.modelId === modelId)!;
+          override.provider = entry.provider;
+          override.modelId = modelId;
+        }
+        if (promptOverrides[power]?.trim()) {
+          override.promptOverride = promptOverrides[power].trim();
+        }
+        if (Object.keys(override).length > 0) {
+          powers[power] = override;
+        }
+      }
       const response = await createGame({
         timing: timing!,
         budget: { maxSpendUsd: Number(maxSpendUsd) },
@@ -111,7 +137,27 @@ export default function NewGame() {
           <Table
             columnDefinitions={[
               { id: "power", header: "Power", cell: (item) => item.power },
-              { id: "model", header: "Model (fixed at deployment)", cell: (item) => item.model },
+              {
+                id: "model",
+                header: "Model",
+                cell: (item) => (
+                  <Select
+                    selectedOption={{
+                      value: selectedModelId(item.power),
+                      label: modelDisplayName(selectedModelId(item.power)),
+                    }}
+                    options={modelOptions}
+                    onChange={({ detail }) =>
+                      setModelSelections((prev) => ({
+                        ...prev,
+                        [item.power]: detail.selectedOption.value!,
+                      }))
+                    }
+                    ariaLabel={`Model for ${item.power}`}
+                    expandToViewport
+                  />
+                ),
+              },
               {
                 id: "override",
                 header: "Persona prompt override (optional)",
@@ -126,10 +172,7 @@ export default function NewGame() {
                 ),
               },
             ]}
-            items={POWERS.map((power) => ({
-              power,
-              model: modelDisplayName(defaultConfig.powers[power].modelId),
-            }))}
+            items={POWERS.map((power) => ({ power }))}
             variant="embedded"
           />
         </Container>

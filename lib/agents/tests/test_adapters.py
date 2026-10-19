@@ -147,7 +147,7 @@ def test_harness_bridge_passes_thinking_config_when_model_id_given(
             "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
             "gameId": "game-123",
             "power": "FRANCE",
-            "modelId": "eu.anthropic.claude-sonnet-5",
+            "modelId": "global.anthropic.claude-sonnet-5",
             "phase": "orders",
             "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
         },
@@ -156,7 +156,7 @@ def test_harness_bridge_passes_thinking_config_when_model_id_given(
 
     assert harness_client.invoke_harness.call_args.kwargs["model"] == {
         "bedrockModelConfig": {
-            "modelId": "eu.anthropic.claude-sonnet-5",
+            "modelId": "global.anthropic.claude-sonnet-5",
             "maxTokens": 8192,
             "additionalParams": {
                 "additionalModelRequestFields": {
@@ -898,6 +898,38 @@ def test_orders_frame_aggregates_runtime_retry_token_usage(
         "cacheReadInputTokens": 45,
         "cacheWriteInputTokens": 45,
     }
+
+
+def test_runtime_model_unavailable_accounts_usage_and_raises_for_step_functions_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    partial_usage = RuntimeModelInvocation("partial", "model-1", 900, 12, 0, 0, 3000)
+    runtime_call = Mock(
+        return_value=RuntimeInvocation([], "", [partial_usage], stop_reason="model_unavailable")
+    )
+    account = Mock(return_value=[])
+    frames = Mock()
+    monkeypatch.setattr("agents.harness_bridge.client.invoke_runtime_once", runtime_call)
+    monkeypatch.setattr("agents.runtime_bridge.usage.account_invocation_costs", account)
+    monkeypatch.setattr("agents.harness_bridge.diary.write_frames", frames)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", frames)
+
+    with pytest.raises(BedrockThrottlingError):
+        diary_turn_handler(
+            {
+                "runtimeArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:runtime/austria",
+                "harnessArn": "unused",
+                "gameId": "game-123",
+                "power": "AUSTRIA",
+                "gameState": {"map": "standard", "phase": "1901-FALL-MOVEMENT"},
+                "config": {"timing": {"modelCallTimeoutSeconds": 90}},
+            },
+            None,
+        )
+
+    assert runtime_call.call_count == 1
+    account.assert_called_once_with("game-123", [partial_usage])
+    frames.assert_not_called()
 
 
 @pytest.mark.parametrize("recover", [True, False])

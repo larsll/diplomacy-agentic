@@ -1,13 +1,13 @@
 {
   "map": "standard",
   "powers": {
-    "AUSTRIA": {"provider": "bedrock", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null},
-    "ENGLAND": {"provider": "bedrock", "modelId": "google.gemma-4-26b-a4b", "promptOverride": null},
-    "RUSSIA": {"provider": "bedrock", "modelId": "qwen.qwen3-32b", "promptOverride": null},
-    "GERMANY": {"provider": "bedrock", "modelId": "global.openai.gpt-5.6-terra", "promptOverride": null},
-    "ITALY": {"provider": "bedrock", "modelId": "global.xai.grok-4.7", "promptOverride": null},
-    "FRANCE": {"provider": "bedrock", "modelId": "google.gemma-4-31b", "promptOverride": null},
-    "TURKEY": {"provider": "bedrock", "modelId": "openai.gpt-oss-120b", "promptOverride": null}
+    "AUSTRIA": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-sonnet-5", "promptOverride": null},
+    "ENGLAND": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-26b-a4b", "promptOverride": null},
+    "RUSSIA": {"provider": "bedrock-mantle", "modelId": "qwen.qwen3-32b", "promptOverride": null},
+    "GERMANY": {"provider": "bedrock-runtime", "modelId": "global.openai.gpt-5.6-terra", "promptOverride": null},
+    "ITALY": {"provider": "bedrock-runtime", "modelId": "global.xai.grok-4.7", "promptOverride": null},
+    "FRANCE": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-31b", "promptOverride": null},
+    "TURKEY": {"provider": "bedrock-mantle", "modelId": "openai.gpt-oss-120b", "promptOverride": null}
   },
   "timing": {
     "maxNegotiationRounds": 3,

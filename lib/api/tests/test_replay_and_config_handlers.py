@@ -572,4 +572,7 @@ def test_get_config_returns_defaults_and_catalog(monkeypatch: Any) -> None:
 
     body = json.loads(response["body"])
     assert body["defaultConfig"]["promptVersion"] == default_config["promptVersion"]
-    assert any(entry["provider"] == "bedrock" for entry in body["modelCatalog"])
+    assert {entry["provider"] for entry in body["modelCatalog"]} == {
+        "bedrock-runtime",
+        "bedrock-mantle",
+    }
