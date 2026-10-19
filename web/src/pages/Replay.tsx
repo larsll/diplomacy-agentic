@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import Alert from "@cloudscape-design/components/alert";
 import Badge from "@cloudscape-design/components/badge";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
@@ -49,6 +50,7 @@ export default function Replay() {
   const [loading, setLoading] = useState(true);
   const [aborting, setAborting] = useState(false);
   const [liveEnabled, setLiveEnabled] = useState(true);
+  const [pollError, setPollError] = useState<string | null>(null);
   // Phase selection is shared between the Turns table and the page title (Game - ID - Phase).
   const [selectedPhase, setSelectedPhase] = useState<string | null>(null);
   const framesRef = useRef<Frame[]>([]);
@@ -85,20 +87,39 @@ export default function Replay() {
   // (so the view can drop out of live mode as soon as the game finishes).
   useEffect(() => {
     if (!game || game.status !== "RUNNING" || !liveEnabled) return;
+    let cancelled = false;
+    let inFlight = false;
     const interval = window.setInterval(async () => {
-      const current = framesRef.current;
-      const last = current[current.length - 1];
-      const cursor = last ? frameCursorAfter(gameId, last.sequence) : undefined;
-      const [page, detail] = await Promise.all([
-        getFrames(gameId, cursor),
-        getGame(gameId),
-      ]);
-      if (page.frames.length > 0) {
-        setFrames((prev) => [...prev, ...page.frames]);
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const current = framesRef.current;
+        const last = current[current.length - 1];
+        const cursor = last ? frameCursorAfter(gameId, last.sequence) : undefined;
+        const [page, detail] = await Promise.all([
+          getFrames(gameId, cursor),
+          getGame(gameId),
+        ]);
+        if (cancelled) return;
+        if (page.frames.length > 0) {
+          setFrames((prev) => Array.from(
+            new Map([...prev, ...page.frames].map((frame) => [frame.sequence, frame])).values(),
+          ));
+        }
+        setGame(detail);
+        setPollError(null);
+      } catch (error) {
+        if (!cancelled) {
+          setPollError(error instanceof Error ? error.message : "Unable to refresh the game.");
+        }
+      } finally {
+        inFlight = false;
       }
-      setGame(detail);
     }, POLL_INTERVAL_MS);
-    return () => window.clearInterval(interval);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
     // Only status (not the whole `game` object) should restart the poll loop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameId, game?.status, liveEnabled]);
@@ -166,6 +187,7 @@ export default function Replay() {
         </Header>
       }
     >
+      {pollError ? <Alert type="error">{pollError}</Alert> : null}
       {isRunning ? (
         <LiveView
           frames={frames}

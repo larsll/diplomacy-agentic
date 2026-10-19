@@ -129,6 +129,72 @@ describe("live replay", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
   }
 
+  it("waits for a slow poll before requesting more frames", async () => {
+    const board = frame(1, SPRING, "BOARD_STATE", BOARD);
+    const diary = frame(2, SPRING, "DIARY_ENTRY", {
+      power: "FRANCE", summary: "A single diary entry",
+    });
+    await render([board]);
+    let resolve!: (page: { frames: Frame[] }) => void;
+    const pending = new Promise<{ frames: Frame[] }>((done) => { resolve = done; });
+    vi.mocked(getFrames).mockReturnValueOnce(pending);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(12000); });
+    expect(getFrames).toHaveBeenCalledTimes(2);
+    await act(async () => { resolve({ frames: [diary] }); });
+    expect(host.textContent?.match(/A single diary entry/g)).toHaveLength(1);
+
+    await poll([]);
+    expect(getFrames).toHaveBeenCalledTimes(3);
+    expect(scoreProps().cumulativeFrames).toEqual([board, diary]);
+  });
+
+  it("merges repeated frame IDs once without discarding distinct diary entries", async () => {
+    const board = frame(1, SPRING, "BOARD_STATE", BOARD);
+    const diary = frame(2, SPRING, "DIARY_ENTRY", {
+      power: "FRANCE", summary: "Repeated diary text",
+    });
+    const nextDiary = frame(3, SPRING, "DIARY_ENTRY", diary.payload);
+    await render([board, diary]);
+    await poll([diary, nextDiary]);
+    await poll([diary, nextDiary]);
+
+    expect(host.textContent?.match(/Repeated diary text/g)).toHaveLength(2);
+    expect(scoreProps().phaseFrames).toEqual([board, diary, nextDiary]);
+    expect(scoreProps().cumulativeFrames).toEqual([board, diary, nextDiary]);
+  });
+
+  it("ignores a pending response after live updates are paused", async () => {
+    const board = frame(1, SPRING, "BOARD_STATE", BOARD);
+    await render([board]);
+    let resolve!: (page: { frames: Frame[] }) => void;
+    const pending = new Promise<{ frames: Frame[] }>((done) => { resolve = done; });
+    vi.mocked(getFrames).mockReturnValueOnce(pending);
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    await click("Pause live updates");
+    await act(async () => {
+      resolve({ frames: [frame(2, FALL, "DIARY_ENTRY", {
+        power: "FRANCE", summary: "Stale diary response",
+      })] });
+    });
+
+    expect(host.textContent).not.toContain("Stale diary response");
+    expect(scoreProps().cumulativeFrames).toEqual([board]);
+  });
+
+  it("shows polling failures and resumes polling after an error", async () => {
+    await render([frame(1, SPRING, "BOARD_STATE", BOARD)]);
+    vi.mocked(getFrames).mockRejectedValueOnce(new Error("Frames request failed"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(host.textContent).toContain("Frames request failed");
+
+    await poll([frame(2, SPRING, "DIARY_ENTRY", {
+      power: "FRANCE", summary: "Diary after recovery",
+    })]);
+    expect(host.textContent).not.toContain("Frames request failed");
+    expect(host.textContent?.match(/Diary after recovery/g)).toHaveLength(1);
+  });
+
   it("puts a full-width map and activity in separate 4 + 8 cards", async () => {
     await render([frame(1, SPRING, "BOARD_STATE", BOARD)]);
     const wrapper = createWrapper(host);
