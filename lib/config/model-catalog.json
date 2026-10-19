@@ -11,6 +11,6 @@
   {"provider": "bedrock-mantle", "modelId": "qwen.qwen3-32b", "displayName": "Qwen3 32B", "inputPricePer1k": 0.0002, "outputPricePer1k": 0.00079, "apiFormat": "chat_completions"},
   {"provider": "bedrock-runtime", "modelId": "zai.glm-4.7-flash", "displayName": "Z.AI GLM-4.7 Flash", "inputPricePer1k": 0.00008, "outputPricePer1k": 0.00048, "apiFormat": "converse_stream", "additionalParams": {"additionalModelRequestFields": {"thinking": {"type": "enabled"}}}},
   {"provider": "bedrock-runtime", "modelId": "minimax.minimax-m2.5", "displayName": "MiniMax M2.5", "inputPricePer1k": 0.00036, "outputPricePer1k": 0.00144, "apiFormat": "converse_stream", "additionalParams": {"additionalModelRequestFields": {"thinking": {"type": "enabled"}}}},
-  {"provider": "bedrock-mantle", "modelId": "mistral.magistral-small-2509", "displayName": "Mistral Magistral Small 2509", "inputPricePer1k": 0.0006, "outputPricePer1k": 0.0018, "apiFormat": "chat_completions"},
+  {"provider": "bedrock-runtime", "modelId": "mistral.devstral-2-123b", "displayName": "Mistral Devstral 2 123B", "inputPricePer1k": 0.00048, "outputPricePer1k": 0.0024},
   {"provider": "bedrock-runtime", "modelId": "global.openai.gpt-5.6-terra", "displayName": "OpenAI GPT-5.6 Terra", "inputPricePer1k": 0.002, "outputPricePer1k": 0.012, "cacheReadPricePer1k": 0.0002, "cacheWritePricePer1k": 0.0025, "apiFormat": "responses", "additionalParams": {"reasoning": {"effort": "medium"}}}
 ]
