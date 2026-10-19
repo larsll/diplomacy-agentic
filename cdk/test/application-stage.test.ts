@@ -212,15 +212,15 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (namespace) =
               Match.objectLike({
                 "Fn::Join": [
                   "",
-                  Match.arrayWith([Match.stringLikeRegexp("inference-profile/eu\\..*")]),
+                  Match.arrayWith([
+                    Match.stringLikeRegexp("bedrock:\\*::foundation-model/anthropic\\..*"),
+                  ]),
                 ],
               }),
               Match.objectLike({
                 "Fn::Join": [
                   "",
-                  Match.arrayWith([
-                    Match.stringLikeRegexp("bedrock:\\*::foundation-model/anthropic\\..*"),
-                  ]),
+                  Match.arrayWith([Match.stringLikeRegexp("inference-profile/eu\\..*")]),
                 ],
               }),
             ]),
