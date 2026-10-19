@@ -286,7 +286,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (namespace) =
       },
       EnvironmentVariables: {
         DIPLOMACY_MEMORY_ID: Match.anyValue(),
-        DIPLOMACY_MODEL_ID: "eu.anthropic.claude-sonnet-5",
+        DIPLOMACY_MODEL_ID: "global.anthropic.claude-sonnet-5",
         DIPLOMACY_ROLE: "FRANCE",
         DIPLOMACY_TOOL_NAMES: "submit_orders,send_messages,end_negotiation,diary_entry",
       },

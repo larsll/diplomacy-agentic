@@ -3,22 +3,22 @@
   "powers": {
     "AUSTRIA": {
       "provider": "bedrock-runtime",
-      "modelId": "eu.anthropic.claude-sonnet-5",
+      "modelId": "global.anthropic.claude-sonnet-5",
       "promptOverride": null
     },
     "ENGLAND": {
       "provider": "bedrock-runtime",
-      "modelId": "eu.anthropic.claude-sonnet-5",
+      "modelId": "global.anthropic.claude-sonnet-5",
       "promptOverride": null
     },
     "FRANCE": {
       "provider": "bedrock-runtime",
-      "modelId": "eu.anthropic.claude-sonnet-5",
+      "modelId": "global.anthropic.claude-sonnet-5",
       "promptOverride": null
     },
     "GERMANY": {
       "provider": "bedrock-runtime",
-      "modelId": "eu.anthropic.claude-sonnet-5",
+      "modelId": "global.anthropic.claude-sonnet-5",
       "promptOverride": null
     },
     "ITALY": {
@@ -28,12 +28,12 @@
     },
     "RUSSIA": {
       "provider": "bedrock-runtime",
-      "modelId": "eu.anthropic.claude-sonnet-5",
+      "modelId": "global.anthropic.claude-sonnet-5",
       "promptOverride": null
     },
     "TURKEY": {
       "provider": "bedrock-runtime",
-      "modelId": "eu.anthropic.claude-sonnet-5",
+      "modelId": "global.anthropic.claude-sonnet-5",
       "promptOverride": null
     }
   },

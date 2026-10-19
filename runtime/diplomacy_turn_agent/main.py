@@ -8,8 +8,10 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import openai
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 from bedrock_agentcore.runtime.context import RequestContext
+from botocore.exceptions import ClientError
 from memory.session import get_memory_session_manager
 from model import api_format, inject_rules, load_model, system_prompt_content
 from protocol import RuntimeRequest, parse_request, response_json
@@ -17,7 +19,7 @@ from strands import Agent, tool
 from strands.agent.conversation_manager.summarizing_conversation_manager import (
     SummarizingConversationManager,
 )
-from strands.types.exceptions import MaxTokensReachedException
+from strands.types.exceptions import MaxTokensReachedException, ModelThrottledException
 
 from engine.map_render import render_static_map
 
@@ -41,6 +43,35 @@ _INLINE_FUNCTION_NAMES = {
     "diary_entry",
     "narrate",
 }
+# Bedrock reports these both as API errors and, mid-stream, as lower-camel EventStreamError codes.
+_UNAVAILABLE_ERROR_CODES = {
+    "serviceunavailableexception",
+    "throttlingexception",
+    "modelnotreadyexception",
+    "internalserverexception",
+}
+
+
+def _is_model_unavailable(error: Exception) -> bool:
+    if isinstance(error, ModelThrottledException):
+        return True
+    if isinstance(error, ClientError):
+        code = str(error.response.get("Error", {}).get("Code", ""))
+        return code.lower() in _UNAVAILABLE_ERROR_CODES
+    return isinstance(
+        error, openai.RateLimitError | openai.InternalServerError | openai.APIConnectionError
+    )
+
+
+def _repeats_unanswered_message(agent_messages: Any, prompt: object) -> bool:
+    if not isinstance(prompt, list) or not prompt or not agent_messages:
+        return False
+    last, incoming = agent_messages[-1], prompt[-1]
+    return bool(
+        last.get("role") == "user"
+        and incoming.get("role") == "user"
+        and last.get("content") == incoming.get("content")
+    )
 
 
 def _tool_input_schema(schema_file: str, tool_name: str) -> dict[str, Any]:
@@ -253,6 +284,9 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
     if tool_result is not None and awaiting_tool_result:
         await agent._append_messages(tool_result)
         prompt = None
+    elif _repeats_unanswered_message(agent.messages, prompt):
+        # A transient model failure left this exact message unanswered; resume, don't duplicate.
+        prompt = None
     first_new_message = len(agent.messages)
     started_at = time.monotonic()
     try:
@@ -278,6 +312,18 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
             text_output="",
             model_invocations=model_invocations,
             stop_reason="max_tokens",
+        )
+    except Exception as error:
+        if not _is_model_unavailable(error):
+            raise
+        logging.getLogger(__name__).warning(
+            "Model unavailable: logicalTurnId=%s error=%r", request.logical_turn_id, error
+        )
+        return response_json(
+            tool_calls=[],
+            text_output="",
+            model_invocations=model_invocations,
+            stop_reason="model_unavailable",
         )
     return response_json(
         tool_calls=_inline_function_calls(agent.messages[first_new_message:]),

@@ -7,11 +7,12 @@ from unittest.mock import AsyncMock, Mock
 
 import main
 import pytest
+from botocore.exceptions import ClientError, EventStreamError
 from protocol import SCHEMA_VERSION, parse_request, response_json
 from strands import Agent
 from strands.models import BedrockModel
 from strands.session.file_session_manager import FileSessionManager
-from strands.types.exceptions import MaxTokensReachedException
+from strands.types.exceptions import MaxTokensReachedException, ModelThrottledException
 
 
 def test_parse_request_accepts_harness_messages() -> None:
@@ -290,7 +291,7 @@ def _turn_payload(**extra: object) -> dict[str, object]:
     ("payload_model", "expected_model"),
     [
         ({"modelId": "global.openai.gpt-5.6-terra"}, "global.openai.gpt-5.6-terra"),
-        ({}, "eu.anthropic.claude-sonnet-5"),
+        ({}, "global.anthropic.claude-sonnet-5"),
     ],
 )
 def test_request_model_selects_the_agent_model(
@@ -319,6 +320,76 @@ def test_request_model_selects_the_agent_model(
 def test_parse_request_rejects_an_empty_model_id() -> None:
     with pytest.raises(ValueError, match="modelId"):
         parse_request(_turn_payload(modelId=""))
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        EventStreamError(
+            {"Error": {"Code": "serviceUnavailableException", "Message": "unavailable"}},
+            "ConverseStream",
+        ),
+        ClientError(
+            {"Error": {"Code": "ServiceUnavailableException", "Message": "unavailable"}},
+            "ConverseStream",
+        ),
+        ClientError({"Error": {"Code": "ModelNotReadyException", "Message": "x"}}, "Converse"),
+        ModelThrottledException("throttled"),
+    ],
+)
+def test_transient_model_errors_are_reported_as_unavailable(error: Exception) -> None:
+    assert main._is_model_unavailable(error)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ClientError({"Error": {"Code": "ValidationException", "Message": "bad"}}, "Converse"),
+        ClientError({"Error": {"Code": "AccessDeniedException", "Message": "no"}}, "Converse"),
+        RuntimeError("bug"),
+    ],
+)
+def test_permanent_errors_are_not_reported_as_unavailable(error: Exception) -> None:
+    assert not main._is_model_unavailable(error)
+
+
+def test_real_strands_unavailable_stream_resumes_without_duplicating_the_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaded = BedrockModel(model_id="test", region_name="eu-central-1")
+    calls = 0
+
+    async def stream(
+        messages: object, *args: object, **kwargs: object
+    ) -> AsyncIterator[dict[str, object]]:
+        nonlocal calls
+        calls += 1
+        yield {"messageStart": {"role": "assistant"}}
+        if calls == 1:
+            raise EventStreamError(
+                {"Error": {"Code": "serviceUnavailableException", "Message": "unavailable"}},
+                "ConverseStream",
+            )
+        yield {"contentBlockStart": {"contentBlockIndex": 0, "start": {}}}
+        yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "Ready."}}}
+        yield {"contentBlockStop": {"contentBlockIndex": 0}}
+        yield {"messageStop": {"stopReason": "end_turn"}}
+
+    monkeypatch.setattr(loaded, "stream", stream)
+    agent = Agent(model=loaded, checkpointing=True, callback_handler=None)
+    monkeypatch.setattr(main, "get_or_create_agent", lambda *_: agent)
+    request = parse_request(
+        _turn_payload(messages=[{"role": "user", "content": [{"text": "Negotiate."}]}])
+    )
+
+    first = json.loads(asyncio.run(main._run_turn(request, "session")))
+    second = json.loads(asyncio.run(main._run_turn(request, "session")))
+
+    assert first["stopReason"] == "model_unavailable"
+    assert "stopReason" not in second
+    assert second["textOutput"] == "Ready."
+    assert calls == 2
+    assert [message["role"] for message in agent.messages] == ["user", "assistant"]
 
 
 def test_session_agent_is_bound_to_its_first_model(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -366,7 +437,6 @@ def test_truncation_returns_usage_but_never_partial_tool_calls(
             }
             raise MaxTokensReachedException("maximum token limit")
 
-    monkeypatch.setenv("DIPLOMACY_MODEL_ID", "eu.anthropic.claude-sonnet-5")
     monkeypatch.setattr(main, "get_or_create_agent", lambda *_: TruncatedAgent())
     request = parse_request(
         {
@@ -390,7 +460,6 @@ def test_truncation_returns_usage_but_never_partial_tool_calls(
 def test_real_strands_stream_preserves_truncated_usage_and_can_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("DIPLOMACY_MODEL_ID", "eu.anthropic.claude-sonnet-5")
     loaded = BedrockModel(model_id="test", region_name="eu-central-1")
     calls = 0
 

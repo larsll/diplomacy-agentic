@@ -19,7 +19,7 @@ def test_converse_usage_reports_cache_tokens_as_subset_of_input() -> None:
             }
         ),
         time.monotonic(),
-        "eu.anthropic.claude-sonnet-5",
+        "global.anthropic.claude-sonnet-5",
     )
 
     assert usage is not None
@@ -27,7 +27,7 @@ def test_converse_usage_reports_cache_tokens_as_subset_of_input() -> None:
     assert usage["cacheReadInputTokens"] == 9000
     assert usage["cacheWriteInputTokens"] == 365
     assert usage["latencyMs"] == 42
-    assert usage["modelId"] == "eu.anthropic.claude-sonnet-5"
+    assert usage["modelId"] == "global.anthropic.claude-sonnet-5"
 
 
 @pytest.mark.parametrize(

@@ -123,7 +123,7 @@ def test_converse_requires_bedrock_runtime(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_catalogued_max_tokens_reaches_converse_request() -> None:
-    request = _converse_request("eu.anthropic.claude-sonnet-5")
+    request = _converse_request("global.anthropic.claude-sonnet-5")
 
     assert request["inferenceConfig"]["maxTokens"] == 8192
 
@@ -149,7 +149,7 @@ def _converse_request(model_id: str) -> dict:
 
 
 def test_bedrock_claude_models_inject_prompt_cache_points() -> None:
-    request = _converse_request("eu.anthropic.claude-sonnet-5")
+    request = _converse_request("global.anthropic.claude-sonnet-5")
 
     assert {"cachePoint": {"type": "default"}} in request["system"]
     assert {"cachePoint": {"type": "default"}} in request["toolConfig"]["tools"]
@@ -202,7 +202,7 @@ def test_bedrock_nova_caches_only_the_system_prompt() -> None:
 
 @pytest.mark.parametrize(
     "model_id",
-    ["eu.anthropic.claude-sonnet-5", "qwen.qwen3-32b", "global.openai.gpt-5.6-terra"],
+    ["global.anthropic.claude-sonnet-5", "qwen.qwen3-32b", "global.openai.gpt-5.6-terra"],
 )
 def test_system_prompt_content_is_plain_text_outside_nova_converse(model_id: str) -> None:
     assert model.system_prompt_content("prompt", model_id) == "prompt"
