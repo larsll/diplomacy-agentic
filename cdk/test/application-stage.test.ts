@@ -110,6 +110,27 @@ describe.each(["dev", "demo"] as const)("%s game creation infrastructure", (name
     apiTemplate.resourceCountIs("AWS::Cognito::UserPool", 1);
     apiTemplate.resourceCountIs("AWS::ApiGateway::RestApi", 1);
   });
+
+  test("gives every status-reconciling handler the frames table for finalize_game", () => {
+    const app = new App();
+    const stage = new AiDiplomacyStage(app, namespace, {
+      env: { account: "111111111111", region: "eu-central-1" },
+      namespace,
+      bundlePythonDependencies: false,
+      gameConfigPath: TEST_GAME_CONFIG_PATH,
+    });
+
+    const apiTemplate = Template.fromStack(stage.applicationStacks[4]);
+
+    for (const handler of ["api.list_games.lambda_handler", "api.get_game.lambda_handler"]) {
+      apiTemplate.hasResourceProperties("AWS::Lambda::Function", {
+        Handler: handler,
+        Environment: {
+          Variables: Match.objectLike({ FRAMES_TABLE_NAME: Match.anyValue() }),
+        },
+      });
+    }
+  });
 });
 
 describe.each(["dev", "demo"] as const)("%s web hosting infrastructure", (namespace) => {
