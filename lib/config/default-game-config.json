@@ -5,7 +5,7 @@
     "ENGLAND": {"provider": "bedrock", "modelId": "google.gemma-4-26b-a4b", "promptOverride": null},
     "RUSSIA": {"provider": "bedrock", "modelId": "qwen.qwen3-32b", "promptOverride": null},
     "GERMANY": {"provider": "bedrock", "modelId": "eu.amazon.nova-pro-v1:0", "promptOverride": null},
-    "ITALY": {"provider": "bedrock", "modelId": "minimax.minimax-m2.5", "promptOverride": null},
+    "ITALY": {"provider": "bedrock", "modelId": "global.xai.grok-4.7", "promptOverride": null},
     "FRANCE": {"provider": "bedrock", "modelId": "google.gemma-4-31b", "promptOverride": null},
     "TURKEY": {"provider": "bedrock", "modelId": "openai.gpt-oss-120b", "promptOverride": null}
   },
