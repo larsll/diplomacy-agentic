@@ -90,8 +90,10 @@ export class ApiStack extends StageStack {
 
     const listGames = pythonFunction("ListGames", "api.list_games.lambda_handler");
     listGames.addEnvironment("GAMES_TABLE_NAME", props.gamesTable.tableName);
+    listGames.addEnvironment("FRAMES_TABLE_NAME", props.framesTable.tableName);
     listGames.addEnvironment("STATE_MACHINE_ARN", props.gameStateMachine.stateMachineArn);
     props.gamesTable.grantReadWriteData(listGames);
+    props.framesTable.grantReadData(listGames);
     props.gameStateMachine.grantRead(listGames);
 
     const getGame = pythonFunction("GetGame", "api.get_game.lambda_handler");
