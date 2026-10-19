@@ -22,7 +22,7 @@
       "promptOverride": null
     },
     "ITALY": {
-      "provider": "bedrock-mantle",
+      "provider": "bedrock-runtime",
       "modelId": "nvidia.nemotron-super-3-120b",
       "promptOverride": null
     },

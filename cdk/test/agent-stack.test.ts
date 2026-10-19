@@ -102,9 +102,7 @@ describe("agent stack catalog-wide model access", () => {
         entry.provider === "bedrock-runtime" &&
         ((entry as { apiFormat?: string }).apiFormat ?? "converse_stream") === "converse_stream",
     );
-    const mantleDefaults = catalog.filter((entry) =>
-      ["openai.gpt-oss-120b", "nvidia.nemotron-super-3-120b"].includes(entry.modelId),
-    );
+    const mantleDefaults = catalog.filter((entry) => entry.modelId === "openai.gpt-oss-120b");
     const tempCatalogPath = join(tmpdir(), `test-catalog-converse-${Date.now()}.json`);
     writeFileSync(tempCatalogPath, JSON.stringify([...converseOnly, ...mantleDefaults]));
     try {
