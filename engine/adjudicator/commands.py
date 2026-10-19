@@ -47,6 +47,8 @@ def _build_command(
 
     if order_type == "HOLD":
         return HoldCommand(player, unit)
+    if order.get("destination") is None:
+        raise IllegalOrderError(_missing_destination_message(order_type, order))
     if order_type == "MOVE":
         destination = order["destination"]
         if unit.unit_type == UnitTypes.FLEET:
@@ -61,6 +63,24 @@ def _build_command(
         _check_support_reachable(game_map, unit, supported_unit, order["destination"])
         return SupportCommand(player, unit, supported_unit, order["destination"])
     return ConvoyTransportCommand(player, unit, supported_unit, order["destination"])
+
+
+def _missing_destination_message(order_type: str, order: Mapping[str, Any]) -> str:
+    prefix = (
+        f"Your {order_type} order for the unit at '{order['location']}' is missing 'destination'."
+    )
+    source = order.get("source")
+    if order_type == "SUPPORT":
+        return (
+            f"{prefix} To support a move, set 'destination' to the territory the unit at "
+            f"'{source}' is moving into; to support it holding, set 'destination' to '{source}'."
+        )
+    if order_type == "CONVOY_TRANSPORT":
+        return (
+            f"{prefix} Set 'destination' to the territory the convoyed army at '{source}' is "
+            "moving into."
+        )
+    return f"{prefix} Set 'destination' to the territory the unit should move into."
 
 
 def _find_own_unit(player: Player, power: str, location: str) -> Unit:
