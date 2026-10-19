@@ -154,10 +154,17 @@ def _validate_send_messages(power: str, message_input: Any, remaining_budget: in
     if not isinstance(message_input, Mapping) or not isinstance(
         message_input.get("messages"), list
     ):
-        return "send_messages input must be an object with a 'messages' array."
+        return (
+            "send_messages input must be an object with a 'messages' array, e.g. "
+            '{"messages": [{"to": "<POWER or PUBLIC>", "body": "<text>"}]}. '
+            "If you have nothing to say this round, call end_negotiation instead."
+        )
     messages = message_input["messages"]
     if not messages:
-        return "send_messages 'messages' array must not be empty."
+        return (
+            "send_messages 'messages' array must not be empty. If you have nothing to say "
+            "this round, call end_negotiation instead."
+        )
     if len(messages) > remaining_budget:
         return (
             f"You sent {len(messages)} message(s) but only {remaining_budget} remain this "

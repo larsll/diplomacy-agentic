@@ -832,6 +832,40 @@ def test_validate_adjustment_orders_reports_a_missing_or_invalid_unit_type() -> 
         validate_adjustment_orders(state, "GERMANY", [{"type": "BUILD", "location": "Berlin"}])
 
 
+def test_validate_adjustment_orders_names_the_coast_for_a_fleet_built_on_land() -> None:
+    # Game bb70db6d: gemma-4-26b built FLEET at bare 'London'/'Edinburgh' on every retry.
+    state = _state_requiring_one_german_build()
+
+    with pytest.raises(IllegalOrderError, match="location='Berlin Coast'"):
+        validate_adjustment_orders(
+            state, "GERMANY", [{"type": "BUILD", "unitType": "FLEET", "location": "Berlin"}]
+        )
+    [result] = validate_adjustment_orders_partial(
+        state, "GERMANY", [{"type": "BUILD", "unitType": "FLEET", "location": "Berlin"}]
+    )
+    assert "location='Berlin Coast'" in result["error"]
+    validate_adjustment_orders(
+        state, "GERMANY", [{"type": "BUILD", "unitType": "FLEET", "location": "Berlin Coast"}]
+    )
+
+
+def test_validate_adjustment_orders_rejects_a_fleet_at_a_landlocked_center() -> None:
+    base = _state_requiring_one_german_build()
+    state = {
+        **base,
+        "units": [
+            unit
+            for unit in base["units"]
+            if not (unit["power"] == "GERMANY" and unit["location"] == "Munich")
+        ],
+    }
+
+    with pytest.raises(IllegalOrderError, match="'Munich' is landlocked"):
+        validate_adjustment_orders(
+            state, "GERMANY", [{"type": "BUILD", "unitType": "FLEET", "location": "Munich"}]
+        )
+
+
 def test_validate_adjustment_orders_rejects_a_build_when_none_are_permitted() -> None:
     state = _state_requiring_one_german_build()
 
@@ -957,6 +991,34 @@ def test_validate_orders_partial_reports_missing_type_clearly() -> None:
     assert results[1]["order"] == {"location": "Liverpool", "destination": "Paris"}
 
 
+def test_validate_orders_explains_a_support_missing_its_destination() -> None:
+    # Game bb70db6d: qwen3-32b omitted 'destination' on a SUPPORT on every retry, and the
+    # generic message ("targeting 'Warsaw'") never told it the field was missing.
+    state = initialize_standard_game()
+    order = {"type": "SUPPORT", "location": "Moscow", "source": "Warsaw"}
+
+    with pytest.raises(IllegalOrderError) as excinfo:
+        validate_orders(
+            state,
+            "RUSSIA",
+            [{"type": "MOVE", "location": "Warsaw", "destination": "Galicia"}, order],
+        )
+    message = str(excinfo.value)
+    assert "missing 'destination'" in message
+    assert "set 'destination' to 'Warsaw'" in message
+
+    [result] = validate_orders_partial(state, "RUSSIA", [order])
+    assert result["error"] == message
+
+
+@pytest.mark.parametrize("order_type", ["MOVE", "CONVOY_MOVE"])
+def test_validate_orders_explains_a_move_missing_its_destination(order_type: str) -> None:
+    state = initialize_standard_game()
+
+    with pytest.raises(IllegalOrderError, match="missing 'destination'"):
+        validate_orders(state, "ENGLAND", [{"type": order_type, "location": "Liverpool"}])
+
+
 def test_validate_orders_partial_drops_duplicate_units_keep_first() -> None:
     state = initialize_standard_game()
 
@@ -1053,7 +1115,7 @@ def test_validate_adjustment_orders_partial_rejects_duplicate_build_location() -
         "GERMANY",
         [
             {"type": "BUILD", "unitType": "ARMY", "location": "Berlin"},
-            {"type": "BUILD", "unitType": "FLEET", "location": "Berlin"},
+            {"type": "BUILD", "unitType": "FLEET", "location": "Berlin Coast"},
         ],
     )
 
@@ -1099,8 +1161,8 @@ def test_validate_adjustment_orders_partial_rejects_duplicate_disband_unit() -> 
 def test_validate_adjustment_orders_partial_illegal_build_does_not_block_a_later_legal_one() -> (
     None
 ):
-    # An illegal FLEET build at landlocked Berlin must not reserve "Berlin" before pydip's
-    # command constructor rejects it, or a later legal ARMY build there would be wrongly
+    # An illegal FLEET build on Berlin's land face must not reserve "Berlin" before it is
+    # rejected, or a later legal ARMY build there would be wrongly
     # flagged as a duplicate too.
     state = _state_requiring_two_german_builds()
 

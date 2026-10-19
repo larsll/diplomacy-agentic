@@ -4,7 +4,7 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from orchestration.negotiation_writer import lambda_handler
+from orchestration.negotiation_writer import evaluate_negotiation_turn, lambda_handler
 
 
 def _create_table(dynamodb: Any, name: str) -> Any:
@@ -161,6 +161,24 @@ def test_negotiation_writer_treats_end_negotiation_as_readiness(monkeypatch: Any
     assert len(items) == 1
     assert items[0]["type"] == "NEGOTIATION_READY"
     assert items[0]["payload"] == {"power": "FRANCE", "via": "end_negotiation"}
+
+
+def test_empty_send_messages_input_error_points_to_end_negotiation() -> None:
+    # Game bb70db6d: qwen3-32b sent send_messages with input {} on every retry.
+    result = evaluate_negotiation_turn(
+        "RUSSIA",
+        "1902-FALL-MOVEMENT",
+        2,
+        "2026-10-19T13:48:25Z",
+        [{"id": "tool-1", "name": "send_messages", "input": {}}],
+        8,
+    )
+
+    assert not result.all_valid
+    [tool_result] = result.tool_results
+    assert tool_result.status == "error"
+    assert '{"messages": [{"to":' in tool_result.text
+    assert "call end_negotiation instead" in tool_result.text
 
 
 @mock_aws

@@ -93,6 +93,7 @@ def validate_adjustment_orders(
                         f"Your BUILD order for {power} at '{location}' has an invalid "
                         f"'unitType' ({unit_type!r}); it must be exactly 'ARMY' or 'FLEET'."
                     )
+                _check_fleet_build_face(updated_ownership, location, unit_type)
                 unit = Unit(_UNIT_TO_PYDIP[unit_type], location)
                 AdjustmentCreateCommand(updated_ownership, player, unit)
             elif order["type"] == "DISBAND":
@@ -171,6 +172,7 @@ def validate_adjustment_orders_partial(
                         f"Your BUILD order for {power} at '{location}' has an invalid "
                         f"'unitType' ({unit_type!r}); it must be exactly 'ARMY' or 'FLEET'."
                     )
+                _check_fleet_build_face(updated_ownership, location, unit_type)
                 supply_center = _supply_center_name(updated_ownership, location)
                 if supply_center in built_locations:
                     raise IllegalOrderError(
@@ -230,6 +232,22 @@ def _check_build_location(
         raise IllegalOrderError(
             f"{power} already has a unit at '{location}'; cannot build there while occupied."
         )
+
+
+def _check_fleet_build_face(ownership_map: OwnershipMap, location: str, unit_type: str) -> None:
+    """Explain that a FLEET build must name the coast, not the bare (land) territory."""
+    territory = ownership_map.supply_map.game_map.name_map[location]
+    if unit_type != "FLEET" or not isinstance(territory, LandTerritory):
+        return
+    if not territory.coasts:
+        raise IllegalOrderError(
+            f"'{location}' is landlocked, so a FLEET cannot be built there; build an ARMY."
+        )
+    coasts = " or ".join(f"'{coast.name}'" for coast in territory.coasts)
+    raise IllegalOrderError(
+        f"A FLEET must be built on a coast, not on the land territory '{location}'. "
+        f"Resubmit the BUILD with location={coasts}, or build an ARMY at '{location}'."
+    )
 
 
 def adjudicate_adjustments(
