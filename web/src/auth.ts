@@ -132,3 +132,16 @@ export function signOut(): void {
   const params = new URLSearchParams({ client_id: clientId, logout_uri: redirectUri });
   window.location.assign(`https://${domain}/logout?${params.toString()}`);
 }
+
+/**
+ * Redirect to the Cognito Hosted UI sign-in screen, discarding the local session.
+ * Used when the API reports the session as no longer valid (a 401), which happens when a
+ * user is logged out elsewhere, on another tab, or their session is revoked server-side —
+ * cases the locally cached token may not yet reflect.
+ */
+export async function redirectToLogin(): Promise<void> {
+  if (isAuthDisabled()) return;
+  sessionStorage.removeItem(SESSION_KEY);
+  sessionStorage.removeItem(VERIFIER_KEY);
+  await redirectToHostedUi();
+}
