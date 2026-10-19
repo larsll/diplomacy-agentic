@@ -17,7 +17,7 @@ import Textarea from "@cloudscape-design/components/textarea";
 import { useNavigate } from "react-router-dom";
 
 import type { GameConfig, ModelCatalogEntry, PowerSelection } from "../api";
-import { createGame, getConfig } from "../api";
+import { createGame, getConfig, modelLabel } from "../api";
 
 const POWERS = ["AUSTRIA", "ENGLAND", "FRANCE", "GERMANY", "ITALY", "RUSSIA", "TURKEY"] as const;
 
@@ -52,14 +52,14 @@ export default function NewGame() {
   }, []);
 
   const modelDisplayName = useMemo(() => {
-    const catalog = new Map(modelCatalog.map((entry) => [entry.modelId, entry.displayName]));
+    const catalog = new Map(modelCatalog.map((entry) => [entry.modelId, modelLabel(entry)]));
     return (modelId: string) => catalog.get(modelId) ?? modelId;
   }, [modelCatalog]);
   const modelOptions = useMemo(
     () =>
       modelCatalog.map((entry) => ({
         value: entry.modelId,
-        label: entry.displayName,
+        label: modelLabel(entry),
         description: entry.modelId,
       })),
     [modelCatalog],
@@ -152,6 +152,7 @@ export default function NewGame() {
                       }))
                     }
                     ariaLabel={`Model for ${item.power}`}
+                    expandToViewport
                   />
                 ),
               },

@@ -38,6 +38,15 @@ export interface ModelCatalogEntry {
   cacheWritePricePer1k?: number;
 }
 
+const PROVIDER_LABELS: Record<string, string> = {
+  "bedrock-runtime": "Bedrock Runtime",
+  "bedrock-mantle": "Bedrock Mantle",
+};
+
+export function modelLabel(entry: Pick<ModelCatalogEntry, "displayName" | "provider">): string {
+  return `${entry.displayName} - ${PROVIDER_LABELS[entry.provider] ?? entry.provider}`;
+}
+
 export interface GameStats {
   frameCount: number;
   turnCount: number;
