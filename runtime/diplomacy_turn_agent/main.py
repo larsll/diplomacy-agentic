@@ -1,8 +1,10 @@
 """Session-backed AgentCore Runtime entrypoint for Diplomacy turns."""
 
+import asyncio
 import json
 import logging
 import os
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -19,7 +21,11 @@ from strands import Agent, tool
 from strands.agent.conversation_manager.summarizing_conversation_manager import (
     SummarizingConversationManager,
 )
-from strands.types.exceptions import MaxTokensReachedException, ModelThrottledException
+from strands.types.exceptions import (
+    ConcurrencyException,
+    MaxTokensReachedException,
+    ModelThrottledException,
+)
 
 from engine.map_render import render_static_map
 
@@ -50,10 +56,13 @@ _UNAVAILABLE_ERROR_CODES = {
     "modelnotreadyexception",
     "internalserverexception",
 }
+# Finish before the caller's own timeout so a stalled stream never outlives the request.
+_DEADLINE_MARGIN_SECONDS = 5
 
 
 def _is_model_unavailable(error: Exception) -> bool:
-    if isinstance(error, ModelThrottledException):
+    # ConcurrencyException: an abandoned call is still holding this session's agent.
+    if isinstance(error, ModelThrottledException | ConcurrencyException):
         return True
     if isinstance(error, ClientError):
         code = str(error.response.get("Error", {}).get("Code", ""))
@@ -289,8 +298,16 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
         prompt = None
     first_new_message = len(agent.messages)
     started_at = time.monotonic()
+    cancel = threading.Event()
+    deadline = (
+        asyncio.get_running_loop().call_later(
+            max(request.timeout_seconds - _DEADLINE_MARGIN_SECONDS, 1), cancel.set
+        )
+        if request.timeout_seconds
+        else None
+    )
     try:
-        async for item in agent.stream_async(prompt):
+        async for item in agent.stream_async(prompt, cancel_signal=cancel):
             event = item.get("event") if isinstance(item, dict) else None
             if not isinstance(event, dict):
                 continue
@@ -319,16 +336,30 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
         logging.getLogger(__name__).warning(
             "Model unavailable: logicalTurnId=%s error=%r", request.logical_turn_id, error
         )
-        return response_json(
-            tool_calls=[],
-            text_output="",
-            model_invocations=model_invocations,
-            stop_reason="model_unavailable",
+        return _model_unavailable_response(model_invocations)
+    finally:
+        if deadline is not None:
+            deadline.cancel()
+    if cancel.is_set():
+        logging.getLogger(__name__).warning(
+            "Model call cancelled at deadline: logicalTurnId=%s timeoutSeconds=%s",
+            request.logical_turn_id,
+            request.timeout_seconds,
         )
+        return _model_unavailable_response(model_invocations)
     return response_json(
         tool_calls=_inline_function_calls(agent.messages[first_new_message:]),
         text_output="".join(text_output),
         model_invocations=model_invocations,
+    )
+
+
+def _model_unavailable_response(model_invocations: list[dict[str, Any]]) -> str:
+    return response_json(
+        tool_calls=[],
+        text_output="",
+        model_invocations=model_invocations,
+        stop_reason="model_unavailable",
     )
 
 

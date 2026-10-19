@@ -71,6 +71,7 @@ def test_invokes_runtime_with_harness_messages(monkeypatch: pytest.MonkeyPatch) 
         "role": "FRANCE",
         "stage": "ORDERS",
         "actorId": "GAME-game-123-POWER-FRANCE-XXXXXXX",
+        "timeoutSeconds": 90,
         "modelId": "eu.anthropic.claude-sonnet-5",
     }
 

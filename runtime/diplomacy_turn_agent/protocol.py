@@ -15,6 +15,7 @@ class RuntimeRequest:
     stage: str
     actor_id: str
     model_id: str | None = None
+    timeout_seconds: int | None = None
 
 
 def parse_request(payload: object) -> RuntimeRequest:
@@ -36,6 +37,13 @@ def parse_request(payload: object) -> RuntimeRequest:
     model_id = payload.get("modelId")
     if model_id is not None and (not isinstance(model_id, str) or not model_id):
         raise ValueError("Runtime request modelId must be a non-empty string")
+    timeout_seconds = payload.get("timeoutSeconds")
+    if timeout_seconds is not None and (
+        not isinstance(timeout_seconds, int)
+        or isinstance(timeout_seconds, bool)
+        or timeout_seconds < 1
+    ):
+        raise ValueError("Runtime request timeoutSeconds must be a positive integer")
     return RuntimeRequest(
         logical_turn_id=payload["logicalTurnId"],
         prompt=prompt,
@@ -43,6 +51,7 @@ def parse_request(payload: object) -> RuntimeRequest:
         stage=payload["stage"],
         actor_id=payload["actorId"],
         model_id=model_id,
+        timeout_seconds=timeout_seconds,
     )
 
 

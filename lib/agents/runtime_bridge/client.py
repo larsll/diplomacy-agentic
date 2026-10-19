@@ -69,6 +69,7 @@ def invoke_runtime_once(
         "role": power,
         "stage": stage,
         "actorId": _runtime_actor_id(game_id, power),
+        "timeoutSeconds": timeout_s,
         **({"modelId": model_id} if model_id else {}),
     }
     try:

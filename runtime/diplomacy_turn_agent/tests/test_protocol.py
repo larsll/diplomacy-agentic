@@ -1,6 +1,7 @@
 import asyncio
 import json
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Iterator
 from copy import deepcopy
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
@@ -12,7 +13,11 @@ from protocol import SCHEMA_VERSION, parse_request, response_json
 from strands import Agent
 from strands.models import BedrockModel
 from strands.session.file_session_manager import FileSessionManager
-from strands.types.exceptions import MaxTokensReachedException, ModelThrottledException
+from strands.types.exceptions import (
+    ConcurrencyException,
+    MaxTokensReachedException,
+    ModelThrottledException,
+)
 
 
 def test_parse_request_accepts_harness_messages() -> None:
@@ -197,7 +202,7 @@ def test_tool_result_continues_the_existing_agent_session(
             self.appended.append(message)
             self.messages.append(message)
 
-        async def stream_async(self, prompt: object):
+        async def stream_async(self, prompt: object, **_: object):
             assert prompt is None
             self.messages.append(
                 {
@@ -300,7 +305,7 @@ def test_request_model_selects_the_agent_model(
     selected: list[str] = []
     agent = Mock(messages=[], _append_messages=AsyncMock())
 
-    async def no_events(_prompt: object) -> AsyncIterator[dict[str, object]]:
+    async def no_events(_prompt: object, **_: object) -> AsyncIterator[dict[str, object]]:
         return
         yield
 
@@ -392,6 +397,62 @@ def test_real_strands_unavailable_stream_resumes_without_duplicating_the_prompt(
     assert [message["role"] for message in agent.messages] == ["user", "assistant"]
 
 
+def test_stalled_model_stream_is_cancelled_at_the_caller_deadline_and_session_recovers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaded = BedrockModel(model_id="test", region_name="eu-central-1")
+    calls = 0
+
+    def stalled_stream() -> Iterator[dict[str, object]]:
+        yield {"messageStart": {"role": "assistant"}}
+        time.sleep(3)
+
+    def answered_stream() -> Iterator[dict[str, object]]:
+        yield {"messageStart": {"role": "assistant"}}
+        yield {"contentBlockStart": {"contentBlockIndex": 0, "start": {}}}
+        yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "Ready."}}}
+        yield {"contentBlockStop": {"contentBlockIndex": 0}}
+        yield {"messageStop": {"stopReason": "end_turn"}}
+
+    def converse_stream(**_: object) -> dict[str, object]:
+        nonlocal calls
+        calls += 1
+        return {"stream": stalled_stream() if calls == 1 else answered_stream()}
+
+    monkeypatch.setattr(loaded.client, "converse_stream", converse_stream)
+    monkeypatch.setattr(main, "_DEADLINE_MARGIN_SECONDS", 0)
+    agent = Agent(model=loaded, checkpointing=True, callback_handler=None, retry_strategy=None)
+    monkeypatch.setattr(main, "get_or_create_agent", lambda *_: agent)
+    request = parse_request(
+        _turn_payload(
+            messages=[{"role": "user", "content": [{"text": "Negotiate."}]}], timeoutSeconds=1
+        )
+    )
+
+    started = time.monotonic()
+    first = json.loads(asyncio.run(main._run_turn(request, "session")))
+    second = json.loads(asyncio.run(main._run_turn(request, "session")))
+
+    assert first["stopReason"] == "model_unavailable"
+    assert time.monotonic() - started < 6
+    assert "stopReason" not in second
+    assert second["textOutput"] == "Ready."
+
+
+def test_busy_session_agent_is_reported_as_unavailable() -> None:
+    assert main._is_model_unavailable(ConcurrencyException("busy"))
+
+
+@pytest.mark.parametrize("value", [0, -5, True, "90", 1.5])
+def test_parse_request_rejects_invalid_timeout_seconds(value: object) -> None:
+    with pytest.raises(ValueError, match="timeoutSeconds"):
+        parse_request(_turn_payload(timeoutSeconds=value))
+
+
+def test_parse_request_accepts_timeout_seconds() -> None:
+    assert parse_request(_turn_payload(timeoutSeconds=90)).timeout_seconds == 90
+
+
 def test_session_agent_is_bound_to_its_first_model(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(main, "load_model", lambda model_id: Mock(name=model_id))
     monkeypatch.setattr(main, "get_memory_session_manager", lambda *_: None)
@@ -413,7 +474,7 @@ def test_truncation_returns_usage_but_never_partial_tool_calls(
     class TruncatedAgent:
         messages: list = []
 
-        async def stream_async(self, prompt: object):
+        async def stream_async(self, prompt: object, **_: object):
             self.messages.append(
                 {
                     "role": "assistant",
@@ -622,7 +683,7 @@ def test_unrelated_runtime_exception_is_not_masked(monkeypatch: pytest.MonkeyPat
     class BrokenAgent:
         messages: list = []
 
-        async def stream_async(self, prompt: object):
+        async def stream_async(self, prompt: object, **_: object):
             raise RuntimeError("Unexpected failure")
             yield
 
