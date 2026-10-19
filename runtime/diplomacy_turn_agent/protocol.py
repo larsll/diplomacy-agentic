@@ -14,6 +14,7 @@ class RuntimeRequest:
     role: str
     stage: str
     actor_id: str
+    model_id: str | None = None
 
 
 def parse_request(payload: object) -> RuntimeRequest:
@@ -32,12 +33,16 @@ def parse_request(payload: object) -> RuntimeRequest:
         prompt = payload.get("prompt")
         if not isinstance(prompt, str) or not prompt:
             raise ValueError("Runtime request prompt must be a non-empty string")
+    model_id = payload.get("modelId")
+    if model_id is not None and (not isinstance(model_id, str) or not model_id):
+        raise ValueError("Runtime request modelId must be a non-empty string")
     return RuntimeRequest(
         logical_turn_id=payload["logicalTurnId"],
         prompt=prompt,
         role=payload["role"],
         stage=payload["stage"],
         actor_id=payload["actorId"],
+        model_id=model_id,
     )
 
 

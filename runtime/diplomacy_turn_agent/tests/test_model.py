@@ -1,72 +1,141 @@
+import asyncio
 import json
+from typing import Any
 
 import model
 import pytest
+from strands.models import OpenAIResponsesModel
+
+
+@pytest.fixture(autouse=True)
+def region(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AWS_REGION", "eu-central-1")
+
+
+def _with_catalog(monkeypatch: pytest.MonkeyPatch, *entries: dict[str, Any]) -> None:
+    monkeypatch.setattr(model, "_catalog", lambda: {entry["modelId"]: entry for entry in entries})
 
 
 @pytest.mark.parametrize(
-    ("api_format", "model_type"),
+    ("provider", "api_format", "model_type"),
     [
-        ("converse_stream", "BedrockModel"),
-        ("chat_completions", "OpenAIModel"),
-        ("responses", "OpenAIResponsesModel"),
+        ("bedrock-runtime", "converse_stream", "BedrockModel"),
+        ("bedrock-mantle", "chat_completions", "OpenAIModel"),
+        ("bedrock-mantle", "responses", "OpenAIResponsesModel"),
+        ("bedrock-runtime", "chat_completions", "OpenAIModel"),
+        ("bedrock-runtime", "responses", "OpenAIResponsesModel"),
     ],
 )
 def test_load_model_selects_the_catalogued_api_adapter(
     monkeypatch: pytest.MonkeyPatch,
+    provider: str,
     api_format: str,
     model_type: str,
 ) -> None:
-    monkeypatch.setenv("DIPLOMACY_MODEL_ID", "example.model")
-    monkeypatch.setenv("DIPLOMACY_MODEL_API_FORMAT", api_format)
-    monkeypatch.setenv("DIPLOMACY_MODEL_ADDITIONAL_PARAMS", json.dumps({"key": "value"}))
-    monkeypatch.setenv("AWS_REGION", "eu-central-1")
+    _with_catalog(
+        monkeypatch,
+        {
+            "provider": provider,
+            "modelId": "example.model",
+            "apiFormat": api_format,
+            "additionalParams": {"key": "value"},
+        },
+    )
 
-    loaded = model.load_model()
+    loaded = model.load_model("example.model")
 
     assert type(loaded).__name__ == model_type
 
 
+def test_mantle_models_route_to_the_mantle_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("aws_bedrock_token_generator.provide_token", lambda **_: "token")
+
+    loaded = model.load_model("openai.gpt-oss-120b")
+
+    assert loaded._resolve_client_args()["base_url"] == (
+        "https://bedrock-mantle.eu-central-1.api.aws/v1"
+    )
+
+
+def test_cross_region_openai_models_route_to_bedrock_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    minted: list[str] = []
+
+    def provide_token(*, region: str) -> str:
+        minted.append(region)
+        return f"token-{len(minted)}"
+
+    monkeypatch.setattr(model, "provide_token", provide_token)
+
+    loaded = model.load_model("global.openai.gpt-5.6-terra")
+    client_args = loaded._resolve_client_args()
+
+    assert isinstance(loaded, OpenAIResponsesModel)
+    assert loaded.config["params"] == {"reasoning": {"effort": "medium"}}
+    assert client_args["base_url"] == "https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1"
+    assert asyncio.run(client_args["api_key"]()) == "token-1"
+    assert asyncio.run(client_args["api_key"]()) == "token-2"
+    assert minted == ["eu-central-1", "eu-central-1"]
+
+
+def test_bedrock_runtime_openai_endpoint_requires_a_region(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("AWS_REGION")
+    monkeypatch.delenv("AWS_DEFAULT_REGION", raising=False)
+
+    with pytest.raises(ValueError, match="AWS_REGION"):
+        model.load_model("global.openai.gpt-5.6-terra")
+
+
+def test_load_model_rejects_uncatalogued_models() -> None:
+    with pytest.raises(ValueError, match="not in the model catalog"):
+        model.load_model("example.missing")
+
+
+def test_rules_injection_follows_the_catalog_opt_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    _with_catalog(
+        monkeypatch,
+        {"provider": "bedrock-runtime", "modelId": "default.model"},
+        {"provider": "bedrock-runtime", "modelId": "opt-out.model", "injectRules": False},
+    )
+
+    assert model.inject_rules("default.model") is True
+    assert model.inject_rules("opt-out.model") is False
+
+
 def test_load_model_rejects_unknown_api_format(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DIPLOMACY_MODEL_ID", "example.model")
-    monkeypatch.setenv("DIPLOMACY_MODEL_API_FORMAT", "unknown")
+    _with_catalog(
+        monkeypatch,
+        {"provider": "bedrock-mantle", "modelId": "example.model", "apiFormat": "unknown"},
+    )
 
-    with pytest.raises(ValueError, match="unsupported DIPLOMACY_MODEL_API_FORMAT"):
-        model.load_model()
+    with pytest.raises(ValueError, match="unsupported apiFormat"):
+        model.load_model("example.model")
 
 
-def test_catalogued_max_tokens_reaches_converse_request(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DIPLOMACY_MODEL_MAX_TOKENS", "8192")
+def test_converse_requires_bedrock_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    _with_catalog(monkeypatch, {"provider": "bedrock-mantle", "modelId": "example.model"})
 
-    request = _converse_request(monkeypatch, "eu.anthropic.claude-sonnet-5")
+    with pytest.raises(ValueError, match="converse_stream requires bedrock-runtime"):
+        model.load_model("example.model")
+
+
+def test_catalogued_max_tokens_reaches_converse_request() -> None:
+    request = _converse_request("eu.anthropic.claude-sonnet-5")
 
     assert request["inferenceConfig"]["maxTokens"] == 8192
 
 
-@pytest.mark.parametrize("value", ["0", "-1", "1.5", "invalid", ""])
-def test_invalid_max_tokens_is_explicit_error(
-    monkeypatch: pytest.MonkeyPatch,
-    value: str,
-) -> None:
-    monkeypatch.setenv("DIPLOMACY_MODEL_MAX_TOKENS", value)
-
-    with pytest.raises(ValueError, match="must be a positive integer"):
-        _converse_request(monkeypatch, "eu.anthropic.claude-sonnet-5")
-
-
-def test_unconfigured_max_tokens_preserves_sdk_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("DIPLOMACY_MODEL_MAX_TOKENS", raising=False)
-
-    request = _converse_request(monkeypatch, "eu.amazon.nova-pro-v1:0")
+def test_unconfigured_max_tokens_preserves_sdk_default() -> None:
+    request = _converse_request("eu.amazon.nova-pro-v1:0")
 
     assert "maxTokens" not in request["inferenceConfig"]
 
 
-def _converse_request(monkeypatch: pytest.MonkeyPatch, model_id: str) -> dict:
-    monkeypatch.setenv("DIPLOMACY_MODEL_ID", model_id)
-    monkeypatch.setenv("DIPLOMACY_MODEL_API_FORMAT", "converse_stream")
-    monkeypatch.setenv("AWS_REGION", "eu-central-1")
-    loaded = model.load_model()
+def _converse_request(model_id: str) -> dict:
+    loaded = model.load_model(model_id)
     tool_spec = {
         "name": "submit_orders",
         "description": "Submit orders.",
@@ -79,29 +148,22 @@ def _converse_request(monkeypatch: pytest.MonkeyPatch, model_id: str) -> dict:
     )
 
 
-def test_bedrock_claude_models_inject_prompt_cache_points(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    request = _converse_request(monkeypatch, "eu.anthropic.claude-sonnet-5")
+def test_bedrock_claude_models_inject_prompt_cache_points() -> None:
+    request = _converse_request("eu.anthropic.claude-sonnet-5")
 
     assert {"cachePoint": {"type": "default"}} in request["system"]
     assert {"cachePoint": {"type": "default"}} in request["toolConfig"]["tools"]
     assert any("cachePoint" in block for block in request["messages"][-1]["content"])
 
 
-def test_bedrock_non_claude_models_skip_prompt_cache_points(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    request = _converse_request(monkeypatch, "qwen.qwen3-32b")
+def test_bedrock_non_claude_models_skip_prompt_cache_points() -> None:
+    request = _converse_request("global.xai.grok-4.7")
 
     assert json.dumps(request).count("cachePoint") == 0
 
 
-def test_bedrock_nova_caches_only_the_system_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DIPLOMACY_MODEL_ID", "eu.amazon.nova-pro-v1:0")
-    monkeypatch.setenv("DIPLOMACY_MODEL_API_FORMAT", "converse_stream")
-    monkeypatch.setenv("AWS_REGION", "eu-central-1")
-    loaded = model.load_model()
+def test_bedrock_nova_caches_only_the_system_prompt() -> None:
+    loaded = model.load_model("eu.amazon.nova-pro-v1:0")
     tool_result_turn = [
         {"role": "user", "content": [{"text": "Submit orders."}]},
         {
@@ -125,7 +187,9 @@ def test_bedrock_nova_caches_only_the_system_prompt(monkeypatch: pytest.MonkeyPa
                 "inputSchema": {"json": {"type": "object", "properties": {}}},
             }
         ],
-        system_prompt_content=model.system_prompt_content("You are Germany."),
+        system_prompt_content=model.system_prompt_content(
+            "You are Germany.", "eu.amazon.nova-pro-v1:0"
+        ),
     )
 
     assert request["system"] == [
@@ -137,17 +201,8 @@ def test_bedrock_nova_caches_only_the_system_prompt(monkeypatch: pytest.MonkeyPa
 
 
 @pytest.mark.parametrize(
-    ("model_id", "api_format"),
-    [
-        ("eu.anthropic.claude-sonnet-5", "converse_stream"),
-        ("qwen.qwen3-32b", "converse_stream"),
-        ("amazon.nova-pro-v1:0", "chat_completions"),
-    ],
+    "model_id",
+    ["eu.anthropic.claude-sonnet-5", "qwen.qwen3-32b", "global.openai.gpt-5.6-terra"],
 )
-def test_system_prompt_content_is_plain_text_outside_nova_converse(
-    monkeypatch: pytest.MonkeyPatch, model_id: str, api_format: str
-) -> None:
-    monkeypatch.setenv("DIPLOMACY_MODEL_ID", model_id)
-    monkeypatch.setenv("DIPLOMACY_MODEL_API_FORMAT", api_format)
-
-    assert model.system_prompt_content("prompt") == "prompt"
+def test_system_prompt_content_is_plain_text_outside_nova_converse(model_id: str) -> None:
+    assert model.system_prompt_content("prompt", model_id) == "prompt"

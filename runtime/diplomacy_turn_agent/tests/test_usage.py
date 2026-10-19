@@ -8,12 +8,6 @@ def _metadata_event(usage: dict[str, int]) -> dict:
     return {"metadata": {"usage": usage, "metrics": {"latencyMs": 42}}}
 
 
-@pytest.fixture(autouse=True)
-def model_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DIPLOMACY_MODEL_ID", "eu.anthropic.claude-sonnet-5")
-    monkeypatch.delenv("DIPLOMACY_MODEL_API_FORMAT", raising=False)
-
-
 def test_converse_usage_reports_cache_tokens_as_subset_of_input() -> None:
     usage = main._usage_from_event(
         _metadata_event(
@@ -25,6 +19,7 @@ def test_converse_usage_reports_cache_tokens_as_subset_of_input() -> None:
             }
         ),
         time.monotonic(),
+        "eu.anthropic.claude-sonnet-5",
     )
 
     assert usage is not None
@@ -32,17 +27,17 @@ def test_converse_usage_reports_cache_tokens_as_subset_of_input() -> None:
     assert usage["cacheReadInputTokens"] == 9000
     assert usage["cacheWriteInputTokens"] == 365
     assert usage["latencyMs"] == 42
+    assert usage["modelId"] == "eu.anthropic.claude-sonnet-5"
 
 
-@pytest.mark.parametrize("api_format", ["chat_completions", "responses"])
-def test_openai_usage_keeps_input_tokens_inclusive_of_cache(
-    monkeypatch: pytest.MonkeyPatch, api_format: str
-) -> None:
-    monkeypatch.setenv("DIPLOMACY_MODEL_API_FORMAT", api_format)
-
+@pytest.mark.parametrize(
+    "model_id", ["qwen.qwen3-32b", "openai.gpt-oss-120b", "global.openai.gpt-5.6-terra"]
+)
+def test_openai_usage_keeps_input_tokens_inclusive_of_cache(model_id: str) -> None:
     usage = main._usage_from_event(
         _metadata_event({"inputTokens": 500, "outputTokens": 4, "cacheReadInputTokens": 400}),
         time.monotonic(),
+        model_id,
     )
 
     assert usage is not None

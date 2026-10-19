@@ -55,6 +55,7 @@ def test_invokes_runtime_with_harness_messages(monkeypatch: pytest.MonkeyPatch) 
         logical_turn_id="game-123:1901-SPRING:ORDERS:FRANCE",
         messages=[{"role": "user", "content": [{"text": "Submit your orders."}]}],
         timeout_s=90,
+        model_id="eu.anthropic.claude-sonnet-5",
     )
 
     assert result.tool_calls == [{"id": "tool-1", "name": "submit_orders", "input": {"orders": []}}]
@@ -70,6 +71,7 @@ def test_invokes_runtime_with_harness_messages(monkeypatch: pytest.MonkeyPatch) 
         "role": "FRANCE",
         "stage": "ORDERS",
         "actorId": "GAME-game-123-POWER-FRANCE-XXXXXXX",
+        "modelId": "eu.anthropic.claude-sonnet-5",
     }
 
 

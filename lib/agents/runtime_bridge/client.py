@@ -59,6 +59,7 @@ def invoke_runtime_once(
     logical_turn_id: str,
     messages: list[dict[str, Any]],
     timeout_s: int,
+    model_id: str | None = None,
 ) -> RuntimeInvocation:
     """Invoke the Runtime once and validate its JSON protocol response."""
     payload = {
@@ -68,6 +69,7 @@ def invoke_runtime_once(
         "role": power,
         "stage": stage,
         "actorId": _runtime_actor_id(game_id, power),
+        **({"modelId": model_id} if model_id else {}),
     }
     try:
         response = _agentcore_runtime_client(timeout_s).invoke_agent_runtime(

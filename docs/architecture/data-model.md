@@ -6,13 +6,13 @@
 {
   "map": "standard",
   "powers": {
-    "ENGLAND": { "provider": "bedrock", "modelId": "anthropic.claude-sonnet-5", "promptOverride": null },
-    "FRANCE":  { "provider": "bedrock", "modelId": "anthropic.claude-sonnet-5" },
-    "GERMANY": { "provider": "bedrock", "modelId": "amazon.nova-pro" },
-    "ITALY":   { "provider": "bedrock", "modelId": "amazon.nova-pro" },
-    "AUSTRIA": { "provider": "bedrock", "modelId": "anthropic.claude-haiku-4-5" },
-    "RUSSIA":  { "provider": "bedrock", "modelId": "anthropic.claude-haiku-4-5" },
-    "TURKEY":  { "provider": "bedrock", "modelId": "anthropic.claude-haiku-4-5" }
+    "ENGLAND": { "provider": "bedrock-runtime", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null },
+    "FRANCE":  { "provider": "bedrock-mantle", "modelId": "google.gemma-4-31b" },
+    "GERMANY": { "provider": "bedrock-runtime", "modelId": "global.openai.gpt-5.6-terra" },
+    "ITALY":   { "provider": "bedrock-runtime", "modelId": "global.xai.grok-4.7" },
+    "AUSTRIA": { "provider": "bedrock-runtime", "modelId": "eu.anthropic.claude-sonnet-5" },
+    "RUSSIA":  { "provider": "bedrock-mantle", "modelId": "qwen.qwen3-32b" },
+    "TURKEY":  { "provider": "bedrock-mantle", "modelId": "openai.gpt-oss-120b" }
   },
   "timing": {
     "maxNegotiationRounds": 4,
@@ -29,9 +29,10 @@
 ```
 
 Validation rules (JSON Schema, `lib/config/game-config.schema.json`):
-- `powers` must cover exactly the 7 standard powers. Provider/model assignments are deployment
-  configuration and must match the stage's default configuration; per-game overrides may set only
-  `promptOverride`.
+- `powers` must cover exactly the 7 standard powers. Each `(provider, modelId)` must match an
+  entry in `lib/config/model-catalog.json` (`provider` is `bedrock-runtime` or `bedrock-mantle`).
+  Per-game overrides may select any catalog model; the stage default configuration only supplies
+  the defaults.
 - `maxNegotiationRounds` ∈ [1, 10], `maxMessagesPerAgentPerRound` ∈ [1, 10], `orderRetryLimit` ∈
   [0, 5], `modelCallTimeoutSeconds` ≥ 1, `maxGameTurns` ∈ [1, 60].
 - `maxSpendUsd` > 0.

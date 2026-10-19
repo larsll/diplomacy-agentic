@@ -27,10 +27,8 @@ interface DeploymentGameConfig {
 }
 
 interface ModelCatalogEntry {
-  readonly maxTokens?: number;
-  readonly additionalParams?: Record<string, unknown>;
+  readonly provider: "bedrock-runtime" | "bedrock-mantle";
   readonly apiFormat?: string;
-  readonly injectRules?: boolean;
   readonly modelId: string;
 }
 
@@ -87,80 +85,96 @@ export class AgentStack extends StageStack {
         foundationModelArn(modelId.slice(prefix.length), "*"),
       ];
     };
-    const grantRuntimeModelAccess = (role: iam.Role, modelId: string): void => {
+    const projectArn = (service: string): string =>
+      `arn:${Stack.of(this).partition}:${service}:${Stack.of(this).region}:${Stack.of(this).account}:project/default`;
+    // Every runtime may serve any catalog model, so the shared role is generated from the catalog.
+    const grantCatalogModelAccess = (role: iam.Role): void => {
       role.addToPolicy(
         new iam.PolicyStatement({
           actions: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
-          resources: bedrockModelResources(modelId),
+          resources: modelCatalog.flatMap((entry) => bedrockModelResources(entry.modelId)),
         }),
       );
-      if (!modelCatalogById.get(modelId)?.apiFormat) {
-        return;
+      const servesRuntimeOpenAiModels = modelCatalog.some(
+        (entry) =>
+          entry.provider === "bedrock-runtime" &&
+          (entry.apiFormat ?? "converse_stream") !== "converse_stream",
+      );
+      if (servesRuntimeOpenAiModels) {
+        role.addToPolicy(
+          new iam.PolicyStatement({
+            actions: ["bedrock:InvokeModel"],
+            resources: [projectArn("bedrock")],
+          }),
+        );
+        role.addToPolicy(
+          new iam.PolicyStatement({ actions: ["bedrock:CallWithBearerToken"], resources: ["*"] }),
+        );
       }
-      role.addToPolicy(
-        new iam.PolicyStatement({
-          actions: ["bedrock-mantle:CreateInference"],
-          resources: [
-            `arn:${Stack.of(this).partition}:bedrock-mantle:${Stack.of(this).region}:${Stack.of(this).account}:project/default`,
-          ],
-        }),
-      );
-      role.addToPolicy(
-        new iam.PolicyStatement({
-          actions: ["bedrock-mantle:CallWithBearerToken"],
-          resources: ["*"],
-        }),
-      );
+      if (modelCatalog.some((entry) => entry.provider === "bedrock-mantle")) {
+        role.addToPolicy(
+          new iam.PolicyStatement({
+            actions: ["bedrock-mantle:CreateInference"],
+            resources: [projectArn("bedrock-mantle")],
+          }),
+        );
+        role.addToPolicy(
+          new iam.PolicyStatement({
+            actions: ["bedrock-mantle:CallWithBearerToken"],
+            resources: ["*"],
+          }),
+        );
+      }
     };
-    const createRuntimeRole = (resourceName: string, modelId: string): iam.Role => {
-      const role = new iam.Role(this, `${resourceName}RuntimeRole`, {
-        assumedBy: new iam.ServicePrincipal("bedrock-agentcore.amazonaws.com"),
-      });
-      runtimeImage.repository.grantPull(role);
-      grantRuntimeModelAccess(role, modelId);
-      role.addToPolicy(
-        new iam.PolicyStatement({
-          actions: [
-            "bedrock-agentcore:ListEvents",
-            "bedrock-agentcore:GetEvent",
-            "bedrock-agentcore:CreateEvent",
-          ],
-          resources: [memory.getAtt("MemoryArn").toString()],
-        }),
-      );
-      role.addToPolicy(
-        new iam.PolicyStatement({
-          actions: [
-            "logs:PutResourcePolicy",
-            "logs:CreateLogGroup",
-            "logs:CreateLogStream",
-            "logs:DescribeLogGroups",
-            "logs:DescribeLogStreams",
-            "logs:PutLogEvents",
-          ],
-          resources: ["*"],
-        }),
-      );
-      role.addToPolicy(
-        new iam.PolicyStatement({
-          actions: [
-            "xray:PutTraceSegments",
-            "xray:PutTelemetryRecords",
-            "xray:GetSamplingRules",
-            "xray:GetSamplingTargets",
-          ],
-          resources: ["*"],
-        }),
-      );
-      return role;
-    };
+    const runtimeRole = new iam.Role(this, "RuntimeRole", {
+      assumedBy: new iam.ServicePrincipal("bedrock-agentcore.amazonaws.com"),
+    });
+    runtimeImage.repository.grantPull(runtimeRole);
+    grantCatalogModelAccess(runtimeRole);
+    runtimeRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: [
+          "bedrock-agentcore:ListEvents",
+          "bedrock-agentcore:GetEvent",
+          "bedrock-agentcore:CreateEvent",
+        ],
+        resources: [memory.getAtt("MemoryArn").toString()],
+      }),
+    );
+    runtimeRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: [
+          "logs:PutResourcePolicy",
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:DescribeLogGroups",
+          "logs:DescribeLogStreams",
+          "logs:PutLogEvents",
+        ],
+        resources: ["*"],
+      }),
+    );
+    runtimeRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: [
+          "xray:PutTraceSegments",
+          "xray:PutTelemetryRecords",
+          "xray:GetSamplingRules",
+          "xray:GetSamplingTargets",
+        ],
+        resources: ["*"],
+      }),
+    );
+    const runtimeRolePolicy = runtimeRole.node.findChild("DefaultPolicy").node
+      .defaultChild as CfnResource;
     const createRuntime = (
       resourceName: string,
-      role: iam.Role,
       modelId: string,
       toolNames: string,
     ): CfnResource => {
-      const modelConfig = modelCatalogById.get(modelId);
+      if (!modelCatalogById.has(modelId)) {
+        throw new Error(`Runtime ${resourceName} default model ${modelId} is not in the model catalog`);
+      }
       const runtime = new CfnResource(this, `${resourceName}Runtime`, {
         type: "AWS::BedrockAgentCore::Runtime",
         properties: {
@@ -170,38 +184,26 @@ export class AgentStack extends StageStack {
           },
           EnvironmentVariables: {
             DIPLOMACY_MEMORY_ID: memory.ref,
-            DIPLOMACY_INJECT_RULES: String(modelConfig?.injectRules ?? true),
             DIPLOMACY_MODEL_ID: modelId,
-            DIPLOMACY_MODEL_API_FORMAT: modelConfig?.apiFormat ?? "converse_stream",
-            DIPLOMACY_MODEL_ADDITIONAL_PARAMS: JSON.stringify(modelConfig?.additionalParams ?? {}),
-            ...(modelConfig?.maxTokens !== undefined
-              ? { DIPLOMACY_MODEL_MAX_TOKENS: String(modelConfig.maxTokens) }
-              : {}),
             DIPLOMACY_ROLE: resourceName,
             DIPLOMACY_TOOL_NAMES: toolNames,
           },
           NetworkConfiguration: { NetworkMode: "PUBLIC" },
           ProtocolConfiguration: "HTTP",
-          RoleArn: role.roleArn,
+          RoleArn: runtimeRole.roleArn,
         },
       });
-      const defaultPolicy = role.node.findChild("DefaultPolicy").node.defaultChild as CfnResource;
-      runtime.addResourceDependency(defaultPolicy);
+      runtime.addResourceDependency(runtimeRolePolicy);
       runtime.addResourceDependency(memory);
       return runtime;
     };
 
     for (const power of POWERS) {
       const modelId = resolveModelId(power, deploymentConfig.powers[power].modelId);
-      const runtime = createRuntime(power, createRuntimeRole(power, modelId), modelId, POWER_TOOLS);
+      const runtime = createRuntime(power, modelId, POWER_TOOLS);
       this.runtimeArns[power] = runtime.getAtt("AgentRuntimeArn").toString();
     }
-    const narratorRuntime = createRuntime(
-      "NARRATOR",
-      createRuntimeRole("Narrator", NARRATOR_MODEL_ID),
-      NARRATOR_MODEL_ID,
-      "narrate",
-    );
+    const narratorRuntime = createRuntime("NARRATOR", NARRATOR_MODEL_ID, "narrate");
     this.narratorRuntimeArn = narratorRuntime.getAtt("AgentRuntimeArn").toString();
   }
 }

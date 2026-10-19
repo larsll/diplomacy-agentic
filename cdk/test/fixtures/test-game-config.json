@@ -2,37 +2,37 @@
   "map": "standard",
   "powers": {
     "AUSTRIA": {
-      "provider": "bedrock",
+      "provider": "bedrock-runtime",
       "modelId": "eu.anthropic.claude-sonnet-5",
       "promptOverride": null
     },
     "ENGLAND": {
-      "provider": "bedrock",
+      "provider": "bedrock-runtime",
       "modelId": "eu.anthropic.claude-sonnet-5",
       "promptOverride": null
     },
     "FRANCE": {
-      "provider": "bedrock",
+      "provider": "bedrock-runtime",
       "modelId": "eu.anthropic.claude-sonnet-5",
       "promptOverride": null
     },
     "GERMANY": {
-      "provider": "bedrock",
+      "provider": "bedrock-runtime",
       "modelId": "eu.anthropic.claude-sonnet-5",
       "promptOverride": null
     },
     "ITALY": {
-      "provider": "bedrock",
+      "provider": "bedrock-mantle",
       "modelId": "nvidia.nemotron-super-3-120b",
       "promptOverride": null
     },
     "RUSSIA": {
-      "provider": "bedrock",
+      "provider": "bedrock-runtime",
       "modelId": "eu.anthropic.claude-sonnet-5",
       "promptOverride": null
     },
     "TURKEY": {
-      "provider": "bedrock",
+      "provider": "bedrock-runtime",
       "modelId": "eu.anthropic.claude-sonnet-5",
       "promptOverride": null
     }

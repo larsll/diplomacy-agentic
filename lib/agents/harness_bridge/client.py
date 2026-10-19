@@ -71,6 +71,7 @@ def _invoke_once(
             logical_turn_id=f"{game_id}:{power}:runtime-call",
             messages=messages,
             timeout_s=timeout_s,
+            model_id=model_id,
         )
         if result.model_invocations:
             # Import locally to avoid a client <-> usage module import cycle.

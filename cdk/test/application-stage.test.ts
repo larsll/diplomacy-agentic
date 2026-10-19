@@ -186,7 +186,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (namespace) =
     });
     const template = Template.fromStack(stage.applicationStacks[2]);
 
-    template.resourceCountIs("AWS::IAM::Policy", 8);
+    template.resourceCountIs("AWS::IAM::Policy", 1);
     template.resourceCountIs("AWS::Lambda::Function", 0);
     template.hasResourceProperties("AWS::IAM::Policy", {
       PolicyDocument: {
@@ -272,7 +272,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (namespace) =
     template.resourceCountIs("AWS::BedrockAgentCore::Harness", 0);
     template.resourceCountIs("AWS::BedrockAgentCore::Runtime", 8);
     template.hasResource("AWS::BedrockAgentCore::Runtime", {
-      DependsOn: Match.arrayWith([Match.stringLikeRegexp("FRANCERuntimeRoleDefaultPolicy.*")]),
+      DependsOn: Match.arrayWith([Match.stringLikeRegexp("^RuntimeRoleDefaultPolicy.*")]),
       Properties: Match.objectLike({
         AgentRuntimeName: Match.stringLikeRegexp("FRANCE$"),
       }),
@@ -287,10 +287,6 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (namespace) =
       EnvironmentVariables: {
         DIPLOMACY_MEMORY_ID: Match.anyValue(),
         DIPLOMACY_MODEL_ID: "eu.anthropic.claude-sonnet-5",
-        DIPLOMACY_MODEL_MAX_TOKENS: "8192",
-        DIPLOMACY_MODEL_API_FORMAT: "converse_stream",
-        DIPLOMACY_MODEL_ADDITIONAL_PARAMS:
-          '{"additionalModelRequestFields":{"thinking":{"type":"adaptive"},"output_config":{"effort":"medium"}}}',
         DIPLOMACY_ROLE: "FRANCE",
         DIPLOMACY_TOOL_NAMES: "submit_orders,send_messages,end_negotiation,diary_entry",
       },
@@ -312,8 +308,6 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (namespace) =
       EnvironmentVariables: {
         DIPLOMACY_MEMORY_ID: Match.anyValue(),
         DIPLOMACY_MODEL_ID: "openai.gpt-oss-120b",
-        DIPLOMACY_MODEL_API_FORMAT: "responses",
-        DIPLOMACY_MODEL_ADDITIONAL_PARAMS: '{"reasoning":{"effort":"medium"}}',
         DIPLOMACY_ROLE: "NARRATOR",
         DIPLOMACY_TOOL_NAMES: "narrate",
       },

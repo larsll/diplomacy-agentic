@@ -9,20 +9,32 @@ import { AiDiplomacyStage } from "../lib/application-stage";
 const TEST_GAME_CONFIG_PATH = join(__dirname, "fixtures/test-game-config.json");
 const MODEL_CATALOG_PATH = join(__dirname, "..", "..", "lib", "config", "model-catalog.json");
 
-interface RuntimeResource {
+interface CatalogEntry {
+  modelId: string;
+  provider: string;
+}
+
+interface PolicyStatement {
+  Action: string | string[];
+  Resource: unknown;
+}
+
+interface TemplateResource {
   Type?: string;
   Properties?: {
     EnvironmentVariables?: Record<string, unknown>;
+    RoleArn?: unknown;
+    PolicyDocument?: { Statement: PolicyStatement[] };
   };
 }
 
-function runtimeResources(template: Template): RuntimeResource[] {
-  return Object.values(template.toJSON().Resources as Record<string, RuntimeResource>).filter(
-    (resource) => resource.Type === "AWS::BedrockAgentCore::Runtime",
+function resourcesOfType(template: Template, type: string): TemplateResource[] {
+  return Object.values(template.toJSON().Resources as Record<string, TemplateResource>).filter(
+    (resource) => resource.Type === type,
   );
 }
 
-function buildStage(modelCatalogPath: string) {
+function buildStage(modelCatalogPath: string = MODEL_CATALOG_PATH) {
   const app = new App();
   const stage = new AiDiplomacyStage(app, "dev", {
     env: { account: "111111111111", region: "eu-central-1" },
@@ -34,36 +46,86 @@ function buildStage(modelCatalogPath: string) {
   return Template.fromStack(stage.applicationStacks[2]);
 }
 
-describe("agent stack rules-primer injection", () => {
-  test("defaults DIPLOMACY_INJECT_RULES to true for every runtime", () => {
-    const runtimes = runtimeResources(buildStage(MODEL_CATALOG_PATH));
-    expect(runtimes.length).toBeGreaterThanOrEqual(8);
+function statementFor(template: Template, action: string): PolicyStatement | undefined {
+  const [policy] = resourcesOfType(template, "AWS::IAM::Policy");
+  return policy.Properties?.PolicyDocument?.Statement.find((statement) =>
+    ([] as string[]).concat(statement.Action).includes(action),
+  );
+}
+
+describe("agent stack catalog-wide model access", () => {
+  test("every Runtime shares one role and reads model settings from the bundled catalog", () => {
+    const template = buildStage();
+    const runtimes = resourcesOfType(template, "AWS::BedrockAgentCore::Runtime");
+
+    template.resourceCountIs("AWS::IAM::Role", 1);
+    expect(runtimes.length).toBe(8);
+    const roleArns = new Set(runtimes.map((runtime) => JSON.stringify(runtime.Properties?.RoleArn)));
+    expect(roleArns.size).toBe(1);
     for (const runtime of runtimes) {
-      expect(runtime.Properties?.EnvironmentVariables?.DIPLOMACY_INJECT_RULES).toBe("true");
+      expect(Object.keys(runtime.Properties?.EnvironmentVariables ?? {}).sort()).toEqual([
+        "DIPLOMACY_MEMORY_ID",
+        "DIPLOMACY_MODEL_ID",
+        "DIPLOMACY_ROLE",
+        "DIPLOMACY_TOOL_NAMES",
+      ]);
     }
   });
 
-  test("reflects a per-model injectRules opt-out without affecting other models", () => {
-    // Used by exactly one power (ITALY) in the test game config.
-    const optOutModel = "nvidia.nemotron-super-3-120b";
-    const catalog = JSON.parse(readFileSync(MODEL_CATALOG_PATH, "utf8")) as Record<string, unknown>[];
-    const patched = catalog.map((entry) =>
-      entry.modelId === optOutModel ? { ...entry, injectRules: false } : entry,
-    );
-    const tempCatalogPath = join(tmpdir(), `test-catalog-opt-out-${Date.now()}.json`);
-    writeFileSync(tempCatalogPath, JSON.stringify(patched, null, 2) + "\n");
-    try {
-      const runtimes = runtimeResources(buildStage(tempCatalogPath));
-      const optOutRuntimes = runtimes.filter(
-        (runtime) => runtime.Properties?.EnvironmentVariables?.DIPLOMACY_MODEL_ID === optOutModel,
-      );
-      expect(optOutRuntimes.length).toBe(1);
-      expect(optOutRuntimes[0].Properties?.EnvironmentVariables?.DIPLOMACY_INJECT_RULES).toBe("false");
-      for (const runtime of runtimes) {
-        if (runtime.Properties?.EnvironmentVariables?.DIPLOMACY_MODEL_ID !== optOutModel) {
-          expect(runtime.Properties?.EnvironmentVariables?.DIPLOMACY_INJECT_RULES).toBe("true");
-        }
+  test("grants invoke access to every catalog model", () => {
+    const catalog = JSON.parse(readFileSync(MODEL_CATALOG_PATH, "utf8")) as CatalogEntry[];
+    const resources = JSON.stringify(statementFor(buildStage(), "bedrock:InvokeModelWithResponseStream"));
+
+    for (const entry of catalog) {
+      const unprefixed = entry.modelId.replace(/^(global|us|eu|apac)\./, "");
+      expect(resources).toContain(`foundation-model/${unprefixed}`);
+      if (unprefixed !== entry.modelId) {
+        expect(resources).toContain(`inference-profile/${entry.modelId}`);
       }
+    }
+  });
+
+  test("grants bearer-token access for both bedrock-runtime OpenAI and Mantle endpoints", () => {
+    const template = buildStage();
+
+    expect(statementFor(template, "bedrock:CallWithBearerToken")?.Resource).toBe("*");
+    expect(statementFor(template, "bedrock-mantle:CallWithBearerToken")?.Resource).toBe("*");
+    expect(JSON.stringify(statementFor(template, "bedrock-mantle:CreateInference"))).toContain(
+      "bedrock-mantle:eu-central-1",
+    );
+  });
+
+  test("omits endpoint grants the catalog does not need", () => {
+    const catalog = JSON.parse(readFileSync(MODEL_CATALOG_PATH, "utf8")) as CatalogEntry[];
+    const converseOnly = catalog.filter(
+      (entry) =>
+        entry.provider === "bedrock-runtime" &&
+        ((entry as { apiFormat?: string }).apiFormat ?? "converse_stream") === "converse_stream",
+    );
+    const mantleDefaults = catalog.filter((entry) =>
+      ["openai.gpt-oss-120b", "nvidia.nemotron-super-3-120b"].includes(entry.modelId),
+    );
+    const tempCatalogPath = join(tmpdir(), `test-catalog-converse-${Date.now()}.json`);
+    writeFileSync(tempCatalogPath, JSON.stringify([...converseOnly, ...mantleDefaults]));
+    try {
+      const template = buildStage(tempCatalogPath);
+
+      expect(statementFor(template, "bedrock:CallWithBearerToken")).toBeUndefined();
+      expect(statementFor(template, "bedrock-mantle:CallWithBearerToken")).toBeDefined();
+    } finally {
+      rmSync(tempCatalogPath, { force: true });
+    }
+  });
+
+  test("rejects a deployed default model that is not in the catalog", () => {
+    const catalog = JSON.parse(readFileSync(MODEL_CATALOG_PATH, "utf8")) as CatalogEntry[];
+    const tempCatalogPath = join(tmpdir(), `test-catalog-missing-${Date.now()}.json`);
+    writeFileSync(
+      tempCatalogPath,
+      JSON.stringify(catalog.filter((entry) => entry.modelId !== "nvidia.nemotron-super-3-120b")),
+    );
+    try {
+      expect(() => buildStage(tempCatalogPath)).toThrow(/not in the model catalog/);
     } finally {
       rmSync(tempCatalogPath, { force: true });
     }
