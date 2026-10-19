@@ -15,6 +15,11 @@ the score uses the last authoritative board available at that point. The map
 and season header continue following live activity; **Follow live** returns
 the activity selection and statistics to the newest phase.
 
+Live updates allow only one poll at a time and merge frames by their sequence ID,
+so slow or repeated responses cannot duplicate diary entries or inflate statistics.
+Responses from a paused or closed view are ignored. Poll failures are displayed
+and retried on the next polling interval.
+
 The read-only season steps mark the current stage and completed predecessors.
 Opening board snapshots do not end negotiation; submitted orders or resolutions
 advance movement seasons to Orders, followed by Retreats when applicable.
