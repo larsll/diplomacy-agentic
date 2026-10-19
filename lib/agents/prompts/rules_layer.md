@@ -30,9 +30,9 @@ negotiation.
   province's sea/coast face and can never be at sea.
 - **FLEETS** occupy only a province's **sea/coast face** (its `Coast` name) or open sea; they
   never occupy a province's land face and can never be on pure land.
-- A coastal province can simultaneously host **one army** (on its land face) and **one fleet**
-  (on its sea face) without this counting as stacking — they occupy different faces of the
-  same supply center. See §4 for the exact naming.
+- A province holds **only one unit at a time**. The land face (bare name) and sea face (`Coast`
+  name) are the same province, so an army and a fleet can never occupy it together. See §4 for
+  the exact naming.
 - Supply centers hold units and count toward the total above. A center you no longer hold is
   simply lost; a power that loses all centers is eliminated and its units are removed.
 
@@ -100,12 +100,15 @@ acts (moves, holds, or supports) exactly once.
   **dislodged** only if an *incoming* move against its center has **strictly greater** total
   strength than the staying unit can muster. Equal strength means the staying unit is **not**
   dislodged — the attack simply fails.
-- **Standoff (bounce)**: when two or more units from different powers move toward the **same**
-  center and the highest strength among them is tied, **none of them enters** that center —
+- **Standoff (bounce)**: when two or more units (of the same or different powers) move toward the
+  **same** center and the highest strength among them is tied, **none of them enters** that center —
   this is a bounce, not a dislodgement. If the center was already occupied by a unit that held,
   that unit is unaffected and remains.
-- A unit may not move into a center occupied by one of its own units (no stacking), and a power
-  can never dislodge or bounce its own unit.
+- A power can never dislodge its own unit.
+- Never order two of your own units to move to the same destination unless you deliberately
+  want a bounce: both will fail and stay where they are.
+- This applies across faces too. An army moving to `Location` and a fleet moving to `Location
+  Coast` target the same province, so they bounce each other just like two armies would.
 - A unit that is not dislodged remains where it moved to (or where it held).
 
 ## 7. Retreats
