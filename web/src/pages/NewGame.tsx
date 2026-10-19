@@ -57,11 +57,13 @@ export default function NewGame() {
   }, [modelCatalog]);
   const modelOptions = useMemo(
     () =>
-      modelCatalog.map((entry) => ({
-        value: entry.modelId,
-        label: modelLabel(entry),
-        description: entry.modelId,
-      })),
+      modelCatalog
+        .map((entry) => ({
+          value: entry.modelId,
+          label: modelLabel(entry),
+          description: entry.modelId,
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
     [modelCatalog],
   );
 
