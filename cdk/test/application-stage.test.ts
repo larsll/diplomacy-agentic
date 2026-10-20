@@ -540,6 +540,16 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
         },
       });
     }
+    // Eliminations are labelled with the Winter phase that caused them and precede the
+    // adjustments RESOLUTION/BOARD_STATE frames, so the Winter replay group still ends on its
+    // own RESOLUTION frame.
+    expect(states.AdjudicateAdjustments).toMatchObject({ Next: "SelectActivePowers" });
+    expect(states.UpdateActiveRuntimes).toMatchObject({ Next: "WriteAdjustmentsResolutionFrames" });
+    expect(states.WriteAdjustmentsResolutionFrames).toMatchObject({ Next: "BuildsDiaryPhase" });
+    expect(JSON.stringify(states.WriteEliminationFrame)).toContain("$.resolutionPhase.phase");
+    // Eliminated powers leave $.runtimes, so the negotiation gate must tolerate absent slots.
+    const negotiationGate = JSON.stringify(states.EvaluateNegotiation);
+    expect(negotiationGate).toContain('"Variable":"$.negotiationTurns[6]","IsPresent":false');
     orchestrationTemplate.hasResourceProperties("AWS::StepFunctions::StateMachine", {
       DefinitionString: Match.objectLike({
         "Fn::Join": [

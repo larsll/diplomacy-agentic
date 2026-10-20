@@ -1,6 +1,7 @@
 """Winter build/disband order validation and adjudication."""
 
 import functools
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
@@ -307,7 +308,12 @@ def adjudicate_adjustments(
             _POWER_FROM_PYDIP[player_name]: count
             for player_name, count in adjustment_counts.items()
         },
-        "orderOutcomes": _adjustment_order_outcomes(orders_by_power, serialized_units),
+        "orderOutcomes": _with_unbuilt_outcomes(
+            state,
+            adjustment_counts,
+            orders_by_power,
+            _adjustment_order_outcomes(orders_by_power, serialized_units),
+        ),
     }
 
 
@@ -347,3 +353,41 @@ def _adjustment_order_outcomes(
                 }
             )
     return outcomes
+
+
+def _with_unbuilt_outcomes(
+    state: Mapping[str, Any],
+    adjustment_counts: Mapping[str, int],
+    orders_by_power: Mapping[str, Iterable[Mapping[str, Any]]],
+    outcomes: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Append a ``WAIVE`` record for each polled power that was owed builds but did not use them.
+
+    Without it a blocked power (every home supply center occupied) leaves no trace in the
+    resolution, so neither the replay UI nor the next phase's model context can tell a skipped
+    build from a missing one. ``count`` is the number of unused builds; the result says whether
+    the power was blocked (no unoccupied home supply center left) or chose to waive them.
+    """
+    built = Counter(
+        outcome["power"]
+        for outcome in outcomes
+        if outcome["type"] == "BUILD" and outcome["result"] == "succeeded"
+    )
+    waived: list[dict[str, Any]] = []
+    for player_name, required_count in adjustment_counts.items():
+        power = _POWER_FROM_PYDIP[player_name]
+        unused = required_count - built[power]
+        if power not in orders_by_power or required_count <= 0 or unused <= 0:
+            continue
+        blocked = len(available_build_locations(state, power)) <= built[power]
+        waived.append(
+            {
+                "type": "WAIVE",
+                "power": power,
+                "count": unused,
+                "attributedTo": "SYSTEM_DEFAULT" if blocked else "AGENT",
+                "result": "blocked, no unoccupied home supply center" if blocked else "waived",
+                "classification": "UNKNOWN",
+            }
+        )
+    return [*outcomes, *waived]

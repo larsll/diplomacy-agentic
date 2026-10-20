@@ -124,6 +124,11 @@ def _describe_order_outcomes(order_outcomes: Iterable[Mapping[str, Any]] | None)
         destination = outcome.get("destination")
         order_type = outcome.get("type")
         result = outcome.get("result")
+        if order_type == "WAIVE":
+            lines.append(
+                f"  {outcome.get('power')}: {outcome.get('count')} unused build(s) ({result})"
+            )
+            continue
         target = f"{location} -> {destination}" if destination else location
         lines.append(f"  {outcome.get('power')}: {order_type} {target} ({result})")
     return (

@@ -55,9 +55,13 @@ export function formatOrder(order: {
   destination?: string;
   unitType?: string;
   source?: string;
+  count?: number;
 }): string {
   const type = order.type;
   const location = order.location;
+  if (type === "WAIVE") {
+    return `WAIVE ${order.count ?? 1} build(s)`;
+  }
   if (type === "BUILD") {
     return `BUILD ${order.unitType ?? "UNIT"} ${location ?? "?"}`;
   }

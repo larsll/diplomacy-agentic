@@ -50,9 +50,9 @@ def _format_order(order: Mapping[str, Any]) -> str:
     if order_type == "CONVOY_MOVE":
         return f"{location} -> {order['destination']} (via convoy)"
     if order_type == "SUPPORT":
-        return f"{location} Support {order['source']} -> {order['destination']}"
+        return f"{location} Support {order.get('source')} -> {order.get('destination')}"
     if order_type == "CONVOY_TRANSPORT":
-        return f"{location} Convoy {order['source']} -> {order['destination']}"
+        return f"{location} Convoy {order.get('source')} -> {order.get('destination')}"
     if order_type == "BUILD":
         return f"{location} BUILD {_UNIT_LABEL.get(order['unitType'], order['unitType'])}"
     return f"{location} {order_type}"
@@ -188,6 +188,11 @@ def build_report(frames: Sequence[Mapping[str, Any]]) -> str:
             pending_orders[payload["power"]] = payload["orders"]
             orders_text = "; ".join(_format_order(order) for order in payload["orders"])
             lines.append(f"  {payload['power']} orders: {orders_text}")
+            if payload.get("blockedReason") == "NO_FREE_HOME_CENTER":
+                lines.append(
+                    f"  !! {payload['power']} owed {payload.get('requiredCount')} build(s) but "
+                    "every home supply center is occupied"
+                )
             for warning in payload.get("warnings", []):
                 lines.append(f"  !! {warning}")
         elif frame_type == "DEGRADED_EVENT":

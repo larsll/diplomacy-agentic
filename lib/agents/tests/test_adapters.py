@@ -395,6 +395,28 @@ def test_builds_context_prompts_for_build_or_disband() -> None:
     assert "BUILD" in prompt and "DISBAND" in prompt
 
 
+def test_context_reports_unused_builds_from_the_previous_winter() -> None:
+    prompt = _render_turn_context(
+        {
+            "phase": "diary",
+            "gameState": {
+                "map": "standard",
+                "phase": "1905-SPRING-MOVEMENT",
+                "orderOutcomes": [
+                    {
+                        "type": "WAIVE",
+                        "power": "RUSSIA",
+                        "count": 1,
+                        "result": "blocked, no unoccupied home supply center",
+                    }
+                ],
+            },
+        }
+    )
+
+    assert "RUSSIA: 1 unused build(s) (blocked, no unoccupied home supply center)" in prompt
+
+
 def test_builds_context_states_the_required_build_count() -> None:
     prompt = _render_turn_context(
         {
@@ -2788,6 +2810,40 @@ def test_builds_turn_handler_degrade_frame_carries_unit_type_warning(
         "FRANCE's BUILD order for 'Edinburgh' used 'unitType:' instead of 'unitType'; "
         "treated as BUILD FLEET."
     ]
+
+
+def test_builds_turn_handler_skips_model_when_no_home_center_is_free(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    _patch_boto3(harness_client, Mock(), monkeypatch)
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.builds.write_frames", write_frames_mock)
+
+    result = builds_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/russia",
+            "gameId": "game-123",
+            "power": "RUSSIA",
+            "requiredCount": 1,
+            "availableBuildLocations": [],
+            "gameState": {"map": "standard", "phase": "1904-WINTER-ADJUSTMENT"},
+            "config": {"timing": {"orderRetryLimit": 2, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"power": "RUSSIA", "orders": []}
+    harness_client.invoke_harness.assert_not_called()
+    frames = write_frames_mock.call_args.args[1]
+    assert len(frames) == 1
+    assert frames[0]["type"] == "ORDER_SUBMITTED"
+    assert frames[0]["payload"] == {
+        "power": "RUSSIA",
+        "orders": [],
+        "blockedReason": "NO_FREE_HOME_CENTER",
+        "requiredCount": 1,
+    }
 
 
 def test_retreats_turn_handler_salvages_valid_subset(

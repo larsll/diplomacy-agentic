@@ -47,7 +47,7 @@ function emptyOrderStatistics(power: string): OrderStatistics {
 function isAdjustmentOrder(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
   const order = value as Record<string, unknown>;
-  return order.type === "BUILD" || order.type === "DISBAND";
+  return order.type === "BUILD" || order.type === "DISBAND" || order.type === "WAIVE";
 }
 
 export function summarizeOrderStatistics(

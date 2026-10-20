@@ -1,3 +1,5 @@
+from typing import Any
+
 import pytest
 
 from engine.adjudicator import (
@@ -617,6 +619,66 @@ def test_adjudicate_adjustments_updates_ownership_and_builds_at_home_center() ->
             "power": "GERMANY",
             "attributedTo": "AGENT",
             "result": "succeeded",
+            "classification": "UNKNOWN",
+        }
+    ]
+
+
+def _russia_with_all_home_centers_occupied() -> dict[str, Any]:
+    return {
+        **initialize_standard_game(),
+        "phase": "1901-WINTER-ADJUSTMENT",
+        "units": [
+            {"power": "RUSSIA", "type": "ARMY", "location": "Moscow"},
+            {"power": "RUSSIA", "type": "ARMY", "location": "Warsaw"},
+            {"power": "RUSSIA", "type": "ARMY", "location": "Sevastopol"},
+            {"power": "RUSSIA", "type": "ARMY", "location": "St. Petersburg"},
+        ],
+        "supplyCenters": {
+            **initialize_standard_game()["supplyCenters"],
+            "RUSSIA": ["Moscow", "Sevastopol", "St. Petersburg", "Warsaw", "Sweden"],
+        },
+    }
+
+
+def test_adjudicate_adjustments_reports_a_blocked_build_when_no_home_center_is_free() -> None:
+    state = _russia_with_all_home_centers_occupied()
+    assert available_build_locations(state, "RUSSIA") == []
+
+    result = adjudicate_adjustments(state, {"RUSSIA": []})
+
+    assert result["orderOutcomes"] == [
+        {
+            "type": "WAIVE",
+            "power": "RUSSIA",
+            "count": 1,
+            "attributedTo": "SYSTEM_DEFAULT",
+            "result": "blocked, no unoccupied home supply center",
+            "classification": "UNKNOWN",
+        }
+    ]
+
+
+def test_adjudicate_adjustments_reports_a_voluntarily_waived_build() -> None:
+    state = {
+        **initialize_standard_game(),
+        "phase": "1901-WINTER-ADJUSTMENT",
+        "units": [
+            {"power": "GERMANY", "type": "ARMY", "location": "Holland"},
+            {"power": "GERMANY", "type": "ARMY", "location": "Munich"},
+            {"power": "GERMANY", "type": "FLEET", "location": "Kiel Coast"},
+        ],
+    }
+
+    result = adjudicate_adjustments(state, {"GERMANY": []})
+
+    assert result["orderOutcomes"] == [
+        {
+            "type": "WAIVE",
+            "power": "GERMANY",
+            "count": 1,
+            "attributedTo": "AGENT",
+            "result": "waived",
             "classification": "UNKNOWN",
         }
     ]

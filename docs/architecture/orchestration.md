@@ -38,7 +38,10 @@ StartGame (init board via pydip, write initial BOARD_STATE frame)
         centers it may build at) rather than just a count. If a power has builds available but
         submits none, a one-time `ConfirmBuildForfeiture` re-ask fires before the forfeiture is
         accepted, reusing the retry-loop infrastructure via a `buildConfirmed` flag rather than
-        counting against `orderRetryLimit`.
+        counting against `orderRetryLimit`. A power owed builds with no unoccupied home supply
+        center is not asked at all: the handler writes an `ORDER_SUBMITTED` frame with
+        `blockedReason: "NO_FREE_HOME_CENTER"`, and the Winter `RESOLUTION` carries a `WAIVE`
+        outcome that later prompts and the Replay UI show.
       → CheckSpend: read running totalSpendUsd from Games table → over $.budget.maxSpendUsd? →
         BUDGET_STOPPED frame + end execution
       → CheckWinCondition: a power controls 18+ of 34 supply centers (SOLO_VICTORY), OR only one
@@ -48,7 +51,8 @@ StartGame (init board via pydip, write initial BOARD_STATE frame)
         `reason`, `winners`, and the full final `standings`. After each Winter Adjustments phase
         (the only point supply-center ownership changes), `SelectActivePowers` drops any power now
         holding zero supply centers from every later phase this game and writes an ELIMINATION
-        frame; if that leaves exactly one power, the game ends immediately as
+        frame (labelled with that Winter phase and written before the adjustments `RESOLUTION`/
+        `BOARD_STATE` frames); if that leaves exactly one power, the game ends immediately as
         `LAST_POWER_STANDING`. `ComputeStandings` ranks all seven original powers regardless of
         which condition ended the game.
 ```
