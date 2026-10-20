@@ -196,10 +196,10 @@ def _retreat_order_outcomes(
 ) -> list[dict[str, Any]]:
     """Summarize every submitted retreat-phase order's outcome, for models and the replay UI.
 
-    Every agent-submitted record is stamped ``source: "AGENT"`` and ``classification:
+    Every agent-submitted record is stamped ``attributedTo: "AGENT"`` and ``classification:
     "UNKNOWN"`` (retreats have no offensive/defensive intent, ADR 0010). Dislodged units the
-    engine silently defaulted to disband are appended as distinct ``source: "SYSTEM_DEFAULT"``
-    records, never collapsed into the agent's records.
+    engine silently defaulted to disband are appended as distinct ``attributedTo:
+    "SYSTEM_DEFAULT"`` records, never collapsed into the agent's records.
     """
     new_unit_keys = {(u["power"], u["location"]) for u in new_units}
     outcomes: list[dict[str, Any]] = []
@@ -220,7 +220,7 @@ def _retreat_order_outcomes(
                 {
                     **order,
                     "power": power,
-                    "source": "AGENT",
+                    "attributedTo": "AGENT",
                     "result": result,
                     "classification": "UNKNOWN",
                 }
@@ -234,7 +234,7 @@ def _retreat_order_outcomes(
                     "type": "DISBAND",
                     "location": location,
                     "power": power,
-                    "source": "SYSTEM_DEFAULT",
+                    "attributedTo": "SYSTEM_DEFAULT",
                     "result": "disbanded",
                     "classification": "UNKNOWN",
                 }

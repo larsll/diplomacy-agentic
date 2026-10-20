@@ -338,6 +338,75 @@ def test_adjudicate_movement_serializes_dislodgement_and_retreat_options() -> No
     assert outcomes[("GERMANY", "Ruhr")] == "support given"
 
 
+def test_adjudicate_movement_keeps_supported_territory_in_source() -> None:
+    # Regression for issue #114: attribution lives in `attributedTo`, so a SUPPORT record's
+    # `source` still names the supported unit's territory after adjudication.
+    state = {
+        **initialize_standard_game(),
+        "units": [
+            {"power": "FRANCE", "type": "ARMY", "location": "Burgundy"},
+            {"power": "GERMANY", "type": "ARMY", "location": "Munich"},
+            {"power": "GERMANY", "type": "ARMY", "location": "Ruhr"},
+        ],
+    }
+
+    result = adjudicate_movement(
+        state,
+        {
+            "GERMANY": [
+                {"type": "MOVE", "location": "Munich", "destination": "Burgundy"},
+                {
+                    "type": "SUPPORT",
+                    "location": "Ruhr",
+                    "source": "Munich",
+                    "destination": "Burgundy",
+                },
+            ]
+        },
+    )
+
+    support = next(o for o in result["orderOutcomes"] if o["type"] == "SUPPORT")
+    assert support["source"] == "Munich"
+    assert support["destination"] == "Burgundy"
+    assert support["attributedTo"] == "AGENT"
+    assert "source" not in next(o for o in result["orderOutcomes"] if o["type"] == "MOVE")
+
+
+def test_adjudicate_movement_stamps_unit_type_from_board() -> None:
+    # Every movement record carries the ordered unit's type from the pre-move board,
+    # whether the agent omitted it, supplied a wrong value, or the unit was defaulted to hold.
+    state = {
+        **initialize_standard_game(),
+        "units": [
+            {"power": "GERMANY", "type": "ARMY", "location": "Belgium"},
+            {"power": "GERMANY", "type": "FLEET", "location": "Helgoland Bight"},
+            {"power": "GERMANY", "type": "FLEET", "location": "Kiel Coast"},
+        ],
+    }
+
+    result = adjudicate_movement(
+        state,
+        {
+            "GERMANY": [
+                {
+                    "type": "SUPPORT",
+                    "location": "Belgium",
+                    "unitType": "FLEET",
+                    "source": "Helgoland Bight",
+                    "destination": "Holland Coast",
+                },
+                {"type": "MOVE", "location": "Helgoland Bight", "destination": "Holland"},
+            ]
+        },
+    )
+
+    records = {o["location"]: o for o in result["orderOutcomes"]}
+    assert records["Belgium"]["unitType"] == "ARMY"
+    assert records["Helgoland Bight"]["unitType"] == "FLEET"
+    assert records["Kiel Coast"]["attributedTo"] == "SYSTEM_DEFAULT"
+    assert records["Kiel Coast"]["unitType"] == "FLEET"
+
+
 def test_adjudicate_movement_reports_cut_support() -> None:
     """A SUPPORT order whose supported move loses (or whose supporting unit is attacked from
     outside the supported move) should read as "support cut", not a generic "held"."""
@@ -427,7 +496,7 @@ def test_adjudicate_retreats_moves_to_legal_destination() -> None:
             "location": "Burgundy",
             "destination": "Paris",
             "power": "FRANCE",
-            "source": "AGENT",
+            "attributedTo": "AGENT",
             "result": "succeeded",
             "classification": "UNKNOWN",
         }
@@ -546,7 +615,7 @@ def test_adjudicate_adjustments_updates_ownership_and_builds_at_home_center() ->
             "unitType": "ARMY",
             "location": "Berlin",
             "power": "GERMANY",
-            "source": "AGENT",
+            "attributedTo": "AGENT",
             "result": "succeeded",
             "classification": "UNKNOWN",
         }

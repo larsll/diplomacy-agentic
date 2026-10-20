@@ -25,13 +25,21 @@ Every submitted order — and every order the engine fills in for an omitted uni
 per-move record with **four orthogonal attributes** plus a small set of boolean relation flags:
 
 ```
-source:         AGENT | SYSTEM_DEFAULT
+attributedTo:   AGENT | SYSTEM_DEFAULT
 classification: OFFENSIVE | DEFENSIVE | UNKNOWN
 complexity:     LOW | MEDIUM | HIGH
 outcome:        SUCCEEDED | FAILED | INVALID
 
 flags:          dislodged_enemy, dislodged_by_enemy, support_received, support_provided
 ```
+
+`attributedTo` is the attribution key. It is distinct from `source`, which on SUPPORT and
+CONVOY_TRANSPORT records is the supported or convoyed territory (see below).
+
+Every movement-phase record also carries `unitType` (`ARMY | FLEET`), the ordered unit's type read
+by the engine from the pre-move board. The engine overwrites any `unitType` the agent supplied, so
+the field is authoritative; records written before this was introduced may carry an unchecked agent
+value or none at all.
 
 **Classification is a function of the submitted order graph only — of intent, never of the
 resolved outcome.** It is computable before adjudication and is well-defined even for orders whose
@@ -99,7 +107,7 @@ are different facts about the agent.
 
 **Source records who produced the order.** The engine currently fills silent defaults for omitted
 units (a `HOLD` in `adjudicate_movement`; analogous defaults exist for retreats and winter
-adjustments). Such records carry `source: SYSTEM_DEFAULT` and are still classified (a defaulted
+adjustments). Such records carry `attributedTo: SYSTEM_DEFAULT` and are still classified (a defaulted
 hold is DEFENSIVE). A unit whose agent order was INVALID in the same adjudication is also
 replaced by a SYSTEM_DEFAULT hold; the record carries **both** entries — the agent's attempt
 (`{ AGENT, OFFENSIVE, INVALID }`) and the engine's fallback (`{ SYSTEM_DEFAULT, DEFENSIVE,
@@ -162,7 +170,7 @@ persists only its error text or discards the attempted order entirely after an a
   {
     "order": { ...original submitted order... },
     "reason": "...engine validation error...",
-    "source": "AGENT",
+    "attributedTo": "AGENT",
     "classification": "OFFENSIVE | DEFENSIVE | UNKNOWN",
     "outcome": "INVALID"
   }
@@ -173,18 +181,18 @@ persists only its error text or discards the attempted order entirely after an a
   rejected entries. The aggregate `reason: "ILLEGAL_ORDER"` and human-readable `detail` remain
   for compatibility, but must not be the only audit record.
 - Every order accepted for adjudication must be emitted in the ordinary `RESOLUTION` payload with
-  `source: "AGENT"` and its engine-derived classification. The engine's existing human-readable
+`attributedTo: "AGENT"` and its engine-derived classification. The engine's existing human-readable
   `result` string (e.g. `"succeeded"`, `"failed"`, `"held"`) **is** the outcome for adjudicated
   orders — no separate normalized `outcome` field is added. The `outcome: "INVALID"` /
   `SUCCEEDED` / `FAILED` vocabulary applies only to **rejected** entries (see above), which the
   engine never adjudicated and therefore never produced a `result` string for.
 - Every unit action created by the rules rather than accepted from an agent must be emitted in the
-  ordinary `RESOLUTION` payload as a distinct `source: "SYSTEM_DEFAULT"` record. A defaulted
+  ordinary `RESOLUTION` payload as a distinct `attributedTo: "SYSTEM_DEFAULT"` record. A defaulted
   movement hold is `classification: "DEFENSIVE"`; defaults in retreat and adjustment phases are
   `classification: "UNKNOWN"` until this ADR defines phase-specific intent rules. An invalid
   agent order and its resulting default must remain two records, never be collapsed.
 - Retreat and adjustment records must explicitly carry `classification: "UNKNOWN"` rather than
-  omitting the field. Their source and normalized outcome follow the same contract above.
+  omitting the field. Their attribution and normalized outcome follow the same contract above.
 - This applies only to newly written frames. Existing all-invalid frames cannot be backfilled
   reliably because their original submitted orders were not persisted.
 
@@ -197,7 +205,9 @@ Required tests:
 - A fully illegal sheet persists every rejected `AGENT/*/INVALID` record before returning its
   fallback; no attempted order may disappear behind the aggregate degradation detail.
 - Omitted or fallback movement units create separate `SYSTEM_DEFAULT/DEFENSIVE` records.
-- Retreat and adjustment outcomes include `SYSTEM_DEFAULT` or `AGENT` source as applicable and
+- Every movement record (agent and `SYSTEM_DEFAULT`) carries the board's `unitType`, overriding an
+  agent-supplied value.
+- Retreat and adjustment outcomes include `SYSTEM_DEFAULT` or `AGENT` attribution as applicable and
   always include `classification: UNKNOWN`.
 
 ## Open questions (deferred to Issue #29 discussion)

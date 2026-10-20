@@ -185,14 +185,13 @@ def _resolve_turn_with_resolutions(
 def _order_outcome_text(
     power: str,
     order: Mapping[str, Any],
-    prev_units: set[tuple[str, str, str]],
+    prev_unit_types: Mapping[tuple[str, str], str],
     dislodged: Mapping[tuple[str, str], Mapping[str, Any]],
     resolutions: Mapping[str, bool],
 ) -> str:
     """Describe whether one submitted movement-phase order succeeded, bounced, or was dislodged."""
     location = order["location"]
-    unit_type = next((t for (p, t, loc) in prev_units if p == power and loc == location), None)
-    if unit_type is None:
+    if (power, location) not in prev_unit_types:
         return f"no unit found at '{location}'; order skipped"
 
     detail = dislodged.get((power, location))
@@ -225,11 +224,14 @@ def _movement_order_outcomes(
 ) -> list[dict[str, Any]]:
     """Summarize every submitted movement-phase order's outcome, for models and the replay UI.
 
-    Every record a submitted agent produced is stamped ``source: "AGENT"``. Units the engine
-    silently defaulted to a hold (no order submitted) are appended as distinct
-    ``source: "SYSTEM_DEFAULT"`` records (ADR 0010), never collapsed into the agent's records.
+    Every record a submitted agent produced is stamped ``attributedTo: "AGENT"``; ``source`` is
+    left as the order's own territory (the supported or convoyed unit for SUPPORT and
+    CONVOY_TRANSPORT). Units the engine silently defaulted to a hold (no order submitted) are
+    appended as distinct ``attributedTo: "SYSTEM_DEFAULT"`` records (ADR 0010), never collapsed
+    into the agent's records. Every record also carries the ordered unit's ``unitType`` taken
+    from the pre-move board, overriding any value the agent supplied.
     """
-    prev_units = {(u["power"], u["type"], u["location"]) for u in state["units"]}
+    prev_unit_types = {(u["power"], u["location"]): u["type"] for u in state["units"]}
     dislodged_by_key = {(d["power"], d["location"]): d for d in dislodged}
     # Flatten every power's orders (preserving phase order) so complexity — which
     # is relational across the whole phase, including cross-power edges — can be
@@ -243,13 +245,19 @@ def _movement_order_outcomes(
     complexities = complexity_for_orders(flat_orders, powers=flat_powers, state=state)
     outcomes: list[dict[str, Any]] = []
     for order, power, complexity in zip(flat_orders, flat_powers, complexities, strict=True):
+        # The engine is authoritative for unitType: drop any agent-supplied value and stamp
+        # the board's, so a wrong or missing agent field never reaches the record.
+        record: dict[str, Any] = {k: v for k, v in order.items() if k != "unitType"}
+        unit_type = prev_unit_types.get((power, order["location"]))
+        if unit_type is not None:
+            record["unitType"] = unit_type
         outcomes.append(
             {
-                **order,
+                **record,
                 "power": power,
-                "source": "AGENT",
+                "attributedTo": "AGENT",
                 "result": _order_outcome_text(
-                    power, order, prev_units, dislodged_by_key, resolutions
+                    power, order, prev_unit_types, dislodged_by_key, resolutions
                 ),
                 # Intent (ADR 0010): a pure function of the order's shape, independent of the
                 # outcome stamped above. Lets stats separate "defensive orders that landed"
@@ -264,12 +272,15 @@ def _movement_order_outcomes(
     # never collapsed into (or lost behind) the agent's submitted records (ADR 0010).
     for power, locations in sorted((defaulted_holds or {}).items()):
         for location in sorted(locations):
+            default_record: dict[str, Any] = {"type": "HOLD", "location": location}
+            unit_type = prev_unit_types.get((power, location))
+            if unit_type is not None:
+                default_record["unitType"] = unit_type
             outcomes.append(
                 {
-                    "type": "HOLD",
-                    "location": location,
+                    **default_record,
                     "power": power,
-                    "source": "SYSTEM_DEFAULT",
+                    "attributedTo": "SYSTEM_DEFAULT",
                     "result": "held",
                     "classification": "DEFENSIVE",
                     "complexity": "LOW",

@@ -92,7 +92,11 @@ Example payloads:
 // metric both key off the same `DEGRADED_EVENT` count.
 
 // RESOLUTION
-{ "phase": "1901-SPRING", "unitResults": [...], "dislodged": [...] }
+// payload is an array of per-order records. `source` is the order's own source: the supported
+// or convoyed territory on SUPPORT / CONVOY_TRANSPORT (not an attribution). Who produced the
+// record is `attributedTo` (AGENT | SYSTEM_DEFAULT), per ADR 0010. Movement records also carry
+// the engine-stamped `unitType` of the ordered unit.
+[ { "type": "SUPPORT", "location": "Marseilles", "unitType": "ARMY", "source": "Paris", "destination": "Burgundy", "power": "FRANCE", "attributedTo": "AGENT", "classification": "OFFENSIVE", "complexity": "MEDIUM", ... }, ... ]
 
 // BOARD_STATE
 { "units": [...], "supplyCenters": {...} }

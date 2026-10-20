@@ -2615,7 +2615,7 @@ def test_orders_turn_handler_salvages_valid_subset_on_final_attempt(
             {
                 "order": invalid_order,
                 "reason": "'XXX' is not a legal destination.",
-                "source": "AGENT",
+                "attributedTo": "AGENT",
                 "classification": "UNKNOWN",
                 "outcome": "INVALID",
             }
@@ -2628,7 +2628,7 @@ def test_orders_turn_handler_salvages_valid_subset_on_final_attempt(
     assert frames[0]["payload"]["stage"] == "ORDERS"
     assert frames[0]["payload"]["orders"] == [valid_order]
     assert len(frames[0]["payload"]["rejected"]) == 1
-    assert frames[0]["payload"]["rejected"][0]["source"] == "AGENT"
+    assert frames[0]["payload"]["rejected"][0]["attributedTo"] == "AGENT"
     assert frames[0]["payload"]["rejected"][0]["outcome"] == "INVALID"
 
 
@@ -2677,7 +2677,7 @@ def test_orders_turn_handler_degrades_when_nothing_salvageable(
     # ADR test 3: fully illegal sheet persists every rejected AGENT/*/INVALID record
     assert len(frames[0]["payload"]["rejected"]) == 1
     assert frames[0]["payload"]["rejected"][0]["order"] == bad_order
-    assert frames[0]["payload"]["rejected"][0]["source"] == "AGENT"
+    assert frames[0]["payload"]["rejected"][0]["attributedTo"] == "AGENT"
     assert frames[0]["payload"]["rejected"][0]["classification"] == "UNKNOWN"
     assert frames[0]["payload"]["rejected"][0]["outcome"] == "INVALID"
 
@@ -2841,7 +2841,7 @@ def test_retreats_turn_handler_salvages_valid_subset(
             {
                 "order": invalid_order,
                 "reason": "'Paris' is not a legal retreat.",
-                "source": "AGENT",
+                "attributedTo": "AGENT",
                 "classification": "UNKNOWN",
                 "outcome": "INVALID",
             }
@@ -2851,7 +2851,7 @@ def test_retreats_turn_handler_salvages_valid_subset(
     assert frames[0]["type"] == "DEGRADED_EVENT"
     assert frames[0]["payload"]["fallback"] == "SALVAGE"
     assert frames[0]["payload"]["stage"] == "RETREATS"
-    assert frames[0]["payload"]["rejected"][0]["source"] == "AGENT"
+    assert frames[0]["payload"]["rejected"][0]["attributedTo"] == "AGENT"
     assert frames[0]["payload"]["rejected"][0]["outcome"] == "INVALID"
 
 
@@ -2905,7 +2905,7 @@ def test_builds_turn_handler_salvages_valid_subset_without_reask(
             {
                 "order": invalid_order,
                 "reason": "'XXX' is not a valid territory name.",
-                "source": "AGENT",
+                "attributedTo": "AGENT",
                 "classification": "UNKNOWN",
                 "outcome": "INVALID",
             }
@@ -2915,7 +2915,7 @@ def test_builds_turn_handler_salvages_valid_subset_without_reask(
     assert frames[0]["type"] == "DEGRADED_EVENT"
     assert frames[0]["payload"]["fallback"] == "SALVAGE"
     assert frames[0]["payload"]["stage"] == "BUILDS"
-    assert frames[0]["payload"]["rejected"][0]["source"] == "AGENT"
+    assert frames[0]["payload"]["rejected"][0]["attributedTo"] == "AGENT"
     assert frames[0]["payload"]["rejected"][0]["outcome"] == "INVALID"
     # Two invokes: the (partially salvageable) loop attempt, then a confirmation to
     # resolve the pending submit_orders tool use with the salvage outcome. No forfeit
