@@ -108,6 +108,48 @@ def test_extract_marks_unknown_unit_type_as_unknown() -> None:
     assert rows[0].unit_type == "?"
 
 
+def test_extract_prefers_engine_stamped_unit_type_over_board() -> None:
+    frames = [
+        _resolution(
+            {
+                "type": "MOVE",
+                "location": "Helgoland Bight",
+                "destination": "Holland",
+                "unitType": "FLEET",
+                "power": "GERMANY",
+                "attributedTo": "AGENT",
+                "complexity": "MEDIUM",
+            },
+        ),
+    ]
+
+    rows, _ = extract_complex_moves(frames)
+
+    assert rows[0].unit_type == "FLEET"
+
+
+def test_extract_ignores_unchecked_unit_type_on_legacy_record() -> None:
+    # Before the engine stamped unitType, any value was copied verbatim from the agent.
+    frames = [
+        _board(("GERMANY", "ARMY", "Belgium")),
+        _resolution(
+            {
+                "type": "MOVE",
+                "location": "Belgium",
+                "destination": "Holland",
+                "unitType": "FLEET",
+                "power": "GERMANY",
+                "source": "AGENT",
+                "complexity": "MEDIUM",
+            },
+        ),
+    ]
+
+    rows, _ = extract_complex_moves(frames)
+
+    assert rows[0].unit_type == "ARMY"
+
+
 def test_extract_recovers_support_source_from_clobbered_record() -> None:
     frames = [
         _resolution(

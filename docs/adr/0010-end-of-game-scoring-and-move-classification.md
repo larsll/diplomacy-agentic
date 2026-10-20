@@ -36,6 +36,11 @@ flags:          dislodged_enemy, dislodged_by_enemy, support_received, support_p
 `attributedTo` is the attribution key. It is distinct from `source`, which on SUPPORT and
 CONVOY_TRANSPORT records is the supported or convoyed territory (see below).
 
+Every movement-phase record also carries `unitType` (`ARMY | FLEET`), the ordered unit's type read
+by the engine from the pre-move board. The engine overwrites any `unitType` the agent supplied, so
+the field is authoritative; records written before this was introduced may carry an unchecked agent
+value or none at all.
+
 **Classification is a function of the submitted order graph only — of intent, never of the
 resolved outcome.** It is computable before adjudication and is well-defined even for orders whose
 effect is nullified (bounced moves, cut supports, disrupted convoys). An order is:
@@ -200,6 +205,8 @@ Required tests:
 - A fully illegal sheet persists every rejected `AGENT/*/INVALID` record before returning its
   fallback; no attempted order may disappear behind the aggregate degradation detail.
 - Omitted or fallback movement units create separate `SYSTEM_DEFAULT/DEFENSIVE` records.
+- Every movement record (agent and `SYSTEM_DEFAULT`) carries the board's `unitType`, overriding an
+  agent-supplied value.
 - Retreat and adjustment outcomes include `SYSTEM_DEFAULT` or `AGENT` attribution as applicable and
   always include `classification: UNKNOWN`.
 

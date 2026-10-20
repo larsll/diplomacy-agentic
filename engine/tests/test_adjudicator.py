@@ -372,6 +372,41 @@ def test_adjudicate_movement_keeps_supported_territory_in_source() -> None:
     assert "source" not in next(o for o in result["orderOutcomes"] if o["type"] == "MOVE")
 
 
+def test_adjudicate_movement_stamps_unit_type_from_board() -> None:
+    # Every movement record carries the ordered unit's type from the pre-move board,
+    # whether the agent omitted it, supplied a wrong value, or the unit was defaulted to hold.
+    state = {
+        **initialize_standard_game(),
+        "units": [
+            {"power": "GERMANY", "type": "ARMY", "location": "Belgium"},
+            {"power": "GERMANY", "type": "FLEET", "location": "Helgoland Bight"},
+            {"power": "GERMANY", "type": "FLEET", "location": "Kiel Coast"},
+        ],
+    }
+
+    result = adjudicate_movement(
+        state,
+        {
+            "GERMANY": [
+                {
+                    "type": "SUPPORT",
+                    "location": "Belgium",
+                    "unitType": "FLEET",
+                    "source": "Helgoland Bight",
+                    "destination": "Holland Coast",
+                },
+                {"type": "MOVE", "location": "Helgoland Bight", "destination": "Holland"},
+            ]
+        },
+    )
+
+    records = {o["location"]: o for o in result["orderOutcomes"]}
+    assert records["Belgium"]["unitType"] == "ARMY"
+    assert records["Helgoland Bight"]["unitType"] == "FLEET"
+    assert records["Kiel Coast"]["attributedTo"] == "SYSTEM_DEFAULT"
+    assert records["Kiel Coast"]["unitType"] == "FLEET"
+
+
 def test_adjudicate_movement_reports_cut_support() -> None:
     """A SUPPORT order whose supported move loses (or whose supporting unit is attacked from
     outside the supported move) should read as "support cut", not a generic "held"."""

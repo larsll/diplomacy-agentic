@@ -1,8 +1,10 @@
 """List a deployed game's MEDIUM and HIGH complexity movement orders (ADR 0010) as a markdown table.
 
 Reads the game's frames and prints every movement-phase order graded MEDIUM or HIGH, with one
-column per part of the order. The order itself does not carry its unit type, so it is read from
-the BOARD_STATE frame that precedes each RESOLUTION frame (the board the orders were given on).
+column per part of the order. The engine stamps each movement record with the ordered unit's
+``unitType``; for older records (written before ``attributedTo`` existed, when any ``unitType``
+was an unchecked agent value) it is read from the BOARD_STATE frame that precedes each
+RESOLUTION frame (the board the orders were given on).
 A support-hold has Destination equal to Source, as the order requires a destination.
 
 Usage: PYTHONPATH=lib python -m scripts.game_complexity_report --stage dev --game-id <game-id>
@@ -61,6 +63,15 @@ def _unit_types(board: Mapping[str, Any]) -> dict[tuple[str, str], str]:
     }
 
 
+def _record_unit_type(
+    record: Mapping[str, Any], power: str, location: str, board: Mapping[tuple[str, str], str]
+) -> str:
+    """The engine-stamped ``unitType`` when present, else the pre-move board's, else ``?``."""
+    if "attributedTo" in record and record.get("unitType"):
+        return str(record["unitType"])
+    return board.get((power, location), "?")
+
+
 def _source_territory(record: Mapping[str, Any], records: Sequence[Mapping[str, Any]]) -> str:
     """The supported or convoyed territory of a SUPPORT / CONVOY_TRANSPORT record, else empty."""
     if record.get("type") not in _TRANSPORT_TYPES:
@@ -109,7 +120,7 @@ def extract_complex_moves(frames: Sequence[Mapping[str, Any]]) -> tuple[list[Mov
                 MoveRow(
                     phase=phase,
                     power=power,
-                    unit_type=unit_types.get((power, location), "?"),
+                    unit_type=_record_unit_type(record, power, location, unit_types),
                     unit_location=location,
                     order_type=str(record["type"]),
                     source=_source_territory(record, records),
