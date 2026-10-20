@@ -1,5 +1,6 @@
 import { act, isValidElement, useEffect, type ComponentProps } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { cleanup, render } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import createWrapper from "@cloudscape-design/components/test-utils/dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -57,9 +58,9 @@ function frame(sequence: number, phase: string, type: string, payload: Frame["pa
 }
 
 describe("live replay", () => {
-  let host: HTMLDivElement;
-  let root: Root;
+  let container: HTMLElement;
   let panelContent: SplitPanelContent | null;
+  let user: ReturnType<typeof userEvent.setup>;
 
   function PanelProbe() {
     const { panel } = useSplitPanel();
@@ -68,7 +69,6 @@ describe("live replay", () => {
   }
 
   beforeEach(() => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("matchMedia", vi.fn().mockImplementation(() => ({
       matches: false,
       addListener: vi.fn(),
@@ -80,23 +80,20 @@ describe("live replay", () => {
     vi.mocked(getGame).mockResolvedValue(GAME);
     vi.mocked(getConfig).mockResolvedValue({ defaultConfig: GAME.resolvedConfig, modelCatalog: [] });
     panelContent = null;
-    host = document.createElement("div");
-    document.body.append(host);
-    root = createRoot(host);
+    user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   });
 
-  afterEach(async () => {
-    await act(async () => root.unmount());
-    host.remove();
+  afterEach(() => {
+    cleanup();
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.resetAllMocks();
   });
 
-  async function render(frames: Frame[]) {
+  async function renderView(frames: Frame[]) {
     vi.mocked(getFrames).mockResolvedValue({ frames });
-    await act(async () => {
-      root.render(
+    const result = await act(async () =>
+      render(
         <MemoryRouter initialEntries={["/games/live-test"]}>
           <SplitPanelProvider>
             <Routes>
@@ -105,8 +102,9 @@ describe("live replay", () => {
             <PanelProbe />
           </SplitPanelProvider>
         </MemoryRouter>,
-      );
-    });
+      ),
+    );
+    container = result.container;
   }
 
   function scoreProps() {
@@ -118,10 +116,10 @@ describe("live replay", () => {
   }
 
   async function click(text: string) {
-    const button = [...host.querySelectorAll("button")]
+    const button = [...container.querySelectorAll("button")]
       .find((element) => element.textContent?.trim() === text);
     expect(button, `Button: ${text}`).toBeDefined();
-    await act(async () => button!.click());
+    await user.click(button!);
   }
 
   async function poll(frames: Frame[]) {
@@ -134,7 +132,7 @@ describe("live replay", () => {
     const diary = frame(2, SPRING, "DIARY_ENTRY", {
       power: "FRANCE", summary: "A single diary entry",
     });
-    await render([board]);
+    await renderView([board]);
     let resolve!: (page: { frames: Frame[] }) => void;
     const pending = new Promise<{ frames: Frame[] }>((done) => { resolve = done; });
     vi.mocked(getFrames).mockReturnValueOnce(pending);
@@ -142,7 +140,7 @@ describe("live replay", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(12000); });
     expect(getFrames).toHaveBeenCalledTimes(2);
     await act(async () => { resolve({ frames: [diary] }); });
-    expect(host.textContent?.match(/A single diary entry/g)).toHaveLength(1);
+    expect(container.textContent?.match(/A single diary entry/g)).toHaveLength(1);
 
     await poll([]);
     expect(getFrames).toHaveBeenCalledTimes(3);
@@ -155,18 +153,18 @@ describe("live replay", () => {
       power: "FRANCE", summary: "Repeated diary text",
     });
     const nextDiary = frame(3, SPRING, "DIARY_ENTRY", diary.payload);
-    await render([board, diary]);
+    await renderView([board, diary]);
     await poll([diary, nextDiary]);
     await poll([diary, nextDiary]);
 
-    expect(host.textContent?.match(/Repeated diary text/g)).toHaveLength(2);
+    expect(container.textContent?.match(/Repeated diary text/g)).toHaveLength(2);
     expect(scoreProps().phaseFrames).toEqual([board, diary, nextDiary]);
     expect(scoreProps().cumulativeFrames).toEqual([board, diary, nextDiary]);
   });
 
   it("ignores a pending response after live updates are paused", async () => {
     const board = frame(1, SPRING, "BOARD_STATE", BOARD);
-    await render([board]);
+    await renderView([board]);
     let resolve!: (page: { frames: Frame[] }) => void;
     const pending = new Promise<{ frames: Frame[] }>((done) => { resolve = done; });
     vi.mocked(getFrames).mockReturnValueOnce(pending);
@@ -178,26 +176,26 @@ describe("live replay", () => {
       })] });
     });
 
-    expect(host.textContent).not.toContain("Stale diary response");
+    expect(container.textContent).not.toContain("Stale diary response");
     expect(scoreProps().cumulativeFrames).toEqual([board]);
   });
 
   it("shows polling failures and resumes polling after an error", async () => {
-    await render([frame(1, SPRING, "BOARD_STATE", BOARD)]);
+    await renderView([frame(1, SPRING, "BOARD_STATE", BOARD)]);
     vi.mocked(getFrames).mockRejectedValueOnce(new Error("Frames request failed"));
     await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
-    expect(host.textContent).toContain("Frames request failed");
+    expect(container.textContent).toContain("Frames request failed");
 
     await poll([frame(2, SPRING, "DIARY_ENTRY", {
       power: "FRANCE", summary: "Diary after recovery",
     })]);
-    expect(host.textContent).not.toContain("Frames request failed");
-    expect(host.textContent?.match(/Diary after recovery/g)).toHaveLength(1);
+    expect(container.textContent).not.toContain("Frames request failed");
+    expect(container.textContent?.match(/Diary after recovery/g)).toHaveLength(1);
   });
 
   it("puts a full-width map and activity in separate 4 + 8 cards", async () => {
-    await render([frame(1, SPRING, "BOARD_STATE", BOARD)]);
-    const wrapper = createWrapper(host);
+    await renderView([frame(1, SPRING, "BOARD_STATE", BOARD)]);
+    const wrapper = createWrapper(container);
     const cards = wrapper.findAllContainers();
     expect(cards.map((card) => card.findHeader()?.getElement().textContent))
       .toEqual([
@@ -211,32 +209,32 @@ describe("live replay", () => {
     const map = cards[1].findContent().getElement().querySelector('[data-testid="map"]');
     expect(map).not.toBeNull();
     expect(cards[2].findContent().getElement().textContent).toContain("No frames.");
-    for (let element = map?.parentElement; element && element !== host; element = element.parentElement) {
+    for (let element = map?.parentElement; element && element !== container; element = element.parentElement) {
       expect(element.style.maxWidth).toBe("");
     }
   });
 
   it("shows narration once, only in the selected phase's Narrator tab", async () => {
-    await render([
+    await renderView([
       frame(1, SPRING, "NARRATION", { overview: "Spring briefing" }),
       frame(2, FALL, "NARRATION", { overview: "Fall briefing" }),
     ]);
-    const tabs = createWrapper(host).findTabs()!;
+    const tabs = createWrapper(container).findTabs()!;
     expect(tabs.findTabLinkById("narrator")?.getElement().textContent).toBe("Narrator");
-    expect(host.textContent?.match(/Fall briefing/g)).toHaveLength(1);
-    expect(host.textContent).not.toContain("Spring briefing");
+    expect(container.textContent?.match(/Fall briefing/g)).toHaveLength(1);
+    expect(container.textContent).not.toContain("Spring briefing");
     await click("1901 Spring — Orders");
-    expect(host.textContent?.match(/Spring briefing/g)).toHaveLength(1);
-    expect(host.textContent).not.toContain("Fall briefing");
+    expect(container.textContent?.match(/Spring briefing/g)).toHaveLength(1);
+    expect(container.textContent).not.toContain("Fall briefing");
   });
 
   it("keeps narrator failures visible in the phase tab without an extra briefing", async () => {
-    await render([frame(1, SPRING, "DEGRADED_EVENT", {
+    await renderView([frame(1, SPRING, "DEGRADED_EVENT", {
       stage: "NARRATION", reason: "TIMEOUT", fallback: "NONE",
     })]);
-    expect(createWrapper(host).findTabs()!.findTabLinkById("narrator")).not.toBeNull();
-    expect(host.textContent?.match(/degraded \(TIMEOUT\)/g)).toHaveLength(1);
-    expect(host.textContent).not.toContain("no briefing is available");
+    expect(createWrapper(container).findTabs()!.findTabLinkById("narrator")).not.toBeNull();
+    expect(container.textContent?.match(/degraded \(TIMEOUT\)/g)).toHaveLength(1);
+    expect(container.textContent).not.toContain("no briefing is available");
   });
 
   it("bounds historical score and statistics to the expanded phase and follows live again", async () => {
@@ -249,7 +247,7 @@ describe("live replay", () => {
       frame(3, FALL, "BOARD_STATE", fallBoard),
       frame(4, FALL, "NARRATION", { overview: "Fall briefing" }),
     ];
-    await render([...spring, ...fall]);
+    await renderView([...spring, ...fall]);
     expect(scoreProps()).toMatchObject({
       selectedPhase: FALL, board: fallBoard, phaseFrames: fall, cumulativeFrames: [...spring, ...fall],
     });
@@ -258,7 +256,7 @@ describe("live replay", () => {
     expect(scoreProps()).toMatchObject({
       selectedPhase: SPRING, board: BOARD, phaseFrames: spring, cumulativeFrames: spring,
     });
-    expect(host.querySelector('[data-testid="map"]')?.textContent).toBe(FALL);
+    expect(container.querySelector('[data-testid="map"]')?.textContent).toBe(FALL);
 
     const winter = frame(5, "1901-WINTER-ADJUSTMENT", "NARRATION", { overview: "Winter briefing" });
     await poll([winter]);
@@ -282,7 +280,7 @@ describe("live replay", () => {
   });
 
   it("does not use future boards for a historical phase with no available board", async () => {
-    await render([
+    await renderView([
       frame(1, SPRING, "NARRATION", { overview: "Opening briefing" }),
       frame(2, FALL, "BOARD_STATE", { ...BOARD, phase: FALL }),
     ]);
@@ -294,12 +292,12 @@ describe("live replay", () => {
   });
 
   it("advances rendered current and completed steps as live frames arrive", async () => {
-    await render([
+    await renderView([
       frame(1, SPRING, "BOARD_STATE", BOARD),
       frame(2, SPRING, "MESSAGE", { from: "FRANCE", to: "ENGLAND", body: "Hello" }),
     ]);
     function expectSteps(current: string, statuses: string[]) {
-      const steps = createWrapper(host).findSteps()!;
+      const steps = createWrapper(container).findSteps()!;
       expect(steps.getElement().querySelector('[aria-current="step"]')?.textContent).toBe(current);
       expect(steps.findItems().map((item) =>
         item.getElement().querySelector('[role="img"]')?.getAttribute("aria-label"),
@@ -317,10 +315,10 @@ describe("live replay", () => {
   });
 
   it("renders explicit waiting states before any frames arrive", async () => {
-    await render([]);
-    expect(host.textContent).toContain("Waiting for the first phase to begin.");
-    expect(host.textContent).toContain("No board yet.");
-    expect(host.textContent).toContain("No frames yet.");
+    await renderView([]);
+    expect(container.textContent).toContain("Waiting for the first phase to begin.");
+    expect(container.textContent).toContain("No board yet.");
+    expect(container.textContent).toContain("No frames yet.");
     expect(panelContent).toBeNull();
   });
 });
