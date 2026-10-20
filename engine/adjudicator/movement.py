@@ -225,9 +225,11 @@ def _movement_order_outcomes(
 ) -> list[dict[str, Any]]:
     """Summarize every submitted movement-phase order's outcome, for models and the replay UI.
 
-    Every record a submitted agent produced is stamped ``source: "AGENT"``. Units the engine
-    silently defaulted to a hold (no order submitted) are appended as distinct
-    ``source: "SYSTEM_DEFAULT"`` records (ADR 0010), never collapsed into the agent's records.
+    Every record a submitted agent produced is stamped ``attributedTo: "AGENT"``; ``source`` is
+    left as the order's own territory (the supported or convoyed unit for SUPPORT and
+    CONVOY_TRANSPORT). Units the engine silently defaulted to a hold (no order submitted) are
+    appended as distinct ``attributedTo: "SYSTEM_DEFAULT"`` records (ADR 0010), never collapsed
+    into the agent's records.
     """
     prev_units = {(u["power"], u["type"], u["location"]) for u in state["units"]}
     dislodged_by_key = {(d["power"], d["location"]): d for d in dislodged}
@@ -247,7 +249,7 @@ def _movement_order_outcomes(
             {
                 **order,
                 "power": power,
-                "source": "AGENT",
+                "attributedTo": "AGENT",
                 "result": _order_outcome_text(
                     power, order, prev_units, dislodged_by_key, resolutions
                 ),
@@ -269,7 +271,7 @@ def _movement_order_outcomes(
                     "type": "HOLD",
                     "location": location,
                     "power": power,
-                    "source": "SYSTEM_DEFAULT",
+                    "attributedTo": "SYSTEM_DEFAULT",
                     "result": "held",
                     "classification": "DEFENSIVE",
                     "complexity": "LOW",

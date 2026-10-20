@@ -252,8 +252,8 @@ def test_adjudicate_movement_records_omitted_units_as_system_default_holds() -> 
 
     outcomes = result["orderOutcomes"]
     english = [o for o in outcomes if o["power"] == "ENGLAND"]
-    agent_records = [o for o in english if o["source"] == "AGENT"]
-    system_records = [o for o in english if o["source"] == "SYSTEM_DEFAULT"]
+    agent_records = [o for o in english if o["attributedTo"] == "AGENT"]
+    system_records = [o for o in english if o["attributedTo"] == "SYSTEM_DEFAULT"]
 
     # The agent's one submitted order is stamped AGENT.
     assert len(agent_records) == 1
@@ -294,7 +294,7 @@ def test_adjudicate_retreats_records_omitted_disbanded_units_as_system_default()
             "type": "DISBAND",
             "location": "Burgundy",
             "power": "FRANCE",
-            "source": "SYSTEM_DEFAULT",
+            "attributedTo": "SYSTEM_DEFAULT",
             "result": "disbanded",
             "classification": UNKNOWN,
         }
@@ -325,7 +325,7 @@ def test_adjudicate_adjustments_stamp_all_records_agent_with_unknown() -> None:
             "unitType": "ARMY",
             "location": "Berlin",
             "power": "GERMANY",
-            "source": "AGENT",
+            "attributedTo": "AGENT",
             "result": "succeeded",
             "classification": UNKNOWN,
         }

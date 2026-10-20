@@ -317,7 +317,7 @@ def _adjustment_order_outcomes(
 ) -> list[dict[str, Any]]:
     """Summarize every submitted build/disband order's outcome, for models and the replay UI.
 
-    Every record is stamped ``source: "AGENT"`` (builds/disbands are always agent-driven, so
+    Every record is stamped ``attributedTo: "AGENT"`` (builds/disbands are always agent-driven, so
     there is no SYSTEM_DEFAULT record here) and ``classification: "UNKNOWN"`` — the build
     phase has no offensive/defensive intent (ADR 0010).
     """
@@ -341,7 +341,7 @@ def _adjustment_order_outcomes(
                 {
                     **order,
                     "power": power,
-                    "source": "AGENT",
+                    "attributedTo": "AGENT",
                     "result": result,
                     "classification": "UNKNOWN",
                 }

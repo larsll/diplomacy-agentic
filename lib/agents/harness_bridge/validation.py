@@ -111,7 +111,7 @@ def _rejected_entries(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
         {
             "order": entry["order"],
             "reason": entry.get("error") or "Illegal order.",
-            "source": "AGENT",
+            "attributedTo": "AGENT",
             "classification": entry.get("classification", "UNKNOWN"),
             "outcome": "INVALID",
         }
