@@ -16,10 +16,13 @@ top of the vitest setup that already exists:
 - seed a small set of component tests for the pages and components that currently have
   **no** DOM-level coverage: `PowerBadge`, `Scoreboard`, `GamesList`.
 
-The existing `LiveView.test.tsx` (raw `createRoot` + `act` + Cloudscape test-utils) and
-`replayMapSvg.test.ts` / `replayFrameHelpers.test.ts` (pure helper + visual regression)
-stay as-is. They remain correct, and migrating them to RTL is follow-up work, not a
-blocker for this change.
+The existing `replayMapSvg.test.ts` / `replayFrameHelpers.test.ts` (pure helper +
+visual regression) stay as-is. They remain correct, and migrating them to RTL is
+follow-up work, not a blocker for this change.
+
+The existing `LiveView.test.tsx` was the one DOM-level test in the suite, hand-rolled
+with raw `createRoot` + `act` + Cloudscape test-utils. It **is migrated** in this
+change to the same `render` + `userEvent` convention (see "Initial implementation").
 
 `pydip` remains the sole authority for order legality and adjudication (ADR 0001); no
 game-state logic is being changed or re-derived in the browser by this work.
@@ -37,14 +40,15 @@ The `web` package already runs vitest in CI (`.github/workflows/ci.yml`, `web` j
 | `src/components/replayFrameHelpers.test.ts` | Pure helpers |
 | `src/components/replayMapSvg.test.ts` | Visual regression (resvg + pixelmatch) |
 | `src/pages/Replay.test.tsx` | One pure-helper test (`summarizeOrderStatistics`) |
-| `src/pages/LiveView.test.tsx` | **DOM** test — uses raw `createRoot`/`act`, Cloudscape `test-utils/dom`, `vi.useFakeTimers` |
+| `src/pages/LiveView.test.tsx` | **DOM** test — raw `createRoot`/`act` (now migrated to `render` + `userEvent` in this change), Cloudscape `test-utils/dom`, `vi.useFakeTimers` |
 
 So the issue's premise — "only `tsc`/`eslint` gate changes there" — is **stale**: vitest
 has already been introduced, and one DOM-level test file exists. What is actually missing:
 
-1. **No shared DOM-testing convention.** The single DOM test hand-rolls
+1. **No shared DOM-testing convention.** The single DOM test hand-rolled
    `createRoot` + `act` + a bespoke `click(text)` helper. Every subsequent DOM test
-   duplicates that boilerplate.
+   would duplicate that boilerplate — the convention this change introduces
+   (`render` + `screen` + `userEvent`) replaces it.
 2. **No React Testing Library.** No `render`, `screen`, `userEvent`, or `jest-dom`
    matchers; no `setupFiles` entry. `@testing-library/*` is not in `devDependencies`.
 3. **No component tests** for `GamesList`, `NewGame`, `Scoreboard`, `PowerBadge`, or
@@ -91,6 +95,12 @@ Add a single `setupFiles` entry pointing at `web/src/test/setup.ts`:
 ```ts
 // web/src/test/setup.ts
 import "@testing-library/jest-dom/vitest";
+
+// LiveView.test.tsx calls act() directly around each fake-timer advance.
+// React only honours act() when IS_REACT_ACT_ENVIRONMENT is set — RTL's
+// render() sets it for its own calls, but not for the standalone act()
+// invocations used to drive the polling loop, so set it globally here.
+(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 ```
 
 This is the canonical way to register jest-dom matchers with vitest (the `/vitest` entry
@@ -143,10 +153,6 @@ framework-specific internals. That's the pattern the rest of the suite should fo
 
 ### What this change intentionally does *not* do
 
-- It does **not** migrate `LiveView.test.tsx` to RTL. It is correct as-is, and the
-  rewrite would touch the most complex test in the repo (fake timers, `matchMedia`
-  stubs, `vi.useFakeTimers`, Cloudscape `findGrid`/`findColumn` assertions). Better as
-  a focused follow-up.
 - It does **not** add tests for `NewGame` or `scoreStatisticsPanel`. Both are
   meaningfully harder (multi-field form + submit flow, and tabs + tables + `liveView.ts`
   aggregation respectively), and both would benefit from a shared "render page with
@@ -165,10 +171,15 @@ Landed in this PR:
 
 - `web/package.json` / `web/package-lock.json` — three new dev dependencies.
 - `web/vitest.config.ts` — `setupFiles: ["./src/test/setup.ts"]`.
-- `web/src/test/setup.ts` — `import "@testing-library/jest-dom/vitest";`.
+- `web/src/test/setup.ts` — `import "@testing-library/jest-dom/vitest";` and
+  `globalThis.IS_REACT_ACT_ENVIRONMENT = true` (needed because `LiveView.test.tsx`
+  calls `act()` directly for timer-advancing polls, which React requires to be marked
+  as running inside a test environment).
 - `web/src/components/powerBadge.test.tsx` — 3 tests.
 - `web/src/pages/Scoreboard.test.tsx` — 3 tests.
 - `web/src/pages/GamesList.test.tsx` — 6 tests.
+- `web/src/pages/LiveView.test.tsx` — migrated from raw `createRoot`/`act` to `render`
+  + `userEvent`; same 11 tests, unchanged coverage.
 
 Baseline before change: **7 test files, 57 tests** (all passing).
 After change: **10 test files, 69 tests** (all passing), with `tsc -b` clean and
@@ -198,14 +209,11 @@ existing ones.
    panel. Needs a shared fixture for `BoardPayload` + a set of frames (one per phase
    type) and exercises `liveView.ts`'s `aggregateTokenUsage` and
    `calculateTokenUsageCost` at the component level, not just the unit level.
-3. **`LiveView.test.tsx`** — port to `render` + `screen` + `userEvent`. Keep
-   `vi.useFakeTimers` and the `matchMedia` stub; drop the manual `createRoot`/`act`
-   scaffolding. Keep the Cloudscape `findGrid`/`findColumn` assertions.
-4. **`replayParts.tsx`** — the phase-detail parts (Narration / Negotiation / Orders /
+3. **`replayParts.tsx`** — the phase-detail parts (Narration / Negotiation / Orders /
    Resolution / Adjustments panels). Currently only exercised transitively through
    `LiveView.test.tsx`; a dedicated test file would pin their rendering invariants
    directly.
-5. **`Scoreboard` fetch-failure handling** — the `load()` effect in
+4. **`Scoreboard` fetch-failure handling** — the `load()` effect in
    `web/src/pages/Scoreboard.tsx` does not attach a `.catch`, so a rejected
    `getFrames` today produces an unhandled promise rejection and no error UI. The
    component currently has no way to surface a load error to the user (contrast with
@@ -213,7 +221,7 @@ existing ones.
    and an error `StatusIndicator` in the component, or (b) add a test that documents
    and enshrines the current "silent" behaviour and file an issue to fix it. (a) is
    the right fix; it's out of scope for a tests-only change but should be tracked.
-6. **`SplitPanelProvider` / `splitPanelContext`** — low value to test directly
+5. **`SplitPanelProvider` / `splitPanelContext`** — low value to test directly
    (they're a thin wrapper around React context); the consumer tests in
    `LiveView.test.tsx` already cover the panel content. Skip.
 
@@ -231,6 +239,11 @@ existing ones.
   rather than by spying on the hook, so it stays accurate if the import source changes.
 - **`window.confirm`**: spied on per-test with `vi.spyOn(window, "confirm")` and
   restored with `vi.restoreAllMocks()` inside each test to avoid leaking between tests.
+- **`vi.useFakeTimers` + RTL**: `render()` does not set `IS_REACT_ACT_ENVIRONMENT`,
+  so standalone `act()` calls (used to drive the polling loop) need it set globally —
+  done in `web/src/test/setup.ts`. Also, under fake timers `findBy*`/`waitFor` hang;
+  use synchronous queries after `await act(async () => { await vi.advanceTimersByTimeAsync(N); })`,
+  and wire up `userEvent.setup({ advanceTimers: vi.advanceTimersByTime })`.
 
 ## Non-goals
 
@@ -250,6 +263,10 @@ existing ones.
 - [x] `@testing-library/react`, `@testing-library/user-event`, `@testing-library/jest-dom`
       added as dev dependencies.
 - [x] `web/vitest.config.ts` wires in `setupFiles: ["./src/test/setup.ts"]`.
-- [x] `web/src/test/setup.ts` registers `@testing-library/jest-dom/vitest`.
+- [x] `web/src/test/setup.ts` registers `@testing-library/jest-dom/vitest` and sets
+      `IS_REACT_ACT_ENVIRONMENT` for the standalone `act()` calls used to drive the
+      `LiveView` polling loop.
+- [x] `web/src/pages/LiveView.test.tsx` migrated from raw `createRoot`/`act` to
+      `render` + `userEvent`; all 11 tests still pass with unchanged coverage.
 - [x] `npm test`, `npx tsc -b`, `npx eslint .` all green in `web/`.
 - [ ] CI's `web` job picks up the new tests automatically (no workflow change needed).
