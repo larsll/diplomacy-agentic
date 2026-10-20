@@ -33,7 +33,11 @@ Readiness is re-evaluated after each new inbox, since new information may change
 During the orders phase, `submit_orders` becomes the required action — a separate call from any
 negotiation-time readiness signal. Between adjudication and the next negotiation round,
 `diary_entry` is the required action: a private `{summary, plan}` reflection on the resolved phase,
-written as a `DIARY_ENTRY` frame, never shown to other powers. A malformed or unknown tool call is
+written as a `DIARY_ENTRY` frame, never shown to other powers. The diary prompt names the phase
+that just resolved (Spring movement, Fall movement, or Winter adjustment, derived from the next
+`gameState.phase`) and what follows it. After the Winter adjustment it adds a personal note for
+the reading power: builds made, builds blocked by occupied home centers or waived, forced
+disbands, or that no adjustment was needed. A malformed or unknown tool call is
 a distinct, catchable failure.
 
 **Deception between agents is expected game behavior, not a safety failure** — see

@@ -552,6 +552,136 @@ def test_harness_bridge_surfaces_diary_entry_call(monkeypatch: pytest.MonkeyPatc
     assert "never seen by other powers" in prompt
 
 
+def _adjustment_diary_prompt(power: str, game_state: dict[str, Any]) -> str:
+    return _render_turn_context(
+        {
+            "phase": "diary",
+            "power": power,
+            "gameState": {"map": "standard", "phase": "1905-SPRING-MOVEMENT", **game_state},
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("next_phase", "resolved", "upcoming"),
+    [
+        (
+            "1902-FALL-MOVEMENT",
+            "Spring movement (and any retreats) has resolved",
+            "Fall negotiation",
+        ),
+        (
+            "1902-WINTER-ADJUSTMENT",
+            "Fall movement (and any retreats) has resolved",
+            "Winter adjustment",
+        ),
+        ("1903-SPRING-MOVEMENT", "The Winter adjustment has resolved", "Spring negotiation"),
+    ],
+)
+def test_diary_prompt_names_the_phase_that_just_resolved(
+    next_phase: str, resolved: str, upcoming: str
+) -> None:
+    prompt = _render_turn_context(
+        {
+            "phase": "diary",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": next_phase},
+        }
+    )
+
+    assert resolved in prompt
+    assert upcoming in prompt
+    assert "movement phase has resolved" not in prompt
+    # No adjustmentCounts in this state, so no personal adjustment note is rendered.
+    assert "Your Winter adjustment" not in prompt
+
+
+def test_adjustment_diary_prompt_reports_blocked_builds_to_the_owed_power() -> None:
+    prompt = _adjustment_diary_prompt(
+        "RUSSIA",
+        {
+            "adjustmentCounts": {"RUSSIA": 1, "FRANCE": 0},
+            "orderOutcomes": [
+                {
+                    "type": "WAIVE",
+                    "power": "RUSSIA",
+                    "count": 1,
+                    "attributedTo": "SYSTEM_DEFAULT",
+                    "result": "blocked, no unoccupied home supply center",
+                }
+            ],
+        },
+    )
+
+    assert "The Winter adjustment has resolved" in prompt
+    assert "Before Spring negotiation begins" in prompt
+    assert "movement phase" not in prompt
+    assert "you were owed 1 build(s) and built 0" in prompt
+    assert "1 build(s) could not be used" in prompt
+    assert "Vacate a home center" in prompt
+    assert "Builds are never banked" in prompt
+
+
+def test_adjustment_diary_prompt_reports_a_chosen_waiver() -> None:
+    prompt = _adjustment_diary_prompt(
+        "AUSTRIA",
+        {
+            "adjustmentCounts": {"AUSTRIA": 2},
+            "orderOutcomes": [
+                {
+                    "type": "BUILD",
+                    "power": "AUSTRIA",
+                    "unitType": "ARMY",
+                    "location": "Vienna",
+                    "result": "succeeded",
+                },
+                {
+                    "type": "WAIVE",
+                    "power": "AUSTRIA",
+                    "count": 1,
+                    "attributedTo": "AGENT",
+                    "result": "waived",
+                },
+            ],
+        },
+    )
+
+    assert "owed 2 build(s) and built 1" in prompt
+    assert "You chose not to use 1 build(s)" in prompt
+    assert "could not be used" not in prompt
+
+
+def test_adjustment_diary_prompt_reports_no_adjustment_needed() -> None:
+    prompt = _adjustment_diary_prompt(
+        "FRANCE",
+        {
+            "adjustmentCounts": {"FRANCE": 0, "RUSSIA": 1},
+            "units": [
+                {"power": "FRANCE", "type": "ARMY", "location": "Paris"},
+                {"power": "RUSSIA", "type": "ARMY", "location": "Moscow"},
+            ],
+            "supplyCenters": {"FRANCE": ["Paris"], "RUSSIA": ["Moscow"]},
+        },
+    )
+
+    assert "none needed - your 1 unit(s) matched your 1 supply center(s)" in prompt
+    assert "owed" not in prompt
+
+
+def test_adjustment_diary_prompt_reports_forced_disbands() -> None:
+    prompt = _adjustment_diary_prompt(
+        "ITALY",
+        {
+            "adjustmentCounts": {"ITALY": -1},
+            "orderOutcomes": [
+                {"type": "DISBAND", "power": "ITALY", "location": "Rome", "result": "disbanded"}
+            ],
+        },
+    )
+
+    assert "had to disband 1; 1 disband order(s) were applied" in prompt
+
+
 def test_harness_bridge_surfaces_narrate_call(monkeypatch: pytest.MonkeyPatch) -> None:
     harness_client = Mock()
     harness_client.invoke_harness.return_value = {

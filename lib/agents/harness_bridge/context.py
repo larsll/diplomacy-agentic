@@ -199,11 +199,85 @@ def _render_builds_context(event: Mapping[str, Any]) -> str:
 
 def _render_diary_context(event: Mapping[str, Any]) -> str:
     outcomes = _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
+    # The diary runs right after a phase resolves, so gameState.phase is the phase that comes next:
+    # FALL after Spring movement, WINTER-ADJUSTMENT after Fall movement, SPRING after Winter.
+    match = re.match(r"^\d+-(SPRING|FALL|WINTER)", str(event["gameState"].get("phase", "")))
+    season = match.group(1) if match else None
+    resolved, upcoming = _DIARY_PHASE_TEXT.get(
+        season, ("The movement phase has resolved.", "Before the next round of negotiation begins")
+    )
+    adjustment = _describe_adjustment_result(event) if season == "SPRING" else ""
     return (
-        "The movement phase has resolved. Before the next round of negotiation begins, call "
-        "diary_entry to privately record what happened and your plan for next steps. This is "
-        f"never seen by other powers.{outcomes}\n\n"
+        f"{resolved} {upcoming}, call diary_entry to privately record what happened and your "
+        f"plan for next steps. This is never seen by other powers.{adjustment}{outcomes}\n\n"
         "Resolved game state:\n" + json.dumps(event["gameState"], sort_keys=True)
+    )
+
+
+_DIARY_PHASE_TEXT = {
+    "FALL": (
+        "Spring movement (and any retreats) has resolved.",
+        "Before Fall negotiation begins",
+    ),
+    "WINTER": (
+        "Fall movement (and any retreats) has resolved.",
+        "Before the Winter adjustment (where you build or disband to match your supply centers; "
+        "there is no negotiation first)",
+    ),
+    "SPRING": (
+        "The Winter adjustment has resolved.",
+        "Before Spring negotiation begins",
+    ),
+}
+
+
+def _describe_adjustment_result(event: Mapping[str, Any]) -> str:
+    """Spell out, for the reading power only, what the Winter adjustment did (or did not) do.
+
+    A power whose unit count already matched its supply-center count is never polled, so it has
+    no order outcome at all - without this note it would get no personal feedback.
+    """
+    state = event["gameState"]
+    power = event.get("power")
+    required_count = (state.get("adjustmentCounts") or {}).get(power)
+    if required_count is None:
+        return ""
+    own = [outcome for outcome in state.get("orderOutcomes") or [] if outcome.get("power") == power]
+    if required_count == 0:
+        units = sum(1 for unit in state.get("units") or [] if unit.get("power") == power)
+        centers = len((state.get("supplyCenters") or {}).get(power, []))
+        return (
+            f"\n\nYour Winter adjustment: none needed - your {units} unit(s) matched your "
+            f"{centers} supply center(s), so you neither built nor disbanded."
+        )
+    if required_count < 0:
+        disbanded = sum(1 for outcome in own if outcome.get("type") == "DISBAND")
+        return (
+            f"\n\nYour Winter adjustment: you held more units than supply centers and had to "
+            f"disband {abs(required_count)}; {disbanded} disband order(s) were applied."
+        )
+    built = sum(
+        1
+        for outcome in own
+        if outcome.get("type") == "BUILD" and outcome.get("result") == "succeeded"
+    )
+    note = f"\n\nYour Winter adjustment: you were owed {required_count} build(s) and built {built}."
+    waive = next((outcome for outcome in own if outcome.get("type") == "WAIVE"), None)
+    if waive is None:
+        return note
+    if waive.get("attributedTo") == "SYSTEM_DEFAULT":
+        reason = (
+            f" {waive.get('count')} build(s) could not be used: every home supply center was "
+            "occupied or lost. Vacate a home center during Fall movement to be able to build "
+            "next Winter."
+        )
+    else:
+        reason = f" You chose not to use {waive.get('count')} build(s)."
+    return (
+        note
+        + reason
+        + " Builds are never banked; you will be owed them again next Winter only if you still "
+        "hold more supply centers than units and a home center is free then."
     )
 
 
