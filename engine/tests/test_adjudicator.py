@@ -139,6 +139,87 @@ def test_validate_orders_reports_when_the_supported_unit_cannot_reach_the_destin
         )
 
 
+def _german_state_with_fleets_near_holland(holland_fleet: bool = False) -> dict[str, object]:
+    units = [
+        {"power": "GERMANY", "type": "ARMY", "location": "Belgium"},
+        {"power": "GERMANY", "type": "FLEET", "location": "Helgoland Bight"},
+        {"power": "GERMANY", "type": "ARMY", "location": "Ruhr"},
+    ]
+    if holland_fleet:
+        units.append({"power": "GERMANY", "type": "FLEET", "location": "Holland Coast"})
+    return {**initialize_standard_game(), "units": units}
+
+
+def test_validate_orders_accepts_a_fleet_support_into_a_bare_single_coast_name() -> None:
+    # Issue #115: the same bare name is already accepted for the fleet's own MOVE.
+    validate_orders(
+        _german_state_with_fleets_near_holland(),
+        "GERMANY",
+        [
+            {
+                "type": "SUPPORT",
+                "location": "Belgium",
+                "source": "Helgoland Bight",
+                "destination": "Holland",
+            },
+            {"type": "MOVE", "location": "Helgoland Bight", "destination": "Holland"},
+        ],
+    )
+
+
+def test_validate_orders_accepts_a_support_hold_naming_a_fleet_by_its_bare_name() -> None:
+    validate_orders(
+        _german_state_with_fleets_near_holland(holland_fleet=True),
+        "GERMANY",
+        [
+            {
+                "type": "SUPPORT",
+                "location": "Ruhr",
+                "source": "Holland",
+                "destination": "Holland",
+            }
+        ],
+    )
+
+
+def test_adjudicate_movement_gives_a_bare_name_fleet_support() -> None:
+    result = adjudicate_movement(
+        _german_state_with_fleets_near_holland(),
+        {
+            "GERMANY": [
+                {
+                    "type": "SUPPORT",
+                    "location": "Belgium",
+                    "source": "Helgoland Bight",
+                    "destination": "Holland",
+                },
+                {"type": "MOVE", "location": "Helgoland Bight", "destination": "Holland"},
+            ]
+        },
+    )
+
+    support = next(o for o in result["orderOutcomes"] if o["type"] == "SUPPORT")
+    assert support["result"] == "support given"
+    assert {"power": "GERMANY", "type": "FLEET", "location": "Holland Coast"} in result["units"]
+
+
+def test_validate_orders_still_rejects_an_army_support_into_a_single_coast_fleet_node() -> None:
+    # Normalization only applies to a supported FLEET; an army still cannot enter the coast node.
+    with pytest.raises(IllegalOrderError, match="cannot be supported into"):
+        validate_orders(
+            _german_state_with_fleets_near_holland(),
+            "GERMANY",
+            [
+                {
+                    "type": "SUPPORT",
+                    "location": "Ruhr",
+                    "source": "Belgium",
+                    "destination": "Holland Coast",
+                }
+            ],
+        )
+
+
 def test_validate_orders_reports_when_the_supporting_unit_cannot_reach_the_destination() -> None:
     state = initialize_standard_game()
 
