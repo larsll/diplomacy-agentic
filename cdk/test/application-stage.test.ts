@@ -510,6 +510,26 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
         ]),
       },
     });
+    // BudgetStop finalizes the game, which queries its frames: it needs Query, not just writes.
+    const budgetStopPolicy = Object.values(
+      orchestrationTemplate.findResources("AWS::IAM::Policy") as Record<
+        string,
+        {
+          Properties: {
+            Roles?: { Ref?: string }[];
+            PolicyDocument: { Statement: { Action: string | string[] }[] };
+          };
+        }
+      >,
+    ).find((policy) =>
+      policy.Properties.Roles?.some((role) => role.Ref?.startsWith("BudgetStopServiceRole")),
+    );
+    const budgetStopActions = (budgetStopPolicy?.Properties.PolicyDocument.Statement ?? []).flatMap(
+      (statement) => statement.Action,
+    );
+    expect(budgetStopActions).toEqual(
+      expect.arrayContaining(["dynamodb:Query", "dynamodb:BatchWriteItem", "dynamodb:GetItem"]),
+    );
     orchestrationTemplate.hasResourceProperties("AWS::StepFunctions::StateMachine", {
       LoggingConfiguration: {
         Level: "ALL",

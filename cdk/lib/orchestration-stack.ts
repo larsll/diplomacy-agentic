@@ -90,7 +90,8 @@ export class OrchestrationStack extends StageStack {
         retention: logs.RetentionDays.ONE_WEEK,
       }),
     });
-    props.framesTable.grant(budgetStop, "dynamodb:BatchWriteItem");
+    // finalize_game queries the game's frames to compute the stats block.
+    props.framesTable.grant(budgetStop, "dynamodb:Query", "dynamodb:BatchWriteItem");
     props.gamesTable.grant(budgetStop, "dynamodb:GetItem", "dynamodb:UpdateItem");
     const negotiationTurn = new lambda.Function(this, "NegotiationTurn", {
       runtime: lambda.Runtime.PYTHON_3_14,
