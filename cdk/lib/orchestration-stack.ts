@@ -90,7 +90,8 @@ export class OrchestrationStack extends StageStack {
         retention: logs.RetentionDays.ONE_WEEK,
       }),
     });
-    props.framesTable.grant(budgetStop, "dynamodb:BatchWriteItem");
+    // finalize_game queries the game's frames to compute the stats block.
+    props.framesTable.grant(budgetStop, "dynamodb:Query", "dynamodb:BatchWriteItem");
     props.gamesTable.grant(budgetStop, "dynamodb:GetItem", "dynamodb:UpdateItem");
     const negotiationTurn = new lambda.Function(this, "NegotiationTurn", {
       runtime: lambda.Runtime.PYTHON_3_14,
@@ -418,9 +419,14 @@ export class OrchestrationStack extends StageStack {
       result: sfn.Result.fromObject({ complete: true }),
       resultPath: "$.negotiationComplete",
     });
+    // $.runtimes shrinks as powers are eliminated, so the Map result can hold fewer than one entry
+    // per configured power; a slot that is absent must count as ready rather than fail the Choice.
     const allPowersReady = sfn.Condition.and(
       ...Object.keys(props.runtimeArns).map((_, index) =>
-        sfn.Condition.booleanEquals(`$.negotiationTurns[${index}].result.ready`, true),
+        sfn.Condition.or(
+          sfn.Condition.isNotPresent(`$.negotiationTurns[${index}]`),
+          sfn.Condition.booleanEquals(`$.negotiationTurns[${index}].result.ready`, true),
+        ),
       ),
     );
     const incrementNegotiationRound = new sfn.Pass(this, "IncrementNegotiationRound", {
@@ -989,7 +995,7 @@ export class OrchestrationStack extends StageStack {
         "gameId.$": "$.gameId",
         frame: {
           type: "ELIMINATION",
-          "phase.$": "$.gameState.phase",
+          "phase.$": "$.resolutionPhase.phase",
           "timestamp.$": "$$.State.EnteredTime",
           payload: { "powers.$": "$.activePowers.eliminated" },
         },
@@ -1006,11 +1012,14 @@ export class OrchestrationStack extends StageStack {
       .otherwise(updateActiveRuntimes);
     writeEliminationFrame.next(updateActiveRuntimes);
     selectActivePowers.next(checkEliminations);
+    // Eliminations are written before the adjustments RESOLUTION/BOARD_STATE frames, and under the
+    // Winter phase that caused them ($.gameState.phase has already advanced to the next Spring),
+    // so the replay shows the elimination in Winter and the Winter group still ends on its own
+    // RESOLUTION rather than on a frame that follows the next phase's board.
     selectAdjustmentRuntimes
       .next(buildTurns)
       .next(captureAdjustmentsResolutionPhase)
       .next(adjudicateAdjustments)
-      .next(writeAdjustmentsResolutionFrames)
       .next(selectActivePowers);
     // A power's supply-center count can only reach 18 while it still has a Runtime entry
     // (eliminated powers were already dropped from $.runtimes by SelectActivePowers above).
@@ -1106,7 +1115,11 @@ export class OrchestrationStack extends StageStack {
     // Only Winter Adjustments (year-end) reaches BuildsDiaryPhase, so only that path checks win
     // conditions and advances the turn counter. Both paths check spend after their turn completes,
     // then fire the season narrator (recapping the season that just ended) before negotiation.
-    updateActiveRuntimes.next(buildsDiaryPhase).next(markYearEnd).next(checkSpend);
+    updateActiveRuntimes
+      .next(writeAdjustmentsResolutionFrames)
+      .next(buildsDiaryPhase)
+      .next(markYearEnd)
+      .next(checkSpend);
     markSeasonNarrator.next(invokeNarratorTurn);
 
     // The narrator no longer fires after movement. It now fires once per season, right before

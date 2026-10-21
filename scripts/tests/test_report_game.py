@@ -422,3 +422,34 @@ def test_build_report_summarizes_salvaged_retreat() -> None:
     report = build_report(frames)
 
     assert "FRANCE: A Paris -> Brest RETREAT (succeeded)" in report
+
+
+def test_build_report_notes_blocked_builds_and_tolerates_malformed_rejected_support() -> None:
+    frames = [
+        _INITIAL_BOARD,
+        {
+            "type": "ORDER_SUBMITTED",
+            "payload": {
+                "power": "FRANCE",
+                "orders": [],
+                "blockedReason": "NO_FREE_HOME_CENTER",
+                "requiredCount": 1,
+            },
+        },
+        {
+            "type": "DEGRADED_EVENT",
+            "payload": {
+                "power": "GERMANY",
+                "fallback": "SALVAGE",
+                "orders": [],
+                "rejected": [
+                    {"order": {"type": "SUPPORT", "location": "Munich"}, "reason": "no source"}
+                ],
+            },
+        },
+    ]
+
+    report = build_report(frames)
+
+    assert "FRANCE owed 1 build(s) but every home supply center is occupied" in report
+    assert "rejected: Munich Support None -> None" in report

@@ -58,11 +58,15 @@ def _build_command(
     if order_type == "CONVOY_MOVE":
         return ConvoyMoveCommand(player, unit, order["destination"])
 
-    supported_unit = _find_unit(players, order["source"])
+    supported_unit = _find_unit(game_map, players, order["source"])
+    destination = order["destination"]
     if order_type == "SUPPORT":
-        _check_support_reachable(game_map, unit, supported_unit, order["destination"])
-        return SupportCommand(player, unit, supported_unit, order["destination"])
-    return ConvoyTransportCommand(player, unit, supported_unit, order["destination"])
+        # Mirror the MOVE branch: a fleet's bare single-coast destination means its coast node.
+        if supported_unit.unit_type == UnitTypes.FLEET:
+            destination = _resolve_fleet_destination(game_map, destination)
+        _check_support_reachable(game_map, unit, supported_unit, destination)
+        return SupportCommand(player, unit, supported_unit, destination)
+    return ConvoyTransportCommand(player, unit, supported_unit, destination)
 
 
 def _missing_destination_message(order_type: str, order: Mapping[str, Any]) -> str:
@@ -152,16 +156,21 @@ def _check_support_reachable(
         )
 
 
-def _find_unit(players: Mapping[str, Player], location: str) -> Unit:
-    try:
-        return next(
-            unit
-            for player in players.values()
-            for unit in player.units
-            if unit.position == location
+def _find_unit(game_map: Any, players: Mapping[str, Player], location: str) -> Unit:
+    # A fleet on a single-coast territory sits at "<Territory> Coast"; accept the bare name too.
+    for candidate in (location, _resolve_fleet_destination(game_map, location)):
+        found = next(
+            (
+                unit
+                for player in players.values()
+                for unit in player.units
+                if unit.position == candidate
+            ),
+            None,
         )
-    except StopIteration:
-        raise IllegalOrderError(f"No unit found at '{location}' to support or convoy.") from None
+        if found is not None:
+            return found
+    raise IllegalOrderError(f"No unit found at '{location}' to support or convoy.")
 
 
 def _resolve_fleet_destination(game_map: Any, destination: str) -> str:

@@ -140,7 +140,11 @@ export function FrameLine({
       return (
         <Box>
           <PowerBadge power={str(payload, "power")} />{" "}
-          {orders.map((order) => formatOrder(order)).join("; ")}
+          {orders.length > 0
+            ? orders.map((order) => formatOrder(order)).join("; ")
+            : str(payload, "blockedReason") === "NO_FREE_HOME_CENTER"
+              ? `cannot build (${str(payload, "requiredCount") || "?"} owed): every home supply center is occupied`
+              : "submitted no orders"}
         </Box>
       );
     }

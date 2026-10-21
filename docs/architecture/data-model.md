@@ -95,7 +95,9 @@ Example payloads:
 // payload is an array of per-order records. `source` is the order's own source: the supported
 // or convoyed territory on SUPPORT / CONVOY_TRANSPORT (not an attribution). Who produced the
 // record is `attributedTo` (AGENT | SYSTEM_DEFAULT), per ADR 0010. Movement records also carry
-// the engine-stamped `unitType` of the ordered unit.
+// the engine-stamped `unitType` of the ordered unit. A Winter record `{ "type": "WAIVE", "power",
+// "count", "result": "blocked, no unoccupied home supply center" | "waived" }` says how many owed
+// builds a polled power did not use and why; it has no `location`.
 [ { "type": "SUPPORT", "location": "Marseilles", "unitType": "ARMY", "source": "Paris", "destination": "Burgundy", "power": "FRANCE", "attributedTo": "AGENT", "classification": "OFFENSIVE", "complexity": "MEDIUM", ... }, ... ]
 
 // BOARD_STATE
@@ -106,7 +108,12 @@ Example payloads:
 // (the phase here is the season about to begin). Spring 1901 is a short welcome note.
 { "overview": "...", "countries": [{ "power": "FRANCE", "note": "..." }], "opportunities": ["..."], "summary": "..." }
 
+// ORDER_SUBMITTED for a builds turn where nothing legal can be built (every home supply center
+// occupied) skips the model call and carries `"orders": []`, `"blockedReason":
+// "NO_FREE_HOME_CENTER"` and `"requiredCount"`.
+
 // ELIMINATION
+// Its phase is the Winter phase whose adjustments dropped the power to zero supply centers.
 { "powers": ["GERMANY"] }   // one or more powers dropped to zero supply centers this turn
 
 // GAME_END

@@ -24,6 +24,10 @@ describe("formatOrder", () => {
     );
   });
 
+  it("renders a WAIVE outcome without a location", () => {
+    expect(formatOrder({ type: "WAIVE", count: 2 })).toBe("WAIVE 2 build(s)");
+  });
+
   it("never emits 'undefined' for a missing type and keeps the available fields", () => {
     // Issue #71: a salvaged order that omitted "type" (location + destination only).
     const text = formatOrder({ location: "Budapest", destination: "Trieste" });

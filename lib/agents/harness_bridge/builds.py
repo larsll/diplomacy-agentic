@@ -195,6 +195,42 @@ def _confirm_build_forfeiture(
     return _ForfeitFailure(error_detail, order_warnings, rejected)
 
 
+def _write_builds_blocked(
+    game_id: str, power: str, phase: str, required_count: int
+) -> dict[str, Any]:
+    """Record that a power is owed builds but every home supply center is occupied.
+
+    No model call is made: nothing legal can be built, so asking (and then re-asking to confirm
+    the forfeiture) only costs tokens and can spuriously degrade the turn. The resolution's
+    ``WAIVE`` outcome tells the models about it in the next phase.
+    """
+    _log_event(
+        logging.INFO,
+        "Skipping builds turn: no unoccupied home supply center",
+        gameId=game_id,
+        power=power,
+        phase=phase,
+        requiredCount=required_count,
+    )
+    write_frames(
+        game_id,
+        [
+            {
+                "type": "ORDER_SUBMITTED",
+                "phase": phase,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "payload": {
+                    "power": power,
+                    "orders": [],
+                    "blockedReason": "NO_FREE_HOME_CENTER",
+                    "requiredCount": required_count,
+                },
+            }
+        ],
+    )
+    return {"power": power, "orders": []}
+
+
 def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Run one power's builds turn end-to-end: invoke, validate, persist."""
     event = {**event, "harnessArn": event.get("runtimeArn") or event["harnessArn"]}
@@ -203,6 +239,14 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
     power = event["power"]
     game_state = event["gameState"]
     phase = game_state["phase"]
+    required_count = event.get("requiredCount")
+    if (
+        isinstance(required_count, int)
+        and required_count > 0
+        and "availableBuildLocations" in event
+        and not event["availableBuildLocations"]
+    ):
+        return _write_builds_blocked(game_id, power, phase, required_count)
     retry_limit = event["config"]["timing"]["orderRetryLimit"]
     timeout_s = event["config"]["timing"]["modelCallTimeoutSeconds"]
     messages: list[dict[str, Any]] = [

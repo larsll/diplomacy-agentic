@@ -163,6 +163,16 @@ After every two phases (one full "turn" of negotiation + orders), an **adjustmen
 - Each power may **build** new units in any home supply center it currently holds that is empty
   of its own units. A build is declared as a choice of unit type (ARMY or FLEET) at a home
   center.
+- You can build only as many units as you have **empty home supply centers you still control**,
+  even if you hold more supply centers than units. A home center occupied by any unit (yours or
+  another power's), or held by another power, cannot be built in. If you are owed builds but no
+  home center is free, you cannot build that Winter: no builds turn is requested and the builds
+  go unused. Builds are never banked, because the count is recomputed each Winter as supply
+  centers minus units. You are owed them again next Winter only if you still hold more centers
+  than units *and* a home center is free then. The next phase's order results report this as a
+  `WAIVE` entry ("blocked, no unoccupied home supply center").
+- To keep your build entitlement, vacate your home centers during Fall movement: a unit that
+  moves out of a home center in Fall frees it for a build in the following Winter adjustment.
 - A power that holds **more** units than supply centers at the start of the adjustment must
   **dismantle** (remove) the excess; you must submit an explicit disband order for each excess
   unit through the same structured tools, naming which unit(s) to remove.
