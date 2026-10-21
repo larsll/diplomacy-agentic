@@ -39,7 +39,13 @@
         "GitHub.vscode-pull-request-github"
       ],
       "settings": {
-        "python.defaultInterpreterPath": "${containerWorkspaceFolder}/.venv/bin/python3.14"
+        "python.defaultInterpreterPath": "${containerWorkspaceFolder}/.venv/bin/python3.14",
+        "files.watcherExclude": {
+          ".venv/**": true,
+          "**/node_modules/**": true,
+          "**/cdk.out/**": true,
+          ".*_cache/**": true
+        }
       }
     }
   },
