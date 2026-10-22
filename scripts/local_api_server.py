@@ -84,7 +84,16 @@ def _make_handler(environment: dict[str, str]) -> type[BaseHTTPRequestHandler]:
                     "queryStringParameters": {key: values[0] for key, values in query.items()}
                     or None,
                     "body": body,
-                    "requestContext": {"authorizer": {"claims": {"sub": _LOCAL_USER_SUB}}},
+                    # The local dev user is treated as a creator so every route (including
+                    # game creation, abort, and delete) is reachable without real Cognito.
+                    "requestContext": {
+                        "authorizer": {
+                            "claims": {
+                                "sub": _LOCAL_USER_SUB,
+                                "cognito:groups": ["GameCreators"],
+                            }
+                        }
+                    },
                 }
                 response = handler(event, None)
                 self.send_response(response["statusCode"])

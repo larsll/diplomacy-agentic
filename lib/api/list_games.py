@@ -23,6 +23,7 @@ from typing import Any, cast
 import boto3
 from boto3.dynamodb.conditions import Key
 
+from api.authz import CREATOR, VIEWER, require_role
 from api.cors import cors_headers
 from api.step_functions import reconcile_status
 from orchestration.game_finalizer import finalize_game
@@ -32,6 +33,8 @@ _PAGE_SIZE = 20
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Query the games table's ByCreatedAt GSI for META items, newest first."""
+    if (denied := require_role(event, {CREATOR, VIEWER})) is not None:
+        return denied
     table = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
     query_kwargs: dict[str, Any] = {
         "IndexName": "ByCreatedAt",
@@ -46,10 +49,7 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     result = table.query(**query_kwargs)
     stepfunctions = boto3.client("stepfunctions")
     state_machine_arn = os.environ["STATE_MACHINE_ARN"]
-    games = [
-        _reconciled_game(stepfunctions, state_machine_arn, item)
-        for item in result["Items"]
-    ]
+    games = [_reconciled_game(stepfunctions, state_machine_arn, item) for item in result["Items"]]
     filters = _parse_filters(event.get("queryStringParameters") or {})
     games = _apply_filters(games, filters)
     body: dict[str, Any] = {"games": games}

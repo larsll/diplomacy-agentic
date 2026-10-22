@@ -8,6 +8,7 @@ from typing import Any
 
 import boto3
 
+from api.authz import CREATOR, require_role
 from api.cors import cors_headers
 from api.step_functions import reconcile_status
 from orchestration.game_finalizer import finalize_game
@@ -21,6 +22,8 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     ``RUNNING`` — its Step Functions execution is in flight and not yet
     stalled — must be aborted first, so the delete is rejected with 409.
     """
+    if (denied := require_role(event, {CREATOR})) is not None:
+        return denied
     game_id = event["pathParameters"]["gameId"]
     creator = event["requestContext"]["authorizer"]["claims"]["sub"]
 

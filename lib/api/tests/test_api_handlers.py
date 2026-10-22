@@ -51,7 +51,11 @@ def test_create_game_persists_resolved_config_then_starts_execution(monkeypatch:
         response = lambda_handler(
             {
                 "body": json.dumps({"timing": {"maxNegotiationRounds": 1}}),
-                "requestContext": {"authorizer": {"claims": {"sub": "user-123"}}},
+                "requestContext": {
+                    "authorizer": {
+                        "claims": {"sub": "user-123", "cognito:groups": ["GameCreators"]}
+                    }
+                },
             },
             None,
         )
@@ -85,7 +89,11 @@ def test_create_game_rejects_invalid_config_without_starting_execution(monkeypat
         response = lambda_handler(
             {
                 "body": json.dumps({"budget": {"maxSpendUsd": 0}}),
-                "requestContext": {"authorizer": {"claims": {"sub": "user-123"}}},
+                "requestContext": {
+                    "authorizer": {
+                        "claims": {"sub": "user-123", "cognito:groups": ["GameCreators"]}
+                    }
+                },
             },
             None,
         )
