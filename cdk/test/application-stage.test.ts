@@ -124,12 +124,15 @@ describe.each(["dev", "demo"] as const)("%s game creation infrastructure", (name
     // Exactly two Cognito groups, named GameCreators and GameViewers — no self-signup,
     // no admin UI, no extra groups are introduced.
     apiTemplate.resourceCountIs("AWS::Cognito::UserPoolGroup", 2);
-    const groupLogicalIds = Object.keys(
-      apiTemplate.findResources("AWS::Cognito::UserPoolGroup")
-    ).sort();
-    // The group name is baked into the construct's logical ID.
-    expect(groupLogicalIds.some((id) => id.includes("GameCreators"))).toBe(true);
-    expect(groupLogicalIds.some((id) => id.includes("GameViewers"))).toBe(true);
+    // `GroupName` is the actual Cognito group name that appears in the user's
+    // `cognito:groups` claim; it must match the constants in `lib/api/authz.py`
+    // and `web/src/auth.ts`.
+    apiTemplate.hasResourceProperties("AWS::Cognito::UserPoolGroup", {
+      GroupName: "GameCreators",
+    });
+    apiTemplate.hasResourceProperties("AWS::Cognito::UserPoolGroup", {
+      GroupName: "GameViewers",
+    });
   });
 
   test("gives every status-reconciling handler the frames table for finalize_game", () => {
