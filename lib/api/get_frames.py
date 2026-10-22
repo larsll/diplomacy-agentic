@@ -10,6 +10,7 @@ from typing import Any, cast
 import boto3
 from boto3.dynamodb.conditions import Key
 
+from api.authz import CREATOR, VIEWER, require_role
 from api.cors import cors_headers
 
 _DEFAULT_PAGE_SIZE = 200
@@ -17,6 +18,8 @@ _DEFAULT_PAGE_SIZE = 200
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Query one game's frames in play order, starting after an optional cursor."""
+    if (denied := require_role(event, {CREATOR, VIEWER})) is not None:
+        return denied
     game_id = event["pathParameters"]["gameId"]
     params = event.get("queryStringParameters") or {}
     table = boto3.resource("dynamodb").Table(os.environ["FRAMES_TABLE_NAME"])

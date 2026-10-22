@@ -25,6 +25,8 @@ export class ApiStack extends StageStack {
   public readonly api: apigateway.RestApi;
   public readonly userPool: cognito.UserPool;
   public readonly userPoolClient: cognito.UserPoolClient;
+  public readonly gameCreatorsGroup: cognito.UserPoolGroup;
+  public readonly gameViewersGroup: cognito.UserPoolGroup;
 
   public constructor(scope: Construct, id: string, props: ApiStackProps) {
     super(scope, id, props);
@@ -131,6 +133,15 @@ export class ApiStack extends StageStack {
       signInAliases: { email: true },
       passwordPolicy: { minLength: 12 },
       removalPolicy: props.retain ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
+    });
+    // Exactly two application groups (issue 118): creators can create/abort/delete; viewers
+    // can read. Authorization is enforced server-side from the `cognito:groups` claim —
+    // see lib/api/authz.py. Users in neither group are denied application access.
+    this.gameCreatorsGroup = this.userPool.addGroup("GameCreators", {
+      description: "Can create, abort, and delete games; also has read access.",
+    });
+    this.gameViewersGroup = this.userPool.addGroup("GameViewers", {
+      description: "Read-only access to games, replays, and scoreboards.",
     });
     const userPoolDomain = this.userPool.addDomain("UserPoolDomain", {
       cognitoDomain: { domainPrefix: `ai-diplomacy-${props.namespace}-${this.account}` },

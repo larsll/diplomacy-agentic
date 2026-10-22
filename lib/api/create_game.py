@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import boto3
 
+from api.authz import CREATOR, require_role
 from api.cors import cors_headers
 from config.game_config import InvalidGameConfigError, merge_game_config
 
@@ -23,6 +24,8 @@ _ADJUSTMENT_PHASES_ESTIMATE = 5
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Persist a validated game and start the orchestration execution."""
+    if (denied := require_role(event, {CREATOR})) is not None:
+        return denied
     try:
         body = json.loads(event.get("body") or "{}")
         resolved_config = merge_game_config(body, defaults=_load_default_config())

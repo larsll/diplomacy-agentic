@@ -1,4 +1,6 @@
 import AppLayout from "@cloudscape-design/components/app-layout";
+import Alert from "@cloudscape-design/components/alert";
+import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
 import SplitPanel from "@cloudscape-design/components/split-panel";
 import Spinner from "@cloudscape-design/components/spinner";
@@ -7,7 +9,7 @@ import SideNavigation from "@cloudscape-design/components/side-navigation";
 import { Component, Suspense, lazy, type ReactNode, useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
-import { ensureAuthenticated, signOut } from "./auth";
+import { ensureAuthenticated, getUserRole, signOut } from "./auth";
 import { SplitPanelProvider } from "./SplitPanelProvider";
 import { useSplitPanel } from "./splitPanelContext";
 const NewGame = lazy(() => import("./pages/NewGame"));
@@ -37,10 +39,43 @@ class RouteErrorBoundary extends Component<{ children: ReactNode }, { hasError: 
   }
 }
 
+/** Clear access-denied state shown to authenticated users who have no supported group (issue #118). */
+function AccessDenied() {
+  return (
+    <Box padding="l" textAlign="center">
+      <Alert type="error" header="Access denied">
+        You are signed in, but your account has not been granted a game group. Ask an operator
+        to add you to the <b>GameCreators</b> or <b>GameViewers</b> Cognito group, then sign
+        out and back in.
+      </Alert>
+    </Box>
+  );
+}
+
+/**
+ * Home route (`/`), gated by role (issue #118): creators get the New-game form, viewers are sent
+ * to the games list, and users with no supported group see a clear access-denied state. This is a
+ * UI mirror of the server-side matrix in lib/api/authz.py — the API still enforces it.
+ */
+function Home() {
+  const role = getUserRole();
+  if (role === "creator") return <NewGame />;
+  if (role === "viewer") return <Navigate to="/games" replace />;
+  return <AccessDenied />;
+}
+
 function Shell() {
   const location = useLocation();
   const navigate = useNavigate();
   const { panel, isOpen, setOpen } = useSplitPanel();
+  // The role is stable for the lifetime of the cached token; read it once for nav gating.
+  const role = getUserRole();
+  const isCreator = role === "creator";
+  // "New game" is creator-only (issue #118); "Games" is available to both roles.
+  const navItems = [
+    ...(isCreator ? [{ type: "link" as const, text: "New game", href: "/" }] : []),
+    { type: "link" as const, text: "Games", href: "/games" },
+  ];
   const routeKey = `${location.pathname}${location.search}${location.hash}`;
   // Game views own the full page width, so the side menu collapses by default when a game is open.
   const isGameView = /^\/games\/[^/]+(\/scoreboard)?$/.test(location.pathname);
@@ -65,10 +100,7 @@ function Shell() {
         navigation={
           <SideNavigation
             activeHref={window.location.pathname}
-            items={[
-              { type: "link", text: "New game", href: "/" },
-              { type: "link", text: "Games", href: "/games" },
-            ]}
+            items={navItems}
             onFollow={(event) => {
               event.preventDefault();
               navigate(event.detail.href);
@@ -88,7 +120,7 @@ function Shell() {
           <RouteErrorBoundary key={routeKey}>
             <Suspense fallback={<Spinner size="large" />}>
               <Routes>
-                <Route path="/" element={<NewGame />} />
+                <Route path="/" element={<Home />} />
                 <Route path="/games" element={<GamesList />} />
                 <Route path="/games/:gameId" element={<Replay />} />
                 <Route path="/games/:gameId/scoreboard" element={<Scoreboard />} />

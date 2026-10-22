@@ -111,6 +111,27 @@ describe.each(["dev", "demo"] as const)("%s game creation infrastructure", (name
     apiTemplate.resourceCountIs("AWS::ApiGateway::RestApi", 1);
   });
 
+  test("provisions exactly the two application groups (issue 118)", () => {
+    const app = new App();
+    const stage = new AiDiplomacyStage(app, namespace, {
+      env: { account: "111111111111", region: "eu-central-1" },
+      namespace,
+      bundlePythonDependencies: false,
+      gameConfigPath: TEST_GAME_CONFIG_PATH,
+    });
+
+    const apiTemplate = Template.fromStack(stage.applicationStacks[4]);
+    // Exactly two Cognito groups, named GameCreators and GameViewers — no self-signup,
+    // no admin UI, no extra groups are introduced.
+    apiTemplate.resourceCountIs("AWS::Cognito::UserPoolGroup", 2);
+    const groupLogicalIds = Object.keys(
+      apiTemplate.findResources("AWS::Cognito::UserPoolGroup")
+    ).sort();
+    // The group name is baked into the construct's logical ID.
+    expect(groupLogicalIds.some((id) => id.includes("GameCreators"))).toBe(true);
+    expect(groupLogicalIds.some((id) => id.includes("GameViewers"))).toBe(true);
+  });
+
   test("gives every status-reconciling handler the frames table for finalize_game", () => {
     const app = new App();
     const stage = new AiDiplomacyStage(app, namespace, {

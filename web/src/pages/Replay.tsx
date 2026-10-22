@@ -38,12 +38,15 @@ import {
   seasonInNegotiation,
 } from "../liveView";
 import { useSplitPanel } from "../splitPanelContext";
+import { getUserRole } from "../auth";
 
 const POLL_INTERVAL_MS = 4000;
 
 export default function Replay() {
   const { gameId = "" } = useParams();
   const navigate = useNavigate();
+  // Abort is a creator-only action (issue #118); viewers get read access only.
+  const canAbort = getUserRole() === "creator";
   const [game, setGame] = useState<GameDetail | null>(null);
   const [modelCatalog, setModelCatalog] = useState<ModelCatalogEntry[]>([]);
   const [frames, setFrames] = useState<Frame[]>([]);
@@ -170,7 +173,7 @@ export default function Replay() {
         <Header
           variant="h1"
           actions={
-            isRunning ? (
+            canAbort && isRunning ? (
               <Button loading={aborting} onClick={handleAbort}>
                 Abort game
               </Button>

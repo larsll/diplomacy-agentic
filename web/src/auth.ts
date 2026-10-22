@@ -125,6 +125,44 @@ export function getIdToken(): string | null {
   return loadSession()?.idToken ?? null;
 }
 
+// Cognito group names, mirroring the server-side matrix in lib/api/authz.py.
+const CREATOR_GROUP = "GameCreators";
+const VIEWER_GROUP = "GameViewers";
+
+export type UserRole = "creator" | "viewer" | "none";
+
+function idTokenGroups(idToken: string): string[] {
+  try {
+    const payload = idToken.split(".")[1];
+    if (!payload) return [];
+    const base64 = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const claims = JSON.parse(atob(base64)) as { "cognito:groups"?: string[] };
+    return claims["cognito:groups"] ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The caller's role, derived from the `cognito:groups` claim on the idToken. Mirrors the
+ * server-side matrix in lib/api/authz.py: `GameCreators` -> creator (create/abort/delete +
+ * read); only `GameViewers` -> viewer (read-only); authenticated with neither group -> none
+ * (denied). Returns null when there is no usable token.
+ *
+ * Used only to hide UI controls and guard routes; the API remains the authoritative check.
+ * When auth is disabled (local dev against scripts/local_api_server.py) the caller is a
+ * creator, matching the local fake user's group.
+ */
+export function getUserRole(): UserRole | null {
+  if (isAuthDisabled()) return "creator";
+  const idToken = loadSession()?.idToken;
+  if (!idToken) return null;
+  const groups = idTokenGroups(idToken);
+  if (groups.includes(CREATOR_GROUP)) return "creator";
+  if (groups.includes(VIEWER_GROUP)) return "viewer";
+  return "none";
+}
+
 export function signOut(): void {
   if (isAuthDisabled()) return;
   const { domain, clientId, redirectUri } = config();

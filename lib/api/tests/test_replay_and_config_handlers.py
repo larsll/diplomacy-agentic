@@ -69,6 +69,16 @@ def _stepfunctions_stub(status: str) -> Any:
     return stub
 
 
+# Issue 118: handlers now authorize on the Cognito group claim, so test events carry
+# a group. These helpers build events for the relevant role.
+def _creator_claims() -> dict[str, Any]:
+    return {"sub": "user-1", "cognito:groups": ["GameCreators"]}
+
+
+def _viewer_claims() -> dict[str, Any]:
+    return {"sub": "user-1", "cognito:groups": ["GameViewers"]}
+
+
 @mock_aws
 def test_get_game_returns_meta_item(monkeypatch: Any) -> None:
     dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
@@ -88,7 +98,13 @@ def test_get_game_returns_meta_item(monkeypatch: Any) -> None:
     monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
 
     with patch("api.get_game.boto3.client", return_value=_stepfunctions_stub("RUNNING")):
-        response = get_game({"pathParameters": {"gameId": "abc"}}, None)
+        response = get_game(
+            {
+                "pathParameters": {"gameId": "abc"},
+                "requestContext": {"authorizer": {"claims": _creator_claims()}},
+            },
+            None,
+        )
 
     assert response["statusCode"] == 200
     assert json.loads(response["body"])["totalSpendUsd"] == 1.5
@@ -136,7 +152,15 @@ def test_get_game_aggregates_embedded_usage_without_double_counting(monkeypatch:
     monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
 
     with patch("api.get_game.boto3.client", return_value=_stepfunctions_stub("RUNNING")):
-        body = json.loads(get_game({"pathParameters": {"gameId": "abc"}}, None)["body"])
+        body = json.loads(
+            get_game(
+                {
+                    "pathParameters": {"gameId": "abc"},
+                    "requestContext": {"authorizer": {"claims": _creator_claims()}},
+                },
+                None,
+            )["body"]
+        )
 
     assert body["spendBreakdown"]["total"] == {
         "logicalTurns": 1,
@@ -180,7 +204,13 @@ def test_get_game_reconciles_a_finished_execution(monkeypatch: Any) -> None:
     monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
 
     with patch("api.get_game.boto3.client", return_value=_stepfunctions_stub("SUCCEEDED")):
-        response = get_game({"pathParameters": {"gameId": "abc"}}, None)
+        response = get_game(
+            {
+                "pathParameters": {"gameId": "abc"},
+                "requestContext": {"authorizer": {"claims": _creator_claims()}},
+            },
+            None,
+        )
 
     assert json.loads(response["body"])["status"] == "COMPLETED"
     stored = table.get_item(Key={"PK": "GAME#abc", "SK": "META"})["Item"]
@@ -195,7 +225,13 @@ def test_get_game_returns_404_when_missing(monkeypatch: Any) -> None:
     _games_table(dynamodb)
     monkeypatch.setenv("GAMES_TABLE_NAME", "games")
 
-    response = get_game({"pathParameters": {"gameId": "missing"}}, None)
+    response = get_game(
+        {
+            "pathParameters": {"gameId": "missing"},
+            "requestContext": {"authorizer": {"claims": _creator_claims()}},
+        },
+        None,
+    )
 
     assert response["statusCode"] == 404
 
@@ -224,7 +260,13 @@ def test_list_games_sorts_newest_first(monkeypatch: Any) -> None:
     monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
 
     with patch("api.list_games.boto3.client", return_value=_stepfunctions_stub("RUNNING")):
-        response = list_games({"queryStringParameters": None}, None)
+        response = list_games(
+            {
+                "queryStringParameters": None,
+                "requestContext": {"authorizer": {"claims": _creator_claims()}},
+            },
+            None,
+        )
 
     games = json.loads(response["body"])["games"]
     assert [game["gameId"] for game in games] == ["newer", "older"]
@@ -256,7 +298,13 @@ def test_list_games_serializes_decimal_stats(monkeypatch: Any) -> None:
     monkeypatch.setenv("GAMES_TABLE_NAME", "games")
     monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
 
-    response = list_games({"queryStringParameters": None}, None)
+    response = list_games(
+        {
+            "queryStringParameters": None,
+            "requestContext": {"authorizer": {"claims": _creator_claims()}},
+        },
+        None,
+    )
 
     assert response["statusCode"] == 200
     stats = json.loads(response["body"])["games"][0]["stats"]
@@ -288,13 +336,23 @@ def test_list_games_paginates_in_pages_of_twenty(monkeypatch: Any) -> None:
     monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
 
     with patch("api.list_games.boto3.client", return_value=_stepfunctions_stub("RUNNING")):
-        first = list_games({"queryStringParameters": None}, None)
+        first = list_games(
+            {
+                "queryStringParameters": None,
+                "requestContext": {"authorizer": {"claims": _creator_claims()}},
+            },
+            None,
+        )
         first_body = json.loads(first["body"])
         assert len(first_body["games"]) == 20
         assert "nextCursor" in first_body
 
         second = list_games(
-            {"queryStringParameters": {"cursor": first_body["nextCursor"]}}, None
+            {
+                "queryStringParameters": {"cursor": first_body["nextCursor"]},
+                "requestContext": {"authorizer": {"claims": _creator_claims()}},
+            },
+            None,
         )
         second_body = json.loads(second["body"])
         assert len(second_body["games"]) == 5
@@ -319,7 +377,12 @@ def test_get_frames_returns_frames_in_order(monkeypatch: Any) -> None:
     monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
 
     response = get_frames(
-        {"pathParameters": {"gameId": "abc"}, "queryStringParameters": None}, None
+        {
+            "pathParameters": {"gameId": "abc"},
+            "queryStringParameters": None,
+            "requestContext": {"authorizer": {"claims": _viewer_claims()}},
+        },
+        None,
     )
 
     frames = json.loads(response["body"])["frames"]
@@ -356,7 +419,13 @@ def test_abort_game_stops_execution_and_writes_frame(monkeypatch: Any) -> None:
         return boto3_client(service_name, *args, **kwargs)
 
     with patch("api.abort_game.boto3.client", side_effect=client):
-        response = abort_game({"pathParameters": {"gameId": "abc"}}, None)
+        response = abort_game(
+            {
+                "pathParameters": {"gameId": "abc"},
+                "requestContext": {"authorizer": {"claims": _creator_claims()}},
+            },
+            None,
+        )
 
     assert response["statusCode"] == 200
     stepfunctions_client.stop_execution.assert_called_once_with(
@@ -386,15 +455,32 @@ def test_abort_game_rejects_non_running_game(monkeypatch: Any) -> None:
     monkeypatch.setenv("GAMES_TABLE_NAME", "games")
     monkeypatch.setenv("STATE_MACHINE_ARN", "unused")
 
-    response = abort_game({"pathParameters": {"gameId": "abc"}}, None)
+    response = abort_game(
+        {
+            "pathParameters": {"gameId": "abc"},
+            "requestContext": {"authorizer": {"claims": _creator_claims()}},
+        },
+        None,
+    )
 
     assert response["statusCode"] == 409
 
 
-def _auth_event(game_id: str = "abc", sub: str = "user-1") -> dict[str, Any]:
+def _auth_event(
+    game_id: str = "abc",
+    sub: str = "user-1",
+    groups: list[str] | None = None,
+) -> dict[str, Any]:
     return {
         "pathParameters": {"gameId": game_id},
-        "requestContext": {"authorizer": {"claims": {"sub": sub}}},
+        "requestContext": {
+            "authorizer": {
+                "claims": {
+                    "sub": sub,
+                    "cognito:groups": groups if groups is not None else ["GameCreators"],
+                }
+            }
+        },
     }
 
 
@@ -568,7 +654,7 @@ def test_get_config_returns_defaults_and_catalog(monkeypatch: Any) -> None:
         "DEFAULT_GAME_CONFIG_PARAMETER_NAME", "/ai-diplomacy/dev/default-game-config"
     )
 
-    response = get_config({}, None)
+    response = get_config({"requestContext": {"authorizer": {"claims": _viewer_claims()}}}, None)
 
     body = json.loads(response["body"])
     assert body["defaultConfig"]["promptVersion"] == default_config["promptVersion"]

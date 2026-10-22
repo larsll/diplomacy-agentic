@@ -10,6 +10,7 @@ from typing import Any
 import boto3
 from boto3.dynamodb.conditions import Key
 
+from api.authz import CREATOR, VIEWER, require_role
 from api.cors import cors_headers
 from api.step_functions import reconcile_status
 from orchestration.game_finalizer import finalize_game
@@ -17,6 +18,8 @@ from orchestration.game_finalizer import finalize_game
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Look up a game's META item by path parameter `gameId`, reconciling its status."""
+    if (denied := require_role(event, {CREATOR, VIEWER})) is not None:
+        return denied
     game_id = event["pathParameters"]["gameId"]
     table = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
     item = table.get_item(Key={"PK": f"GAME#{game_id}", "SK": "META"}).get("Item")

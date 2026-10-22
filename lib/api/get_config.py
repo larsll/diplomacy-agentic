@@ -9,6 +9,7 @@ from typing import Any
 
 import boto3
 
+from api.authz import CREATOR, VIEWER, require_role
 from api.cors import cors_headers
 
 _MODEL_CATALOG_PATH = Path(__file__).parent.parent / "config" / "model-catalog.json"
@@ -16,6 +17,8 @@ _MODEL_CATALOG_PATH = Path(__file__).parent.parent / "config" / "model-catalog.j
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Return the SSM-resolved default config plus the static model catalog."""
+    if (denied := require_role(event, {CREATOR, VIEWER})) is not None:
+        return denied
     default_config = json.loads(
         boto3.client("ssm").get_parameter(Name=os.environ["DEFAULT_GAME_CONFIG_PARAMETER_NAME"])[
             "Parameter"

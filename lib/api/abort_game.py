@@ -9,6 +9,7 @@ from typing import Any
 
 import boto3
 
+from api.authz import CREATOR, require_role
 from api.cors import cors_headers
 from api.step_functions import execution_arn
 from orchestration.frame_writer import write_frame
@@ -17,6 +18,8 @@ from orchestration.game_finalizer import finalize_game
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Stop the game's Step Functions execution and write a final ABORTED frame."""
+    if (denied := require_role(event, {CREATOR})) is not None:
+        return denied
     game_id = event["pathParameters"]["gameId"]
     games_table = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
     item = games_table.get_item(Key={"PK": f"GAME#{game_id}", "SK": "META"}).get("Item")
