@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { formatOrder } from "./replayFrameHelpers";
+import { formatOrder, tabForFrame } from "./replayFrameHelpers";
+
+it("keeps model attempt bookkeeping out of the activity tabs", () => {
+  expect(tabForFrame({
+    sequence: "1", type: "MODEL_ATTEMPT", phase: "1901-SPRING-MOVEMENT",
+    timestamp: "2026-10-23T00:00:00Z", payload: {},
+  })).toBeNull();
+});
 
 describe("formatOrder", () => {
   it("renders well-formed movement and support orders as before", () => {

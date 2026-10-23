@@ -188,6 +188,7 @@ export function FrameLine({
         </Alert>
       );
     case "BOARD_STATE":
+    case "MODEL_ATTEMPT":
       return null;
     case "RESOLUTION": {
       const outcomes =

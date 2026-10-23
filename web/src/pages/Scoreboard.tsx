@@ -8,6 +8,7 @@ import { useParams } from "react-router-dom";
 
 import type { Frame } from "../api";
 import { getFrames } from "../api";
+import RetryStatisticsPanel from "../components/retryStatisticsPanel";
 
 interface DegradedCounts {
   ILLEGAL_ORDER: number;
@@ -24,6 +25,7 @@ export default function Scoreboard() {
     { phase: string; counts: Record<string, number> }[]
   >([]);
   const [degradedByPower, setDegradedByPower] = useState<Record<string, DegradedCounts>>({});
+  const [frames, setFrames] = useState<Frame[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -34,7 +36,7 @@ export default function Scoreboard() {
         const page = await getFrames(gameId, cursor);
         allFrames.push(...page.frames);
         cursor = page.nextCursor;
-      } while (cursor && allFrames.length < 5000);
+      } while (cursor);
       if (cancelled) return;
 
       const trajectory: { phase: string; counts: Record<string, number> }[] = [];
@@ -58,6 +60,7 @@ export default function Scoreboard() {
       }
       setSupplyCenterTrajectory(trajectory);
       setDegradedByPower(degraded);
+      setFrames(allFrames);
       setLoading(false);
     }
     load();
@@ -101,6 +104,10 @@ export default function Scoreboard() {
           </Box>
         </Container>
       )}
+
+      <Container>
+        <RetryStatisticsPanel frames={frames} powers={powers} />
+      </Container>
 
       <Container header={<Header variant="h2">Rules compliance (degraded events)</Header>}>
         <Table

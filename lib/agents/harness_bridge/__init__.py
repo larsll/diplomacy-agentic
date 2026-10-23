@@ -12,6 +12,8 @@ from typing import Any
 
 import boto3  # noqa: F401  (re-exported for `monkeypatch.setattr("agents.harness_bridge.boto3...")`)
 
+from agents.runtime_bridge.attempts import with_model_request_context
+
 from ._common import _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS
 from .builds import _builds_turn_handler
 from .client import _agentcore_client, _invoke_once
@@ -47,6 +49,7 @@ __all__ = [
 ]
 
 
+@with_model_request_context("TURN")
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """Run one Harness turn with private per-game, per-power memory identity."""
     tool_calls = _invoke_once(

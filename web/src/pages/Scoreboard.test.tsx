@@ -72,6 +72,14 @@ describe("Scoreboard", () => {
         frame("DEGRADED_EVENT", { power: "FRANCE", reason: "ILLEGAL_ORDER" }),
         frame("DEGRADED_EVENT", { power: "FRANCE", reason: "ILLEGAL_ORDER" }),
         frame("DEGRADED_EVENT", { power: "GERMANY", reason: "TIMEOUT" }),
+        frame("MODEL_ATTEMPT", {
+          requestId: "recovered-request", invocationId: "initial",
+          power: "FRANCE", modelId: "model-a", stage: "ORDERS",
+        }),
+        frame("MODEL_ATTEMPT", {
+          requestId: "recovered-request", invocationId: "retry",
+          power: "FRANCE", modelId: "model-a", stage: "ORDERS",
+        }),
       ],
       nextCursor: undefined,
     });
@@ -101,5 +109,22 @@ describe("Scoreboard", () => {
     renderScoreboard();
 
     expect(await screen.findByText(/No degraded events recorded/)).toBeInTheDocument();
+  });
+
+  it("reads retry telemetry after the first 5,000 frames without truncating the game", async () => {
+    vi.mocked(getFrames)
+      .mockResolvedValueOnce({
+        frames: Array.from({ length: 5000 }, () => frame("UNMEASURED", {})),
+        nextCursor: "next",
+      })
+      .mockResolvedValueOnce({
+        frames: [frame("MODEL_ATTEMPT", {
+          requestId: "game-1:FRANCE:ORDERS", invocationId: "call-1",
+          modelId: "observed-model", power: "FRANCE", stage: "ORDERS",
+        })],
+      });
+    renderScoreboard();
+    expect(await screen.findAllByText("observed-model")).toHaveLength(2);
+    expect(getFrames).toHaveBeenNthCalledWith(2, "game-1", "next");
   });
 });

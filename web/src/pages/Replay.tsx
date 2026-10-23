@@ -104,7 +104,7 @@ export default function Replay() {
         const page = await getFrames(gameId, cursor);
         allFrames.push(...page.frames);
         cursor = page.nextCursor;
-      } while (cursor && allFrames.length < 5000);
+      } while (cursor);
       if (!cancelled) {
         setGame(detail);
         setModelCatalog(config?.modelCatalog ?? []);

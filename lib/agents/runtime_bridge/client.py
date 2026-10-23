@@ -1,8 +1,8 @@
 """Typed client for the stateless Diplomacy Strands AgentCore Runtime."""
 
 import json
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from functools import cache
 from typing import Any
 
@@ -33,6 +33,14 @@ class RuntimeModelInvocation:
 
 
 @dataclass(frozen=True)
+class RuntimeModelAttempt:
+    """An observed model stream invocation, even when no usage was returned."""
+
+    invocation_id: str
+    model_id: str
+
+
+@dataclass(frozen=True)
 class RuntimeInvocation:
     """A validated direct-Runtime response for one request."""
 
@@ -40,6 +48,7 @@ class RuntimeInvocation:
     text_output: str
     model_invocations: list[RuntimeModelInvocation]
     stop_reason: str | None = None
+    model_attempts: list[RuntimeModelAttempt] = field(default_factory=list)
 
 
 @cache
@@ -60,6 +69,7 @@ def invoke_runtime_once(
     messages: list[dict[str, Any]],
     timeout_s: int,
     model_id: str | None = None,
+    on_model_attempts: Callable[[list[RuntimeModelAttempt]], None] | None = None,
 ) -> RuntimeInvocation:
     """Invoke the Runtime once and validate its JSON protocol response."""
     payload = {
@@ -91,7 +101,9 @@ def invoke_runtime_once(
         raise
 
     try:
-        return _parse_runtime_response(_response_bytes(response))
+        return _parse_runtime_response(
+            _response_bytes(response), on_model_attempts=on_model_attempts
+        )
     except (KeyError, TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise AgentMalformedOutputError(
             f"AgentCore Runtime returned malformed response: {error!r}"
@@ -116,10 +128,21 @@ def _response_bytes(response: Mapping[str, Any]) -> bytes:
     return b"".join(chunks)
 
 
-def _parse_runtime_response(body: bytes) -> RuntimeInvocation:
+def _parse_runtime_response(
+    body: bytes,
+    *,
+    on_model_attempts: Callable[[list[RuntimeModelAttempt]], None] | None = None,
+) -> RuntimeInvocation:
     payload = json.loads(body.decode("utf-8"))
     if not isinstance(payload, dict) or payload.get("schemaVersion") != _SCHEMA_VERSION:
         raise ValueError("unsupported Runtime response schema")
+    attempts = payload.get("modelAttempts", [])
+    if not isinstance(attempts, list):
+        raise TypeError("modelAttempts must be a list")
+    model_attempts = [_parse_model_attempt(item) for item in attempts]
+    if on_model_attempts is not None:
+        # Persist observed calls even if the model's tool response below is malformed.
+        on_model_attempts(model_attempts)
 
     tool_calls = payload["toolCalls"]
     if not isinstance(tool_calls, list):
@@ -141,7 +164,19 @@ def _parse_runtime_response(body: bytes) -> RuntimeInvocation:
         text_output=text_output,
         model_invocations=[_parse_model_invocation(item) for item in invocations],
         stop_reason=stop_reason,
+        model_attempts=model_attempts,
     )
+
+
+def _parse_model_attempt(value: object) -> RuntimeModelAttempt:
+    if not isinstance(value, dict):
+        raise TypeError("model attempt must be an object")
+    if not all(
+        isinstance(value.get(field), str) and value[field]
+        for field in ("invocationId", "modelId")
+    ):
+        raise TypeError("model attempt identifiers must be non-empty strings")
+    return RuntimeModelAttempt(invocation_id=value["invocationId"], model_id=value["modelId"])
 
 
 def _parse_tool_call(value: object) -> dict[str, Any]:

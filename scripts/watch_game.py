@@ -46,6 +46,11 @@ def _describe_line(frame: dict[str, Any]) -> str:
     payload_map = payload if isinstance(payload, dict) else {}
     if frame_type == "BOARD_STATE":
         return f"PHASE: {payload_map['phase']}"
+    if frame_type == "MODEL_ATTEMPT":
+        return (
+            f"  [{payload_map['power']} model attempt] {payload_map['modelId']} "
+            f"({payload_map['stage']})"
+        )
     if frame_type == "MESSAGE":
         return f"  [{payload_map['from']} -> {payload_map['to']}] {payload_map['body']}"
     if frame_type == "ORDER_SUBMITTED":

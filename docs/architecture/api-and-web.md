@@ -121,9 +121,38 @@ Three pages:
      `ScoreStatisticsPanel` from the game's `resolvedConfig.powers` + model catalog), exposed via
      `title` + `aria-label` + `tabIndex=0` so the tooltip is keyboard- and assistive-tech-accessible,
      not mouse-hover-only.
-3. **Scoreboard** — per game (or aggregated across games by model): supply-center trajectory per
+3. **Scoreboard** — per game: supply-center trajectory per
    power, and the compliance metric from `DEGRADED_EVENT` counts (illegal order / malformed output
    / timeout, broken out — throttling retries are explicitly excluded from this count).
+   Model retry frequency is shown separately, grouped by the **observed model ID**, with
+   per-power attribution. Replay's shared live/completed Score and Statistics panel exposes the
+   same counters in its **Retries** tab, accumulated up to the selected phase.
+
+### Retry frequency (issue #120)
+
+`MODEL_ATTEMPT` frames carry `requestId`, `invocationId`, `modelId`, `power`, and `stage`.
+They measure observed Runtime model calls, independently of whether the logical request
+eventually succeeds or produces a degraded fallback. They do not change game scores,
+compliance/degradation counts, retry limits, timeouts, fallback decisions, or adjudication.
+
+For each model (and separately each power/model):
+
+- **Original requests**: distinct measured logical request IDs with at least one observed attempt.
+- **Additional retry calls**: distinct invocation IDs beyond the first in each logical request.
+  An initial call is never a retry. Three calls for one request contribute two retries.
+- **Requests requiring retry**: logical requests with at least two distinct observed attempts.
+- **Request retry rate**: `100 × requests requiring retry / original requests`, **not**
+  retries divided by calls. A failure without an additional invocation contributes no retry.
+
+The shared aggregation deduplicates invocation IDs, so replayed bookkeeping never adds calls.
+Multiple powers using one model share a model row but retain separate power rows. The
+aggregator also accepts combined game frames (request IDs include the game identity); there
+is currently no separate cross-game model-statistics page. Historical games/powers with no
+attempt telemetry display **Unavailable**, not zero. Unmeasured history contributes neither
+requests nor retries to rates; partially instrumented games describe only observed requests.
+
+Measurement boundaries and deferred coverage are described in
+[agents-and-prompts.md](agents-and-prompts.md#retry-measurement-boundary).
 
 **Deploying the built SPA:** Vite bakes `VITE_*` values into the bundle at build time, not runtime
 — see `web/README.md` and the `make web.env`/`deploy.web` Makefile targets, which regenerate

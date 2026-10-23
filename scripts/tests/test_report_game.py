@@ -1,5 +1,17 @@
 from scripts.report_game import build_report
 
+
+def test_build_report_renders_model_attempt() -> None:
+    assert "[FRANCE model attempt] model-a (ORDERS)" in build_report(
+        [
+            {
+                "type": "MODEL_ATTEMPT",
+                "payload": {"power": "FRANCE", "modelId": "model-a", "stage": "ORDERS"},
+            }
+        ]
+    )
+
+
 _INITIAL_BOARD = {
     "type": "BOARD_STATE",
     "payload": {

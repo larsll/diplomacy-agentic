@@ -84,6 +84,11 @@ independently jest/synth/smoke-tested.
 - The `Retry` block sits closer to the Task state (handles the transient condition first); only an
   error surviving it reaches the `Catch` that drives degraded-event logic. See
   [../adr/0009-degraded-and-compliance-are-one-signal.md](../adr/0009-degraded-and-compliance-are-one-signal.md).
+- Operational retry frequency is measured separately through `MODEL_ATTEMPT` frames. A
+  state-machine retry contributes a retry call only when another model invocation is observed,
+  using the same logical request identity across re-executions. This includes recovered calls
+  without creating degraded events; see the
+  [measurement boundary](agents-and-prompts.md#retry-measurement-boundary).
 
 ## Narrator agent
 

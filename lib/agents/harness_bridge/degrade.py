@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from agents.adapter_types import AgentTimeoutError, BedrockThrottlingError
+from agents.runtime_bridge.attempts import with_model_request_context
 from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
 
@@ -66,7 +67,8 @@ def _safety_net(
             previous_summary = event.get("previousSummary") or ""
             return degrade(game_id, phase, "UNEXPECTED_ERROR", previous_summary, detail)
 
-    return wrapper
+    stage = core.__name__.removeprefix("_").removesuffix("_turn_handler").upper()
+    return with_model_request_context(stage)(wrapper)
 
 
 def _write_orders_degraded(

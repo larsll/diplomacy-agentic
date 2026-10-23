@@ -6,6 +6,12 @@ from scripts.watch_game import _describe_line, watch
 
 
 def test_describe_line_renders_each_frame_type() -> None:
+    assert "[FRANCE model attempt] model-a (ORDERS)" in _describe_line(
+        {
+            "type": "MODEL_ATTEMPT",
+            "payload": {"power": "FRANCE", "modelId": "model-a", "stage": "ORDERS"},
+        }
+    )
     assert "PHASE: 1901-SPRING-MOVEMENT" in _describe_line(
         {"type": "BOARD_STATE", "payload": {"phase": "1901-SPRING-MOVEMENT"}}
     )

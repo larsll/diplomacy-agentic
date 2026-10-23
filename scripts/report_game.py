@@ -180,6 +180,11 @@ def build_report(frames: Sequence[Mapping[str, Any]]) -> str:
             )
             lines.append("")
             prev_board = payload
+        elif frame_type == "MODEL_ATTEMPT":
+            lines.append(
+                f"  [{payload['power']} model attempt] {payload['modelId']} "
+                f"({payload['stage']})"
+            )
         elif frame_type == "MESSAGE":
             lines.append(f"  [{payload['from']} -> {payload['to']}] {payload['body']}")
         elif frame_type == "NEGOTIATION_READY":

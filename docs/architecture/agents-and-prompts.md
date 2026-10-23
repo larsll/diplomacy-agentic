@@ -90,6 +90,46 @@ transcript (retries can store duplicate user events; outgoing tool calls may be 
 the authoritative replay contains their validated effects) — treat DynamoDB `Frames` as
 authoritative and use `scripts/inspect_agentcore_memory.py` for read-only diagnostics only.
 
+### Retry measurement boundary
+
+Runtime attempt telemetry is separate from token usage and degraded events. The Runtime
+observes entry into the model's streaming invocation, assigning a fresh `invocationId` and
+the actual configured `modelId`, even when that attempt fails before returning usage metadata.
+The bridge persists returned attempts as `MODEL_ATTEMPT` replay frames before evaluating the
+tool result or raising a retryable error. Successful corrections and exhausted retries therefore
+use the same accounting path.
+
+A logical request is one power's handler action, identified by game, power, board phase,
+handler stage, and (for negotiation) round. Its identity is stable across in-session corrections
+and Step Functions re-executions. Included stages are negotiation, orders, retreats, builds,
+diary, and narration (`power: NARRATOR`). Each new negotiation round, phase, or handler action
+starts a new request. A build turn that needs no model call creates no measured request.
+Persistence-only `CONFIRMATION` requests do not invoke the model and create no attempts.
+Automatic conversation-summary calls are auxiliary work, not retries of the game action, and
+are excluded from these counters without changing summarization behavior.
+
+The measured retry layers are bridge correction loops (including build-forfeiture re-asks),
+observed Strands model-stream retries, and Step Functions retries when the Runtime returns
+attempt telemetry. An enclosing retry is not itself an attempt: only a new observed model
+invocation contributes another call. Consumers
+deduplicate `invocationId`s, including repeated frames, independently of frame sequence numbers
+and outcome frames. Attempt-frame persistence is best-effort: telemetry failures must not alter
+the game action or spend accounting. Throttling attempts are operational telemetry only, never
+new compliance or degradation events.
+
+**Coverage limitations:** SDK/provider retries within one model stream are not separately
+observable. AgentCore endpoint failures, transport reconnects, lost/invalid Runtime responses,
+and unhandled Runtime crashes cannot reliably establish which model attempts occurred; no
+counts are invented for them. Calls through the retained legacy Harness adapter have no attempt
+telemetry. These metrics describe **observed requests and attempts**, not complete provider-side
+traffic; missing telemetry can undercount retries. Old or entirely unmeasured games are
+unavailable, not zero; partially measured games include only observed requests.
+
+Reason breakdown (logical/technical/unknown, including mixed sequences) is deferred. Retry
+frequency is an operational metric, not a model-reasoning or rules-compliance score. No model
+prose is parsed or classified. See [api-and-web.md](api-and-web.md#retry-frequency-issue-120)
+for counter and rate definitions.
+
 **Model catalog** (`lib/config/model-catalog.json`) is hardcoded — `{provider, modelId,
 displayName, inputPricePer1k, outputPricePer1k}` plus optional `apiFormat`, `additionalParams`,
 `maxTokens`, `injectRules`, and cache prices — feeding per-game model selection, Runtime model

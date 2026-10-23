@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import openai
+from attempts import collect_model_attempts, exclude_model_attempts, observe_model
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 from bedrock_agentcore.runtime.context import RequestContext
 from botocore.exceptions import ClientError
@@ -182,8 +183,15 @@ def _inline_function_calls(messages: list[dict[str, Any]]) -> list[dict[str, Any
     ]
 
 
+class _TurnConversationManager(SummarizingConversationManager):
+    def reduce_context(self, agent: Agent, e: Exception | None = None, **kwargs: Any) -> None:
+        # Automatic summaries use the same model but are not retries of the turn request.
+        with exclude_model_attempts():
+            super().reduce_context(agent, e, **kwargs)
+
+
 def _make_conversation_manager() -> SummarizingConversationManager:
-    return SummarizingConversationManager(preserve_recent_messages=10)
+    return _TurnConversationManager(preserve_recent_messages=10)
 
 
 def agent_factory() -> Any:
@@ -193,7 +201,7 @@ def agent_factory() -> Any:
         key = f"{session_id}/{actor_id}"
         if key not in cache:
             agent = Agent(
-                model=load_model(model_id),
+                model=observe_model(load_model(model_id), model_id),
                 session_manager=get_memory_session_manager(session_id, actor_id),
                 conversation_manager=_make_conversation_manager(),
                 system_prompt=system_prompt_content(
@@ -264,6 +272,7 @@ def _usage_from_event(event: object, started_at: float, model_id: str) -> dict[s
 async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
     text_output: list[str] = []
     model_invocations: list[dict[str, Any]] = []
+    model_attempts: list[dict[str, str]] = []
     model_id = request.model_id or os.environ["DIPLOMACY_MODEL_ID"]
     agent = get_or_create_agent(session_id, request.actor_id, model_id)
     prompt: str | list[dict[str, Any]] | None = request.prompt
@@ -277,7 +286,9 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
             and agent.messages[-1].get("role") == tool_result["role"]
             and agent.messages[-1].get("content") == tool_result["content"]
         ):
-            return response_json(tool_calls=[], text_output="", model_invocations=[])
+            return response_json(
+                tool_calls=[], text_output="", model_invocations=[], model_attempts=[]
+            )
         if not awaiting_tool_result:
             raise ValueError("Confirmation requires a pending tool call")
         pending_ids = {
@@ -289,7 +300,7 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
         if len(result_ids) != len(pending_ids) or set(result_ids) != pending_ids:
             raise ValueError("Confirmation toolResult IDs must match pending tool calls")
         await agent._append_messages(tool_result)
-        return response_json(tool_calls=[], text_output="", model_invocations=[])
+        return response_json(tool_calls=[], text_output="", model_invocations=[], model_attempts=[])
     if tool_result is not None and awaiting_tool_result:
         await agent._append_messages(tool_result)
         prompt = None
@@ -307,19 +318,20 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
         else None
     )
     try:
-        async for item in agent.stream_async(prompt, cancel_signal=cancel):
-            event = item.get("event") if isinstance(item, dict) else None
-            if not isinstance(event, dict):
-                continue
-            usage = _usage_from_event(event, started_at, model_id)
-            if usage is not None:
-                model_invocations.append(usage)
-            delta = event.get("contentBlockDelta")
-            if isinstance(delta, dict):
-                content_delta = delta.get("delta")
-                text = content_delta.get("text") if isinstance(content_delta, dict) else None
-                if isinstance(text, str):
-                    text_output.append(text)
+        with collect_model_attempts(model_attempts):
+            async for item in agent.stream_async(prompt, cancel_signal=cancel):
+                event = item.get("event") if isinstance(item, dict) else None
+                if not isinstance(event, dict):
+                    continue
+                usage = _usage_from_event(event, started_at, model_id)
+                if usage is not None:
+                    model_invocations.append(usage)
+                delta = event.get("contentBlockDelta")
+                if isinstance(delta, dict):
+                    content_delta = delta.get("delta")
+                    text = content_delta.get("text") if isinstance(content_delta, dict) else None
+                    if isinstance(text, str):
+                        text_output.append(text)
     except MaxTokensReachedException:
         logging.getLogger(__name__).warning(
             "Model output exhausted token limit: logicalTurnId=%s", request.logical_turn_id
@@ -328,6 +340,7 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
             tool_calls=[],
             text_output="",
             model_invocations=model_invocations,
+            model_attempts=model_attempts,
             stop_reason="max_tokens",
         )
     except Exception as error:
@@ -336,7 +349,7 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
         logging.getLogger(__name__).warning(
             "Model unavailable: logicalTurnId=%s error=%r", request.logical_turn_id, error
         )
-        return _model_unavailable_response(model_invocations)
+        return _model_unavailable_response(model_invocations, model_attempts)
     finally:
         if deadline is not None:
             deadline.cancel()
@@ -346,19 +359,23 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
             request.logical_turn_id,
             request.timeout_seconds,
         )
-        return _model_unavailable_response(model_invocations)
+        return _model_unavailable_response(model_invocations, model_attempts)
     return response_json(
         tool_calls=_inline_function_calls(agent.messages[first_new_message:]),
         text_output="".join(text_output),
         model_invocations=model_invocations,
+        model_attempts=model_attempts,
     )
 
 
-def _model_unavailable_response(model_invocations: list[dict[str, Any]]) -> str:
+def _model_unavailable_response(
+    model_invocations: list[dict[str, Any]], model_attempts: list[dict[str, str]]
+) -> str:
     return response_json(
         tool_calls=[],
         text_output="",
         model_invocations=model_invocations,
+        model_attempts=model_attempts,
         stop_reason="model_unavailable",
     )
 

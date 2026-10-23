@@ -18,6 +18,7 @@ export const STAGE_TAB: Record<string, TurnTabId> = {
 export function tabForFrame(frame: Frame): TurnTabId | null {
   switch (frame.type) {
     case "BOARD_STATE":
+    case "MODEL_ATTEMPT":
       return null;
     case "DIARY_ENTRY":
       return "diaries";

@@ -15,6 +15,7 @@ from agents.adapter_types import (
     AgentTimeoutError,
     BedrockThrottlingError,
 )
+from agents.runtime_bridge.attempts import logical_request_id, persist_model_attempts
 from agents.runtime_bridge.client import RuntimeModelInvocation, invoke_runtime_once
 
 from ._common import _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS, _log_event, _model_catalog_by_id
@@ -68,11 +69,13 @@ def _invoke_once(
             game_id=game_id,
             power=power,
             stage=stage,
-            logical_turn_id=f"{game_id}:{power}:runtime-call",
+            logical_turn_id=logical_request_id() or f"{game_id}:{power}:runtime-call",
             messages=messages,
             timeout_s=timeout_s,
             model_id=model_id,
+            on_model_attempts=persist_model_attempts,
         )
+        persist_model_attempts(result.model_attempts)
         if result.model_invocations:
             # Import locally to avoid a client <-> usage module import cycle.
             from agents.runtime_bridge.usage import account_invocation_costs
