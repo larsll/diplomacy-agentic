@@ -22,6 +22,7 @@ import {
   getConfig,
   getFrames,
   getGame,
+  modelLabel,
 } from "../api";
 import ReplayMap from "../components/ReplayMap";
 import { isBoardPayload } from "../components/replayMapSvg";
@@ -31,6 +32,7 @@ import ScoreStatisticsPanel, {
 } from "../components/scoreStatisticsPanel";
 import { FrameTabs } from "../components/replayParts";
 import GameConfigModal from "../components/gameConfigModal";
+import { PowerModelProvider } from "../components/powerBadge";
 import {
   buildSeasonSteps,
   groupByPhase,
@@ -42,6 +44,33 @@ import { useSplitPanel } from "../splitPanelContext";
 import { getUserRole } from "../auth";
 
 const POLL_INTERVAL_MS = 4000;
+
+/**
+ * Wraps FrameTabs in a PowerModelProvider so the PowerBadges in the detail
+ * tabs (Diaries, Orders, Adjudication, …) show the game's per-power model —
+ * the same tooltips the Score/Statistics/Tokens panels get.
+ */
+function PowerBadgeModel({
+  frames,
+  powerModelIds,
+  modelCatalog,
+}: {
+  frames: Frame[];
+  powerModelIds: Record<string, string>;
+  modelCatalog: ModelCatalogEntry[];
+}) {
+  const resolve = (power: string) => {
+    const modelId = powerModelIds[power];
+    if (!modelId) return undefined;
+    const entry = modelCatalog.find((c) => c.modelId === modelId);
+    return entry ? modelLabel(entry) : modelId;
+  };
+  return (
+    <PowerModelProvider resolve={resolve}>
+      <FrameTabs frames={frames} />
+    </PowerModelProvider>
+  );
+}
 
 export default function Replay() {
   const { gameId = "" } = useParams();
@@ -457,7 +486,7 @@ function LiveView({
                       </SpaceBetween>
                     </Divider>
                     {isExpanded ? (
-                      <FrameTabs frames={groupFrames} />
+                      <PowerBadgeModel frames={groupFrames} powerModelIds={powerModelIds} modelCatalog={modelCatalog} />
                     ) : (
                       <Box color="text-body-secondary" fontSize="body-s">
                         {group.frameCount} frame(s) — expand to view.
@@ -618,7 +647,7 @@ function CompletedGameGrid({
         {selectedFrames.length === 0 ? (
           <Box>Select a turn to see its frames.</Box>
         ) : (
-          <FrameTabs frames={selectedFrames} />
+          <PowerBadgeModel frames={selectedFrames} powerModelIds={powerModelIds} modelCatalog={modelCatalog} />
         )}
         </div>
       </Container>

@@ -67,8 +67,6 @@ describe("GameConfigModal (issue #119)", () => {
     render(<GameConfigModal visible onClose={() => {}} config={CONFIG} modelCatalog={CATALOG} />);
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent("Game configuration");
-    // Map
-    expect(dialog).toHaveTextContent("standard");
     // Powers + resolved model labels (catalog metadata available)
     expect(dialog).toHaveTextContent("AUSTRIA");
     expect(dialog).toHaveTextContent("Claude Sonnet 5");

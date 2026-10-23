@@ -70,10 +70,6 @@ export default function GameConfigModal({
         </Box>
       ) : (
         <SpaceBetween size="m">
-          <Container header={<Header variant="h3">Map</Header>}>
-            <Box>{config.map}</Box>
-          </Container>
-
           <Container header={<Header variant="h3">Powers and models</Header>}>
             <SpaceBetween size="s">
               {powerRows.map((row) => (
