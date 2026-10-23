@@ -106,6 +106,21 @@ Three pages:
    `DEGRADED_EVENT` frame rendered as a visible badge/alert tied to the offending power, an Abort
    button while a game is `RUNNING`. Completed-game board states render both a structured per-phase
    supply-center table and an SVG map of unit positions and supply-center ownership.
+   - **Game configuration modal** (issue #119): a "Game configuration" button in the page header —
+     available to both `GameCreators` and `GameViewers`, since it only reads the already-fetched
+     `GET /games/{id}` detail (`resolvedConfig`) and never calls a creation endpoint — opens a
+     read-only Cloudscape modal showing the game's **saved** configuration: map, per-power
+     provider/model assignments (resolved through the model catalog into a human-readable
+     "Display Name - Provider" label, falling back to the raw saved model id when the catalog has
+     no metadata for it), any per-power prompt overrides, the timing settings, the spend budget,
+     and the prompt version. When `resolvedConfig` is missing the modal shows an explicit
+     "could not be loaded" state — it never substitutes the current defaults. Opening/closing the
+     modal preserves playback state (position, speed, tab selection) and viewer-side game state.
+   - **Power badge model tooltips** (issue #119, nice-to-have): `PowerBadge` accepts an optional
+     `tooltip` prop and also reads one from `PowerModelProvider` context (wired up by
+     `ScoreStatisticsPanel` from the game's `resolvedConfig.powers` + model catalog), exposed via
+     `title` + `aria-label` + `tabIndex=0` so the tooltip is keyboard- and assistive-tech-accessible,
+     not mouse-hover-only.
 3. **Scoreboard** — per game (or aggregated across games by model): supply-center trajectory per
    power, and the compliance metric from `DEGRADED_EVENT` counts (illegal order / malformed output
    / timeout, broken out — throttling retries are explicitly excluded from this count).

@@ -1,0 +1,114 @@
+import { useMemo } from "react";
+import Box from "@cloudscape-design/components/box";
+import Button from "@cloudscape-design/components/button";
+import Container from "@cloudscape-design/components/container";
+import Grid from "@cloudscape-design/components/grid";
+import Header from "@cloudscape-design/components/header";
+import Modal from "@cloudscape-design/components/modal";
+import SpaceBetween from "@cloudscape-design/components/space-between";
+
+import type { GameConfig, ModelCatalogEntry } from "../api";
+import { modelLabel } from "../api";
+
+interface GameConfigModalProps {
+  visible: boolean;
+  onClose: () => void;
+  config: GameConfig | null;
+  modelCatalog: ModelCatalogEntry[];
+}
+
+/**
+ * A read-only view of a game's resolved configuration, sourced from
+ * `GameDetail.resolvedConfig` (not from the current global defaults). This is
+ * intentionally a plain inspection modal: no editing, no calls to the
+ * creation endpoints, and it never blocks or mutates the viewer that opened it.
+ *
+ * The modal is keyboard-dismissable (Escape), closes on overlay click and the
+ * X button, and Cloudscape's Modal handles focus management — including
+ * returning focus to the invoking control — natively.
+ */
+export default function GameConfigModal({
+  visible,
+  onClose,
+  config,
+  modelCatalog,
+}: GameConfigModalProps) {
+  const powerRows = useMemo(() => {
+    if (!config) return [];
+    return Object.entries(config.powers).map(([power, selection]) => {
+      const entry = modelCatalog.find((candidate) => candidate.modelId === selection.modelId);
+      // The saved model identifier is the authoritative fallback when catalog
+      // metadata is missing (see issue #119 acceptance criteria).
+      return {
+        key: power,
+        power,
+        label: entry ? modelLabel(entry) : selection.modelId,
+        promptOverride: selection.promptOverride,
+      };
+    });
+  }, [config, modelCatalog]);
+
+  return (
+    <Modal
+      visible={visible}
+      onDismiss={onClose}
+      closeAriaLabel="Close game configuration"
+      size="large"
+      header={<Header variant="h2">Game configuration</Header>}
+      footer={
+        <Box float="right">
+          <Button onClick={onClose} variant="primary">
+            Close
+          </Button>
+        </Box>
+      }
+    >
+      {!config ? (
+        <Box color="text-body-secondary">
+          The saved configuration for this game could not be loaded. We never
+          substitute current defaults for a game's historical configuration.
+        </Box>
+      ) : (
+        <SpaceBetween size="m">
+          <Container header={<Header variant="h3">Map</Header>}>
+            <Box>{config.map}</Box>
+          </Container>
+
+          <Container header={<Header variant="h3">Powers and models</Header>}>
+            <SpaceBetween size="s">
+              {powerRows.map((row) => (
+                <div key={row.key}>
+                  <b>{row.power}</b>: {row.label}
+                  {row.promptOverride ? (
+                    <Box color="text-body-secondary" fontSize="body-s" padding="xxs">
+                      Prompt override: {row.promptOverride}
+                    </Box>
+                  ) : null}
+                </div>
+              ))}
+            </SpaceBetween>
+          </Container>
+
+          <Grid gridDefinition={[{ colspan: 6 }, { colspan: 6 }]}>
+            <Container header={<Header variant="h3">Timing</Header>}>
+              <SpaceBetween size="xs">
+                <Box>Max negotiation rounds: {config.timing.maxNegotiationRounds}</Box>
+                <Box>Max messages per agent per round: {config.timing.maxMessagesPerAgentPerRound}</Box>
+                <Box>Order retry limit: {config.timing.orderRetryLimit}</Box>
+                <Box>Model call timeout (s): {config.timing.modelCallTimeoutSeconds}</Box>
+                <Box>Max game turns: {config.timing.maxGameTurns}</Box>
+              </SpaceBetween>
+            </Container>
+
+            <Container header={<Header variant="h3">Budget and prompt</Header>}>
+              <SpaceBetween size="xs">
+                <Box>Max spend: ${config.budget.maxSpendUsd}</Box>
+                <Box>Prompt version: {config.promptVersion}</Box>
+              </SpaceBetween>
+            </Container>
+          </Grid>
+        </SpaceBetween>
+      )}
+    </Modal>
+  );
+}
