@@ -16,7 +16,8 @@ import {
   type OrderStatistics,
 } from "../replayStatistics";
 import type { BoardPayload } from "./replayMapSvg";
-import { PowerBadge } from "./powerBadge";
+import { PowerBadge, PowerModelProvider } from "./powerBadge";
+import { modelLabel } from "../api";
 
 export const NARRATOR_MODEL_ID = "openai.gpt-oss-120b";
 
@@ -54,49 +55,59 @@ export default function ScoreStatisticsPanel({
   powerModelIds: Record<string, string>;
   modelCatalog: ModelCatalogEntry[];
 }) {
+  // Resolve each power to its model label (or undefined if the catalog doesn't
+  // know about the model) so badges inside this panel can surface the model.
+  const resolvePowerLabel = (power: string) => {
+    const modelId = powerModelIds[power];
+    if (!modelId) return undefined;
+    const entry = modelCatalog.find((c) => c.modelId === modelId);
+    return entry ? modelLabel(entry) : modelId;
+  };
   return (
-    <Tabs
-      tabs={[
-        {
-          id: "score",
-          label: "Score",
-          content: <ScoreTable board={board} />,
-        },
-        {
-          id: "notable-events",
-          label: "Notable Events",
-          content: notableEvents.length === 0 ? (
-            <Box>No notable events yet.</Box>
-          ) : (
-            <NotableEventsTable notableEvents={notableEvents} />
-          ),
-        },
-        {
-          id: "statistics",
-          label: "Statistics",
-          content: (
-            <OrderStatisticsPanel
-              phaseFrames={phaseFrames}
-              cumulativeFrames={cumulativeFrames}
-              powers={powers}
-            />
-          ),
-        },
-        {
-          id: "tokens",
-          label: "Tokens",
-          content: (
-            <TokenUsagePanel
-              frames={cumulativeFrames}
-              selectedPhase={selectedPhase}
-              powers={powers}
-              powerModelIds={powerModelIds}
-              modelCatalog={modelCatalog}
-            />
-          ),
-        },
-      ]}
-    />
+    <PowerModelProvider resolve={resolvePowerLabel}>
+      <Tabs
+        tabs={[
+          {
+            id: "score",
+            label: "Score",
+            content: <ScoreTable board={board} />,
+          },
+          {
+            id: "notable-events",
+            label: "Notable Events",
+            content: notableEvents.length === 0 ? (
+              <Box>No notable events yet.</Box>
+            ) : (
+              <NotableEventsTable notableEvents={notableEvents} />
+            ),
+          },
+          {
+            id: "statistics",
+            label: "Statistics",
+            content: (
+              <OrderStatisticsPanel
+                phaseFrames={phaseFrames}
+                cumulativeFrames={cumulativeFrames}
+                powers={powers}
+              />
+            ),
+          },
+          {
+            id: "tokens",
+            label: "Tokens",
+            content: (
+              <TokenUsagePanel
+                frames={cumulativeFrames}
+                selectedPhase={selectedPhase}
+                powers={powers}
+                powerModelIds={powerModelIds}
+                modelCatalog={modelCatalog}
+              />
+            ),
+          },
+        ]}
+      />
+    </PowerModelProvider>
   );
 }
 

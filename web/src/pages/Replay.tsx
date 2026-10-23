@@ -22,6 +22,7 @@ import {
   getConfig,
   getFrames,
   getGame,
+  modelLabel,
 } from "../api";
 import ReplayMap from "../components/ReplayMap";
 import { isBoardPayload } from "../components/replayMapSvg";
@@ -30,6 +31,8 @@ import ScoreStatisticsPanel, {
   type NotableEvent,
 } from "../components/scoreStatisticsPanel";
 import { FrameTabs } from "../components/replayParts";
+import GameConfigModal from "../components/gameConfigModal";
+import { PowerModelProvider } from "../components/powerBadge";
 import {
   buildSeasonSteps,
   groupByPhase,
@@ -41,6 +44,33 @@ import { useSplitPanel } from "../splitPanelContext";
 import { getUserRole } from "../auth";
 
 const POLL_INTERVAL_MS = 4000;
+
+/**
+ * Wraps FrameTabs in a PowerModelProvider so the PowerBadges in the detail
+ * tabs (Diaries, Orders, Adjudication, …) show the game's per-power model —
+ * the same tooltips the Score/Statistics/Tokens panels get.
+ */
+function PowerBadgeModel({
+  frames,
+  powerModelIds,
+  modelCatalog,
+}: {
+  frames: Frame[];
+  powerModelIds: Record<string, string>;
+  modelCatalog: ModelCatalogEntry[];
+}) {
+  const resolve = (power: string) => {
+    const modelId = powerModelIds[power];
+    if (!modelId) return undefined;
+    const entry = modelCatalog.find((c) => c.modelId === modelId);
+    return entry ? modelLabel(entry) : modelId;
+  };
+  return (
+    <PowerModelProvider resolve={resolve}>
+      <FrameTabs frames={frames} />
+    </PowerModelProvider>
+  );
+}
 
 export default function Replay() {
   const { gameId = "" } = useParams();
@@ -56,6 +86,8 @@ export default function Replay() {
   const [pollError, setPollError] = useState<string | null>(null);
   // Phase selection is shared between the Turns table and the page title (Game - ID - Phase).
   const [selectedPhase, setSelectedPhase] = useState<string | null>(null);
+  // Read-only inspection of the game's saved resolved configuration (issue #119).
+  const [showConfig, setShowConfig] = useState(false);
   const framesRef = useRef<Frame[]>([]);
 
   useEffect(() => {
@@ -168,51 +200,70 @@ export default function Replay() {
   }
 
   return (
-    <ContentLayout
-      header={
-        <Header
-          variant="h1"
-          actions={
-            canAbort && isRunning ? (
-              <Button loading={aborting} onClick={handleAbort}>
-                Abort game
-              </Button>
-            ) : undefined
-          }
-        >
-          Game {gameId}
-          {titlePhase ? ` — ${titlePhase}` : ""} —{" "}
-          <StatusIndicator
-            type={GAME_STATUS_INDICATOR_TYPE[game.status] ?? "pending"}
+    <>
+      <ContentLayout
+        header={
+          <Header
+            variant="h1"
+            actions={
+              <SpaceBetween direction="horizontal" size="xs">
+                {/* Read-only inspection of the game's saved resolved config (issue #119).
+                    Available to every role that can view the game, including viewers. */}
+                <Button onClick={() => setShowConfig(true)}>
+                  Game configuration
+                </Button>
+                {canAbort && isRunning ? (
+                  <Button loading={aborting} onClick={handleAbort}>
+                    Abort game
+                  </Button>
+                ) : null}
+              </SpaceBetween>
+            }
           >
-            {game.status}
-          </StatusIndicator>
-        </Header>
-      }
-    >
-      {pollError ? <Alert type="error">{pollError}</Alert> : null}
-      {isRunning ? (
-        <LiveView
-          frames={frames}
-          liveEnabled={liveEnabled}
-          onToggleLive={() => setLiveEnabled((v) => !v)}
-          onViewScoreboard={() => navigate(`/games/${gameId}/scoreboard`)}
-          maxNegotiationRounds={game?.resolvedConfig?.timing?.maxNegotiationRounds}
-          powers={powers}
-          powerModelIds={powerModelIds}
-          modelCatalog={modelCatalog}
-        />
-      ) : (
-        <CompletedGameGrid
-          frames={frames}
-          selectedPhase={selectedPhase}
-          onSelectPhase={setSelectedPhase}
-          powers={powers}
-          powerModelIds={powerModelIds}
-          modelCatalog={modelCatalog}
-        />
-      )}
-    </ContentLayout>
+            Game {gameId}
+            {titlePhase ? ` — ${titlePhase}` : ""} —{" "}
+            <StatusIndicator
+              type={GAME_STATUS_INDICATOR_TYPE[game.status] ?? "pending"}
+            >
+              {game.status}
+            </StatusIndicator>
+          </Header>
+        }
+      >
+        {pollError ? <Alert type="error">{pollError}</Alert> : null}
+        {isRunning ? (
+          <LiveView
+            frames={frames}
+            liveEnabled={liveEnabled}
+            onToggleLive={() => setLiveEnabled((v) => !v)}
+            onViewScoreboard={() => navigate(`/games/${gameId}/scoreboard`)}
+            maxNegotiationRounds={game?.resolvedConfig?.timing?.maxNegotiationRounds}
+            powers={powers}
+            powerModelIds={powerModelIds}
+            modelCatalog={modelCatalog}
+          />
+        ) : (
+          <CompletedGameGrid
+            frames={frames}
+            selectedPhase={selectedPhase}
+            onSelectPhase={setSelectedPhase}
+            powers={powers}
+            powerModelIds={powerModelIds}
+            modelCatalog={modelCatalog}
+          />
+        )}
+      </ContentLayout>
+
+      {/* Read-only, stateless: opening it preserves the viewer's live/replay
+          selection, playback position, and split-panel state — and closing it
+          triggers no API calls and resets nothing. */}
+      <GameConfigModal
+        visible={showConfig}
+        onClose={() => setShowConfig(false)}
+        config={game.resolvedConfig}
+        modelCatalog={modelCatalog}
+      />
+    </>
   );
 }
 
@@ -435,7 +486,7 @@ function LiveView({
                       </SpaceBetween>
                     </Divider>
                     {isExpanded ? (
-                      <FrameTabs frames={groupFrames} />
+                      <PowerBadgeModel frames={groupFrames} powerModelIds={powerModelIds} modelCatalog={modelCatalog} />
                     ) : (
                       <Box color="text-body-secondary" fontSize="body-s">
                         {group.frameCount} frame(s) — expand to view.
@@ -596,7 +647,7 @@ function CompletedGameGrid({
         {selectedFrames.length === 0 ? (
           <Box>Select a turn to see its frames.</Box>
         ) : (
-          <FrameTabs frames={selectedFrames} />
+          <PowerBadgeModel frames={selectedFrames} powerModelIds={powerModelIds} modelCatalog={modelCatalog} />
         )}
         </div>
       </Container>
