@@ -3,7 +3,7 @@ from typing import Any
 import boto3
 from moto import mock_aws
 
-from orchestration.frame_writer import lambda_handler
+from orchestration.frame_writer import _with_infra_failure_usage, lambda_handler
 
 
 @mock_aws
@@ -113,3 +113,99 @@ def test_frame_writer_persists_multiple_frames_in_sequence(monkeypatch: Any) -> 
     assert resolution["type"] == "RESOLUTION"
     assert board_state["type"] == "BOARD_STATE"
     assert counter["nextFrameSequence"] == 2
+
+
+def _catch_frame() -> dict[str, Any]:
+    return {
+        "type": "DEGRADED_EVENT",
+        "phase": "1902-SPRING-MOVEMENT",
+        "timestamp": "2026-08-26T00:00:00Z",
+        "payload": {"power": "GERMANY", "reason": "TIMEOUT", "fallback": "HOLD"},
+    }
+
+
+def test_infra_failure_after_exhausted_throttling_retries_counts_every_attempt() -> None:
+    frame = _with_infra_failure_usage(
+        _catch_frame(),
+        {
+            "infraFailure": {
+                "errorType": "BedrockThrottlingError",
+                "modelId": "model-a",
+                "retryAttempts": 4,
+            }
+        },
+    )
+
+    assert frame["payload"]["tokenUsage"] == {
+        "modelCallCount": 0,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0,
+        "failedCallCount": 5,
+        "modelId": "model-a",
+    }
+    assert frame["payload"]["reason"] == "TIMEOUT"
+
+
+def test_infra_failure_of_another_kind_counts_one_failed_attempt_without_model() -> None:
+    frame = _with_infra_failure_usage(
+        _catch_frame(),
+        {"infraFailure": {"errorType": "States.Timeout", "retryAttempts": 4}},
+    )
+
+    assert frame["payload"]["tokenUsage"]["failedCallCount"] == 1
+    assert "modelId" not in frame["payload"]["tokenUsage"]
+
+
+def test_frames_without_infra_failure_or_with_usage_are_unchanged() -> None:
+    plain = _catch_frame()
+    assert _with_infra_failure_usage(plain, {}) is plain
+
+    measured = _catch_frame()
+    measured["payload"]["tokenUsage"] = {"modelCallCount": 1}
+    assert _with_infra_failure_usage(measured, {"infraFailure": {"errorType": "x"}}) is measured
+
+
+@mock_aws
+def test_frame_writer_persists_catch_frame_token_usage(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    key_schema = [
+        {"AttributeName": "PK", "KeyType": "HASH"},
+        {"AttributeName": "SK", "KeyType": "RANGE"},
+    ]
+    attributes = [
+        {"AttributeName": "PK", "AttributeType": "S"},
+        {"AttributeName": "SK", "AttributeType": "S"},
+    ]
+    frames_table = dynamodb.create_table(
+        TableName="frames",
+        KeySchema=key_schema,
+        AttributeDefinitions=attributes,
+        BillingMode="PAY_PER_REQUEST",
+    )
+    dynamodb.create_table(
+        TableName="games",
+        KeySchema=key_schema,
+        AttributeDefinitions=attributes,
+        BillingMode="PAY_PER_REQUEST",
+    )
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+
+    lambda_handler(
+        {
+            "gameId": "game-123",
+            "frame": _catch_frame(),
+            "infraFailure": {
+                "errorType": "BedrockThrottlingError",
+                "modelId": "model-a",
+                "retryAttempts": 4,
+            },
+        },
+        None,
+    )
+
+    item = frames_table.get_item(Key={"PK": "GAME#game-123", "SK": "FRAME#00001"})["Item"]
+    assert item["payload"]["tokenUsage"]["failedCallCount"] == 5
+    assert item["payload"]["tokenUsage"]["modelId"] == "model-a"

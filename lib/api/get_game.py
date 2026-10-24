@@ -82,7 +82,8 @@ def _spend_breakdown(game_id: str) -> dict[str, Any]:
         for frame in response["Items"]:
             payload = frame.get("payload", {})
             usage = payload.get("tokenUsage") if isinstance(payload, dict) else None
-            if not isinstance(usage, dict):
+            if not isinstance(usage, dict) or not _count(usage, "modelCallCount"):
+                # Failure-only turns (no completed call) cost nothing and are not spend turns.
                 continue
             turns[_logical_turn_key(frame, payload)] = (
                 _frame_actor(frame, payload),

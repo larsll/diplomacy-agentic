@@ -134,7 +134,8 @@ Three pages:
    its model calls beyond the first; the *retry rate* is requests needing at least one retry ÷
    requests. Retries are split into *content* (the harness re-asked after invalid or missing
    output) and *technical* (a call failed, e.g. timeout or throttling), and are operational
-   telemetry, never compliance. Frames without `failedCallCount` are excluded and shown as
+   telemetry, never compliance. Turns that exhausted their Step Functions retries are included
+   as technical retries (see `data-model.md`). Frames without `failedCallCount` are excluded and shown as
    "Unavailable" for games recorded before this existed. The Scoreboard page keeps its existing
    5,000-frame read limit, so retry figures for very long games can be partial there.
 

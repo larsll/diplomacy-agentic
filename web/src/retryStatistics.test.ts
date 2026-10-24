@@ -89,6 +89,26 @@ describe("summarizeRetryStatistics", () => {
     });
   });
 
+  it("counts a Step Functions catch frame after exhausted throttling retries as technical retries", () => {
+    // Catch-written frame: no completed call, one failed attempt plus four retries.
+    const { total, byModel } = summarizeRetryStatistics([
+      frame(
+        "DEGRADED_EVENT",
+        { power: "GERMANY", reason: "TIMEOUT" },
+        { calls: 0, failed: 5, modelId: "gpt" },
+      ),
+    ]);
+
+    expect(total).toMatchObject({
+      requests: 1,
+      retryCalls: 4,
+      requestsWithRetry: 1,
+      technicalRetryCalls: 4,
+      contentRetryCalls: 0,
+    });
+    expect(byModel[0]).toMatchObject({ key: "gpt", requests: 1, retryCalls: 4 });
+  });
+
   it("counts exhausted correction retries that degrade for content reasons", () => {
     const { total } = summarizeRetryStatistics([
       frame("DEGRADED_EVENT", { power: "FRANCE", reason: "ILLEGAL_ORDER" }, { calls: 3, failed: 0 }),

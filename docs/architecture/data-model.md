@@ -123,6 +123,12 @@ Example payloads:
 // unmeasured (frames from before it existed, or an older Runtime). Additional calls for a request
 // = `modelCallCount + failedCallCount - 1`. Failed calls carry no tokens and never create spend
 // records. See agents-and-prompts.md for what the counter does and does not observe.
+// A DEGRADED_EVENT written by a Step Functions Catch (the turn Lambda failed before writing an
+// outcome frame; `reason: TIMEOUT`) also carries tokenUsage with `modelCallCount: 0`. Its
+// `failedCallCount` is the number of failed Step Functions attempts: 1 + the 4 retries after
+// `BedrockThrottlingError`, 1 for any other error (set by the frame writer from the Catch's
+// `infraFailure` input). It is a lower bound on failed Runtime calls, and `modelId` is absent for
+// the Narrator.
 
 // ELIMINATION
 // Its phase is the Winter phase whose adjustments dropped the power to zero supply centers.

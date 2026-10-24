@@ -258,6 +258,34 @@ def test_get_game_spend_breakdown_ignores_frames_without_token_usage(monkeypatch
 
 
 @mock_aws
+def test_get_game_spend_breakdown_ignores_failure_only_catch_frames(monkeypatch: Any) -> None:
+    breakdown = _spend_breakdown_for(
+        monkeypatch,
+        [
+            {
+                "type": "DEGRADED_EVENT",
+                "payload": {
+                    "power": "GERMANY",
+                    "reason": "TIMEOUT",
+                    "tokenUsage": {
+                        "modelCallCount": 0,
+                        "inputTokens": 0,
+                        "outputTokens": 0,
+                        "cacheReadInputTokens": 0,
+                        "cacheWriteInputTokens": 0,
+                        "failedCallCount": 5,
+                    },
+                },
+            }
+        ],
+    )
+
+    assert breakdown["total"]["logicalTurns"] == 0
+    assert breakdown["total"]["unpricedLogicalTurns"] == 0
+    assert breakdown["byPower"] == {}
+
+
+@mock_aws
 def test_get_game_reconciles_a_finished_execution(monkeypatch: Any) -> None:
     dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
     table = _games_table(dynamodb)
