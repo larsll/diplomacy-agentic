@@ -43,9 +43,7 @@ def main() -> None:
 
     stack_name = f"AiDiplomacy-Data-{args.stage}"
     games_table_name = _physical_resource_id(stack_name, "Games", "AWS::DynamoDB::Table", _REGION)
-    frames_table_name = _physical_resource_id(
-        stack_name, "Frames", "AWS::DynamoDB::Table", _REGION
-    )
+    frames_table_name = _physical_resource_id(stack_name, "Frames", "AWS::DynamoDB::Table", _REGION)
     # game_finalizer reads these from the environment, same as the Lambda handlers do.
     os.environ["GAMES_TABLE_NAME"] = games_table_name
     os.environ["FRAMES_TABLE_NAME"] = frames_table_name

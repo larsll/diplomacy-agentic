@@ -74,9 +74,7 @@ def validate_orders_partial(
     # Every order here belongs to ``power``; pass it per-order so cross-power
     # detection (a foreign unit supporting this power's unit) still works via
     # ``state["units"]`` even though the submitter list is single-power.
-    complexities = complexity_for_orders(
-        order_list, powers=[power] * len(order_list), state=state
-    )
+    complexities = complexity_for_orders(order_list, powers=[power] * len(order_list), state=state)
     seen_units: set[Unit] = set()
     results: list[dict[str, Any]] = []
     for order, complexity in zip(order_list, complexities, strict=True):

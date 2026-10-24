@@ -100,16 +100,14 @@ def test_send_messages_uses_the_canonical_message_schema(
 
     tools = {tool.tool_spec["name"]: tool for tool in main._inline_tools()}
 
-    assert {
-        name: tool.tool_spec["inputSchema"]
-        for name, tool in tools.items()
-    } == {
+    assert {name: tool.tool_spec["inputSchema"] for name, tool in tools.items()} == {
         "submit_orders": main._tool_input_schema("actions.json", "submit_orders"),
         "send_messages": main._tool_input_schema("actions.json", "send_messages"),
         "end_negotiation": main._tool_input_schema("actions.json", "end_negotiation"),
         "diary_entry": main._tool_input_schema("actions.json", "diary_entry"),
         "narrate": main._tool_input_schema("narrator_actions.json", "narrate"),
     }
+
 
 def test_inline_tools_are_returned_from_the_assistant_message(
     monkeypatch: pytest.MonkeyPatch,
@@ -119,20 +117,20 @@ def test_inline_tools_are_returned_from_the_assistant_message(
         {
             "role": "assistant",
             "content": [
-            {
-                "toolUse": {
-                    "toolUseId": "tool-1",
-                    "name": "send_messages",
-                    "input": {"messages": [{"to": "ENGLAND", "body": "Peace?"}]},
-                }
-            },
-            {
-                "toolUse": {
-                    "toolUseId": "tool-2",
-                    "name": "end_negotiation",
-                    "input": {},
-                }
-            },
+                {
+                    "toolUse": {
+                        "toolUseId": "tool-1",
+                        "name": "send_messages",
+                        "input": {"messages": [{"to": "ENGLAND", "body": "Peace?"}]},
+                    }
+                },
+                {
+                    "toolUse": {
+                        "toolUseId": "tool-2",
+                        "name": "end_negotiation",
+                        "input": {},
+                    }
+                },
             ],
         }
     ]

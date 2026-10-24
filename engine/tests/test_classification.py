@@ -15,10 +15,7 @@ from engine.adjudicator import (
 
 
 def test_classify_hold_is_defensive() -> None:
-    assert (
-        classify_order({"type": "HOLD", "location": "London"})
-        == DEFENSIVE
-    )
+    assert classify_order({"type": "HOLD", "location": "London"}) == DEFENSIVE
 
 
 def test_classify_move_is_offensive() -> None:
@@ -91,9 +88,7 @@ def test_classify_support_defensive_when_it_supports_a_hold() -> None:
 def test_classify_support_unknown_when_source_missing() -> None:
     # Malformed: no ``source`` means we can't tell what the support is aimed at.
     assert (
-        classify_order(
-            {"type": "SUPPORT", "location": "Marseilles", "destination": "Bavaria"}
-        )
+        classify_order({"type": "SUPPORT", "location": "Marseilles", "destination": "Bavaria"})
         == UNKNOWN
     )
 

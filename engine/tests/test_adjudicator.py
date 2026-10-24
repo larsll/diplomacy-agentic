@@ -323,8 +323,9 @@ def test_adjudicate_movement_resolves_equal_strength_bounce() -> None:
     assert outcomes[("GERMANY", "Munich")] == "bounced, holds at Munich"
 
 
-def test_adjudicate_movement_reports_chained_moves_into_defaulted_friendly_holds_as_bounced(
-) -> None:
+def test_adjudicate_movement_reports_chained_moves_into_defaulted_friendly_holds_as_bounced() -> (
+    None
+):
     state = {
         **initialize_standard_game(),
         "units": [
@@ -344,9 +345,7 @@ def test_adjudicate_movement_reports_chained_moves_into_defaulted_friendly_holds
         },
     )
 
-    assert {
-        (unit["power"], unit["type"], unit["location"]) for unit in result["units"]
-    } == {
+    assert {(unit["power"], unit["type"], unit["location"]) for unit in result["units"]} == {
         ("GERMANY", "ARMY", "Bohemia"),
         ("GERMANY", "ARMY", "Munich"),
         ("GERMANY", "ARMY", "Berlin"),
@@ -1292,9 +1291,7 @@ def _state_requiring_two_german_builds() -> dict[str, object]:
         "units": [
             unit
             for unit in base["units"]
-            if not (
-                unit["power"] == "GERMANY" and unit["location"] in ("Berlin", "Munich")
-            )
+            if not (unit["power"] == "GERMANY" and unit["location"] in ("Berlin", "Munich"))
         ],
     }
 
@@ -1407,9 +1404,7 @@ def _state_requiring_two_russian_builds() -> dict[str, object]:
     }
 
 
-def test_validate_adjustment_orders_partial_rejects_duplicate_build_across_divided_coasts() -> (
-    None
-):
+def test_validate_adjustment_orders_partial_rejects_duplicate_build_across_divided_coasts() -> None:
     # "St. Petersburg North Coast" and "South Coast" are different strings but share one
     # supply center; pydip's adjustment resolution keeps only one build for it, so the
     # second coast must be flagged as a duplicate rather than reported legal.

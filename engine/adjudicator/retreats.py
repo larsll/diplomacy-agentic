@@ -164,9 +164,9 @@ def adjudicate_retreats(
                 if retreat_options is None or unit in commands_by_unit:
                     continue
                 commands_by_unit[unit] = RetreatDisbandCommand(retreat_map, player, unit)
-                defaulted_disbands.setdefault(
-                    _POWER_FROM_PYDIP[player_name], []
-                ).append(unit.position)
+                defaulted_disbands.setdefault(_POWER_FROM_PYDIP[player_name], []).append(
+                    unit.position
+                )
     except IllegalOrderError:
         raise
     except (AssertionError, KeyError, StopIteration, TypeError) as error:
