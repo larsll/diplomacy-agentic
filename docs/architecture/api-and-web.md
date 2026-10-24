@@ -7,6 +7,10 @@
   estimate (below), write the `Games` META item, `StartExecution` on the state machine with the
   resolved config as input, return `gameId`.
 - `GET /games/{gameId}`: return the META item (status, resolved config, spend so far).
+  Its `spendBreakdown` (`total`, `byPower`, `byPhase`) aggregates the frames' `tokenUsage` once per
+  logical turn: turns, model calls, tokens and an estimated `costUsd` priced from the model
+  catalog (`unpricedLogicalTurns` counts turns whose model has no complete pricing). The
+  authoritative spend is `totalSpendUsd`.
 - `GET /games/{gameId}/frames?cursor=...`: paginated frame reader, used by the replay viewer.
 - `GET /games`: list games (for a game history view).
 - `POST /games/{gameId}/abort`: calls `StopExecution` on the game's state machine execution;

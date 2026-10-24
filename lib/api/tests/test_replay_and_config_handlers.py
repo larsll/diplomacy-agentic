@@ -8,6 +8,7 @@ from typing import Any
 from unittest.mock import Mock, patch
 
 import boto3
+import pytest
 from moto import mock_aws
 
 from api.abort_game import lambda_handler as abort_game
@@ -110,8 +111,7 @@ def test_get_game_returns_meta_item(monkeypatch: Any) -> None:
     assert json.loads(response["body"])["totalSpendUsd"] == 1.5
 
 
-@mock_aws
-def test_get_game_aggregates_embedded_usage_without_double_counting(monkeypatch: Any) -> None:
+def _spend_breakdown_for(monkeypatch: Any, frames_to_write: list[dict[str, Any]]) -> dict[str, Any]:
     dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
     games = _games_table(dynamodb)
     frames = _frames_table(dynamodb)
@@ -126,25 +126,14 @@ def test_get_game_aggregates_embedded_usage_without_double_counting(monkeypatch:
             "createdBy": "user-1",
         }
     )
-    usage = {
-        "logicalTurnId": "turn-1",
-        "invocations": [{"invocationId": "call-1"}],
-        "inputTokens": 100,
-        "outputTokens": 20,
-        "cacheReadInputTokens": 0,
-        "cacheWriteInputTokens": 0,
-        "latencyMs": 50,
-        "costUsd": Decimal("0.3"),
-    }
-    for sequence, power in (("00001", "FRANCE"), ("00002", "FRANCE")):
+    for sequence, frame in enumerate(frames_to_write, start=1):
         frames.put_item(
             Item={
                 "PK": "GAME#abc",
-                "SK": f"FRAME#{sequence}",
-                "type": "ORDER_SUBMITTED",
+                "SK": f"FRAME#{sequence:05d}",
                 "phase": "1901-SPRING-MOVEMENT",
                 "timestamp": "2026-01-01T00:00:00+00:00",
-                "payload": {"power": power, "usage": usage},
+                **frame,
             }
         )
     monkeypatch.setenv("GAMES_TABLE_NAME", "games")
@@ -152,26 +141,120 @@ def test_get_game_aggregates_embedded_usage_without_double_counting(monkeypatch:
     monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
 
     with patch("api.get_game.boto3.client", return_value=_stepfunctions_stub("RUNNING")):
-        body = json.loads(
-            get_game(
-                {
-                    "pathParameters": {"gameId": "abc"},
-                    "requestContext": {"authorizer": {"claims": _creator_claims()}},
-                },
-                None,
-            )["body"]
+        response = get_game(
+            {
+                "pathParameters": {"gameId": "abc"},
+                "requestContext": {"authorizer": {"claims": _creator_claims()}},
+            },
+            None,
         )
+    breakdown: dict[str, Any] = json.loads(response["body"])["spendBreakdown"]
+    return breakdown
 
-    assert body["spendBreakdown"]["total"] == {
-        "logicalTurns": 1,
-        "invocations": 1,
-        "inputTokens": 100,
-        "outputTokens": 20,
-        "cacheReadInputTokens": 0,
-        "cacheWriteInputTokens": 0,
-        "latencyMs": 50,
-        "costUsd": 0.3,
+
+def _token_usage(**overrides: Any) -> dict[str, Any]:
+    return {
+        "modelCallCount": 2,
+        "inputTokens": 1000,
+        "outputTokens": 500,
+        "cacheReadInputTokens": 100,
+        "cacheWriteInputTokens": 25,
+        "modelId": "qwen.qwen3-32b",
+        **overrides,
     }
+
+
+@mock_aws
+def test_get_game_spend_breakdown_uses_frame_token_usage_once_per_logical_turn(
+    monkeypatch: Any,
+) -> None:
+    breakdown = _spend_breakdown_for(
+        monkeypatch,
+        [
+            # One negotiation turn writes several frames that repeat the same usage.
+            {
+                "type": "MESSAGE",
+                "payload": {
+                    "from": "FRANCE",
+                    "to": "ENGLAND",
+                    "round": 1,
+                    "tokenUsage": _token_usage(),
+                },
+            },
+            {
+                "type": "MESSAGE",
+                "payload": {
+                    "from": "FRANCE",
+                    "to": "GERMANY",
+                    "round": 1,
+                    "tokenUsage": _token_usage(),
+                },
+            },
+            {
+                "type": "NEGOTIATION_READY",
+                "payload": {"power": "FRANCE", "tokenUsage": _token_usage()},
+            },
+            {
+                "type": "ORDER_SUBMITTED",
+                "payload": {"power": "FRANCE", "tokenUsage": _token_usage(modelCallCount=1)},
+            },
+            {"type": "NARRATION", "payload": {"tokenUsage": _token_usage(modelCallCount=1)}},
+            {"type": "BOARD_STATE", "payload": {"units": []}},
+        ],
+    )
+
+    assert breakdown["total"] == {
+        "logicalTurns": 4,
+        "invocations": 6,
+        "inputTokens": 4000,
+        "outputTokens": 2000,
+        "cacheReadInputTokens": 400,
+        "cacheWriteInputTokens": 100,
+        "costUsd": pytest.approx(4 * 0.000595),
+        "unpricedLogicalTurns": 0,
+    }
+    assert set(breakdown["byPower"]) == {"FRANCE", "NARRATOR"}
+    assert breakdown["byPower"]["FRANCE"]["logicalTurns"] == 3
+    assert breakdown["byPower"]["NARRATOR"]["logicalTurns"] == 1
+    assert breakdown["byPhase"]["1901-SPRING-MOVEMENT"]["logicalTurns"] == 4
+
+
+@mock_aws
+def test_get_game_spend_breakdown_counts_unpriced_models_without_guessing_cost(
+    monkeypatch: Any,
+) -> None:
+    breakdown = _spend_breakdown_for(
+        monkeypatch,
+        [
+            {
+                "type": "ORDER_SUBMITTED",
+                "payload": {"power": "FRANCE", "tokenUsage": _token_usage(modelId="unknown-model")},
+            },
+            {
+                "type": "ORDER_SUBMITTED",
+                "payload": {
+                    "power": "GERMANY",
+                    "tokenUsage": {k: v for k, v in _token_usage().items() if k != "modelId"},
+                },
+            },
+        ],
+    )
+
+    assert breakdown["total"]["logicalTurns"] == 2
+    assert breakdown["total"]["unpricedLogicalTurns"] == 2
+    assert breakdown["total"]["costUsd"] == 0
+    assert breakdown["total"]["inputTokens"] == 2000
+
+
+@mock_aws
+def test_get_game_spend_breakdown_ignores_frames_without_token_usage(monkeypatch: Any) -> None:
+    breakdown = _spend_breakdown_for(
+        monkeypatch,
+        [{"type": "ORDER_SUBMITTED", "payload": {"power": "FRANCE", "usage": {"costUsd": 9}}}],
+    )
+
+    assert breakdown["total"]["logicalTurns"] == 0
+    assert breakdown["byPower"] == {}
 
 
 @mock_aws
