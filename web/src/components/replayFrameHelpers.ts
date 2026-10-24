@@ -25,6 +25,7 @@ export function tabForFrame(frame: Frame): TurnTabId | null {
       return "narrator";
     case "MESSAGE":
     case "NEGOTIATION_READY":
+    case "NEGOTIATION_PASS":
       return "negotiations";
     case "ORDER_SUBMITTED":
       return "orders";

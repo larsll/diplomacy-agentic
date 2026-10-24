@@ -156,6 +156,14 @@ describe("summarizeRetryStatistics", () => {
     expect(total).toMatchObject({ requests: 1, retryCalls: 1 });
   });
 
+  it("counts a silent negotiation turn through its pass frame", () => {
+    const { total } = summarizeRetryStatistics([
+      frame("NEGOTIATION_PASS", { power: "RUSSIA", round: 1 }, { calls: 2, failed: 0 }),
+    ]);
+
+    expect(total).toMatchObject({ requests: 1, retryCalls: 1 });
+  });
+
   it("keeps a READY-only later round and a pre-round READY frame as separate requests", () => {
     const { total } = summarizeRetryStatistics([
       frame("MESSAGE", { from: "FRANCE", to: "ENGLAND", round: 1 }, { calls: 2, failed: 0 }),

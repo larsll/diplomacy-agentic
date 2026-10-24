@@ -187,6 +187,30 @@ def _validate_send_messages(power: str, message_input: Any, remaining_budget: in
     return None
 
 
+def build_pass_frame(
+    power: str,
+    phase: str,
+    round_number: int,
+    timestamp: str,
+    tool_calls: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Frame for a valid negotiation turn that sent no message and signalled no readiness.
+
+    Such a turn (e.g. only an ignored ``diary_entry`` call) would otherwise write nothing, losing
+    the turn's token usage and leaving the replay silent about why the power said nothing.
+    """
+    return {
+        "type": "NEGOTIATION_PASS",
+        "phase": phase,
+        "timestamp": timestamp,
+        "payload": {
+            "power": power,
+            "round": round_number,
+            "tools": [str(tool_call.get("name")) for tool_call in tool_calls],
+        },
+    }
+
+
 def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, int | bool]:
     """Legacy single-Task entry point: validate a negotiation turn and persist frames."""
     result = evaluate_negotiation_turn(

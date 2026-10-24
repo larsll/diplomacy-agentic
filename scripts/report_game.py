@@ -184,6 +184,8 @@ def build_report(frames: Sequence[Mapping[str, Any]]) -> str:
             lines.append(f"  [{payload['from']} -> {payload['to']}] {payload['body']}")
         elif frame_type == "NEGOTIATION_READY":
             lines.append(f"  [{payload['power']} ready via {payload['via']}]")
+        elif frame_type == "NEGOTIATION_PASS":
+            lines.append(f"  [{payload['power']} passed: no message, not ready]")
         elif frame_type == "ORDER_SUBMITTED":
             pending_orders[payload["power"]] = payload["orders"]
             orders_text = "; ".join(_format_order(order) for order in payload["orders"])
