@@ -20,8 +20,7 @@ def _state(placement: list[tuple[str, str]]) -> dict[str, object]:
     """Build a minimal ``state`` whose ``units`` list carries territory -> power."""
     return {
         "units": [
-            {"power": power, "type": "ARMY", "location": location}
-            for power, location in placement
+            {"power": power, "type": "ARMY", "location": location} for power, location in placement
         ]
     }
 
@@ -57,9 +56,7 @@ def test_move_with_two_supports_is_high_for_all() -> None:
         {"type": "SUPPORT", "location": "C", "source": "A", "destination": "B"},
         {"type": "SUPPORT", "location": "D", "source": "A", "destination": "B"},
     ]
-    assert (
-        complexity_for_orders(orders, ["ENGLAND"] * 3) == [HIGH, HIGH, HIGH]
-    )
+    assert complexity_for_orders(orders, ["ENGLAND"] * 3) == [HIGH, HIGH, HIGH]
 
 
 def test_convoy_move_with_one_transport_is_medium() -> None:
@@ -76,9 +73,7 @@ def test_convoy_move_with_two_transports_is_high() -> None:
         {"type": "CONVOY_TRANSPORT", "location": "W1", "source": "A", "destination": "B"},
         {"type": "CONVOY_TRANSPORT", "location": "W2", "source": "A", "destination": "B"},
     ]
-    assert (
-        complexity_for_orders(orders, ["ENGLAND"] * 3) == [HIGH, HIGH, HIGH]
-    )
+    assert complexity_for_orders(orders, ["ENGLAND"] * 3) == [HIGH, HIGH, HIGH]
 
 
 def test_support_of_default_hold_is_medium() -> None:

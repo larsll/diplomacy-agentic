@@ -22,9 +22,7 @@ def aggregate_token_usage(invocations: list[RuntimeModelInvocation]) -> dict[str
     }
 
 
-def add_token_usage(
-    payload: dict[str, Any], invocations: list[RuntimeModelInvocation]
-) -> None:
+def add_token_usage(payload: dict[str, Any], invocations: list[RuntimeModelInvocation]) -> None:
     """Attach measured Runtime tokens when this outcome involved Runtime model calls."""
     token_usage = aggregate_token_usage(invocations)
     if token_usage is not None:

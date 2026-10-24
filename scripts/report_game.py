@@ -198,9 +198,7 @@ def build_report(frames: Sequence[Mapping[str, Any]]) -> str:
         elif frame_type == "DEGRADED_EVENT":
             if payload.get("fallback") == "SALVAGE":
                 pending_orders[payload["power"]] = payload.get("orders", [])
-                orders_text = "; ".join(
-                    _format_order(order) for order in payload.get("orders", [])
-                )
+                orders_text = "; ".join(_format_order(order) for order in payload.get("orders", []))
                 lines.append(
                     f"  !! {payload['power']} salvaged orders ({payload.get('stage', '')}): "
                     f"{orders_text}"

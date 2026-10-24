@@ -35,6 +35,5 @@ def test_narrator_prompt_is_unaffected_by_opt_out(monkeypatch: pytest.MonkeyPatc
     prompt = main._system_prompt(inject_rules=False)
 
     assert (
-        prompt
-        == main._PROMPTS.joinpath("narrator_prompt.md").read_text(encoding="utf-8").strip()
+        prompt == main._PROMPTS.joinpath("narrator_prompt.md").read_text(encoding="utf-8").strip()
     )

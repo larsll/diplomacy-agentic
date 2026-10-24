@@ -77,9 +77,7 @@ def compute_cost_usd(
     return total, assumptions
 
 
-def account_invocation_costs(
-    game_id: str, invocations: list[RuntimeModelInvocation]
-) -> list[str]:
+def account_invocation_costs(game_id: str, invocations: list[RuntimeModelInvocation]) -> list[str]:
     """Atomically account each measured Runtime call exactly once by invocation ID."""
     assumptions: list[str] = []
     for invocation in invocations:

@@ -69,8 +69,11 @@ def _render_turn_context(event: Mapping[str, Any]) -> str:
         "a single call. Call end_negotiation once you have nothing more to say this round - it "
         "only signals readiness and does not submit any orders. submit_orders is for the "
         "separate orders phase later; calling it now will not record or execute your orders, "
-        "so you must still call submit_orders again once the orders phase begins.\n" + cap_note +
-        "\nReceived messages:\n" + messages + board_state
+        "so you must still call submit_orders again once the orders phase begins.\n"
+        + cap_note
+        + "\nReceived messages:\n"
+        + messages
+        + board_state
     )
 
 

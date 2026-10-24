@@ -100,9 +100,7 @@ def test_harness_bridge_dispatches_runtime_arns_to_the_direct_runtime(
     )
     account_invocations = Mock(return_value=[])
     monkeypatch.setattr("agents.harness_bridge.client.invoke_runtime_once", runtime_call)
-    monkeypatch.setattr(
-        "agents.runtime_bridge.usage.account_invocation_costs", account_invocations
-    )
+    monkeypatch.setattr("agents.runtime_bridge.usage.account_invocation_costs", account_invocations)
 
     response = harness_lambda_handler(
         {
@@ -1001,9 +999,7 @@ def test_orders_frame_aggregates_runtime_retry_token_usage(
             RuntimeInvocation(
                 tool_calls=[{"id": "tool-1", "name": "end_negotiation", "input": {}}],
                 text_output="",
-                model_invocations=[
-                    RuntimeModelInvocation("call-1", "model-1", 100, 20, 30, 40, 1)
-                ],
+                model_invocations=[RuntimeModelInvocation("call-1", "model-1", 100, 20, 30, 40, 1)],
             ),
             RuntimeInvocation(
                 tool_calls=[
@@ -1014,9 +1010,7 @@ def test_orders_frame_aggregates_runtime_retry_token_usage(
                     }
                 ],
                 text_output="",
-                model_invocations=[
-                    RuntimeModelInvocation("call-2", "model-1", 50, 10, 15, 5, 1)
-                ],
+                model_invocations=[RuntimeModelInvocation("call-2", "model-1", 50, 10, 15, 5, 1)],
             ),
             RuntimeInvocation(
                 tool_calls=[],
