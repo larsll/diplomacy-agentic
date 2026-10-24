@@ -13,7 +13,8 @@ tracked as GitHub issues and pull requests, not in `PLAN.md`/`PROGRESS.md`.
   a lower-risk environment to run builds/tests/deploys in.
 - CDK: `cd cdk && npm install && npm test && npx cdk synth`
 - Python setup: `python3.14 -m venv .venv`, activate it, then `pip install -r requirements-dev.txt`
-- Python Levels 0-1: `PYTHONPATH=lib pytest engine/ lib/agents/ lib/api/ lib/config/ lib/orchestration/`
+- Python Levels 0-1: `make test.python test.scripts`
+- Python quality checks: `make format-check.python`, `make lint.python`, and `make typecheck.python`
   (agents/api/config/orchestration live under `lib/`; `PYTHONPATH=lib` is exported automatically
   by the root Makefile).
 - Install all Python packages in `.venv`; never use global `pip`, `pip --user`, or globally installed Python tools.
