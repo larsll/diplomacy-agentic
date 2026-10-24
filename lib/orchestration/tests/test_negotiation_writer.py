@@ -66,7 +66,7 @@ def test_negotiation_writer_persists_ordered_message_frames(monkeypatch: Any) ->
         "round": 1,
     }
     assert items[2]["type"] == "NEGOTIATION_READY"
-    assert items[2]["payload"] == {"power": "FRANCE", "via": "submit_orders"}
+    assert items[2]["payload"] == {"power": "FRANCE", "via": "submit_orders", "round": 1}
 
 
 @mock_aws
@@ -133,7 +133,7 @@ def test_negotiation_writer_treats_orders_only_as_readiness(monkeypatch: Any) ->
     items = frames_table.scan()["Items"]
     assert len(items) == 1
     assert items[0]["type"] == "NEGOTIATION_READY"
-    assert items[0]["payload"] == {"power": "FRANCE", "via": "submit_orders"}
+    assert items[0]["payload"] == {"power": "FRANCE", "via": "submit_orders", "round": 1}
 
 
 @mock_aws
@@ -160,7 +160,7 @@ def test_negotiation_writer_treats_end_negotiation_as_readiness(monkeypatch: Any
     items = frames_table.scan()["Items"]
     assert len(items) == 1
     assert items[0]["type"] == "NEGOTIATION_READY"
-    assert items[0]["payload"] == {"power": "FRANCE", "via": "end_negotiation"}
+    assert items[0]["payload"] == {"power": "FRANCE", "via": "end_negotiation", "round": 1}
 
 
 def test_empty_send_messages_input_error_points_to_end_negotiation() -> None:

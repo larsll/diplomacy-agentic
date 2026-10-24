@@ -7,6 +7,10 @@
   estimate (below), write the `Games` META item, `StartExecution` on the state machine with the
   resolved config as input, return `gameId`.
 - `GET /games/{gameId}`: return the META item (status, resolved config, spend so far).
+  Its `spendBreakdown` (`total`, `byPower`, `byPhase`) aggregates the frames' `tokenUsage` once per
+  logical turn: turns, model calls, tokens and an estimated `costUsd` priced from the model
+  catalog (`unpricedLogicalTurns` counts turns whose model has no complete pricing). The
+  authoritative spend is `totalSpendUsd`.
 - `GET /games/{gameId}/frames?cursor=...`: paginated frame reader, used by the replay viewer.
 - `GET /games`: list games (for a game history view).
 - `POST /games/{gameId}/abort`: calls `StopExecution` on the game's state machine execution;
@@ -124,6 +128,16 @@ Three pages:
 3. **Scoreboard** — per game (or aggregated across games by model): supply-center trajectory per
    power, and the compliance metric from `DEGRADED_EVENT` counts (illegal order / malformed output
    / timeout, broken out — throttling retries are explicitly excluded from this count).
+   **Model call retries** are shown separately (Scoreboard page and the live/replay score
+   panel's Retries tab), by model and by power, computed in the browser from the `tokenUsage` on
+   outcome frames (`web/src/retryStatistics.ts`). A *request* is one agent turn; *retry calls* are
+   its model calls beyond the first; the *retry rate* is requests needing at least one retry ÷
+   requests. Retries are split into *content* (the harness re-asked after invalid or missing
+   output) and *technical* (a call failed, e.g. timeout or throttling), and are operational
+   telemetry, never compliance. Turns that exhausted their Step Functions retries are included
+   as technical retries (see `data-model.md`). Frames without `failedCallCount` are excluded and shown as
+   "Unavailable" for games recorded before this existed. The Scoreboard page keeps its existing
+   5,000-frame read limit, so retry figures for very long games can be partial there.
 
 **Deploying the built SPA:** Vite bakes `VITE_*` values into the bundle at build time, not runtime
 — see `web/README.md` and the `make web.env`/`deploy.web` Makefile targets, which regenerate

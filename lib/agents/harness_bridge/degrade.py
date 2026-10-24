@@ -15,8 +15,8 @@ from .token_usage import add_token_usage, aggregate_token_usage
 
 def _token_usage(
     model_invocations: list[RuntimeModelInvocation] | None,
-) -> dict[str, int] | None:
-    return aggregate_token_usage(model_invocations or [])
+) -> dict[str, Any] | None:
+    return aggregate_token_usage(model_invocations)
 
 
 def _safety_net(
@@ -100,7 +100,7 @@ def _write_orders_degraded(
         payload["warnings"] = warnings
     if rejected:
         payload["rejected"] = rejected
-    add_token_usage(payload, model_invocations or [])
+    add_token_usage(payload, model_invocations)
     write_frames(
         game_id,
         [
@@ -224,7 +224,7 @@ def _write_builds_degraded(
         payload["warnings"] = warnings
     if rejected:
         payload["rejected"] = rejected
-    add_token_usage(payload, model_invocations or [])
+    add_token_usage(payload, model_invocations)
     write_frames(
         game_id,
         [

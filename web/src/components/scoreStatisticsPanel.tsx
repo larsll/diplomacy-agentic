@@ -17,6 +17,7 @@ import {
 } from "../replayStatistics";
 import type { BoardPayload } from "./replayMapSvg";
 import { PowerBadge, PowerModelProvider } from "./powerBadge";
+import RetryStatisticsPanel from "./retryStatisticsPanel";
 import { modelLabel } from "../api";
 
 export const NARRATOR_MODEL_ID = "openai.gpt-oss-120b";
@@ -102,6 +103,19 @@ export default function ScoreStatisticsPanel({
                 powers={powers}
                 powerModelIds={powerModelIds}
                 modelCatalog={modelCatalog}
+              />
+            ),
+          },
+          {
+            id: "retries",
+            label: "Retries",
+            content: (
+              <RetryStatisticsPanel
+                frames={cumulativeFrames}
+                modelName={(modelId) => {
+                  const entry = modelCatalog.find((c) => c.modelId === modelId);
+                  return entry ? modelLabel(entry) : modelId;
+                }}
               />
             ),
           },

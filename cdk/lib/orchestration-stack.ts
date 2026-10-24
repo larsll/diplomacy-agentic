@@ -11,6 +11,26 @@ import { Construct } from "constructs";
 
 import { REPO_CODE_ASSET_EXCLUDES, StageStack, StageStackProps } from "./stage-stack";
 
+// Every agent turn retries a throttled/unavailable model this many times before its Catch writes
+// the TIMEOUT DEGRADED_EVENT, so the Catch can report how many attempts failed.
+const THROTTLING_RETRY_ATTEMPTS = 4;
+
+const throttlingRetry = {
+  errors: ["BedrockThrottlingError"],
+  interval: Duration.seconds(2),
+  backoffRate: 2,
+  maxAttempts: THROTTLING_RETRY_ATTEMPTS,
+};
+
+// Telemetry for the Catch-written DEGRADED_EVENT: the Lambda raised before it could write an
+// outcome frame, so the frame writer attaches `tokenUsage` from this instead. The Narrator state
+// has no per-power `modelId`.
+const infraFailureTelemetry = (withModelId = true) => ({
+  "errorType.$": "$.error.Error",
+  ...(withModelId ? { "modelId.$": "$.modelId" } : {}),
+  retryAttempts: THROTTLING_RETRY_ATTEMPTS,
+});
+
 export interface OrchestrationStackProps extends StageStackProps {
   readonly bundlePythonDependencies?: boolean;
   readonly engineFunction: lambda.IFunction;
@@ -371,12 +391,7 @@ export class OrchestrationStack extends StageStack {
       resultPath: "$.result",
       taskTimeout: sfn.Timeout.duration(Duration.seconds(260)),
     });
-    invokeNegotiationTurn.addRetry({
-      errors: ["BedrockThrottlingError"],
-      interval: Duration.seconds(2),
-      backoffRate: 2,
-      maxAttempts: 4,
-    });
+    invokeNegotiationTurn.addRetry(throttlingRetry);
     const writeNegotiationInfraFailure = new sfnTasks.LambdaInvoke(
       this,
       "WriteNegotiationInfraFailure",
@@ -396,6 +411,7 @@ export class OrchestrationStack extends StageStack {
               "detail.$": "$.error.Cause",
             },
           },
+          infraFailure: infraFailureTelemetry(),
         }),
         payloadResponseOnly: true,
         resultPath: "$.infraFailureFrame",
@@ -484,12 +500,7 @@ export class OrchestrationStack extends StageStack {
       payloadResponseOnly: true,
       taskTimeout: sfn.Timeout.duration(Duration.seconds(260)),
     });
-    invokeOrdersTurn.addRetry({
-      errors: ["BedrockThrottlingError"],
-      interval: Duration.seconds(2),
-      backoffRate: 2,
-      maxAttempts: 4,
-    });
+    invokeOrdersTurn.addRetry(throttlingRetry);
     const writeOrdersInfraFailure = new sfnTasks.LambdaInvoke(this, "WriteOrdersInfraFailure", {
       lambdaFunction: frameWriter,
       payload: sfn.TaskInput.fromObject({
@@ -506,6 +517,7 @@ export class OrchestrationStack extends StageStack {
             "detail.$": "$.error.Cause",
           },
         },
+        infraFailure: infraFailureTelemetry(),
       }),
       payloadResponseOnly: true,
       resultPath: "$.infraFailureFrame",
@@ -569,12 +581,7 @@ export class OrchestrationStack extends StageStack {
       resultPath: "$.narratorTurn",
       taskTimeout: sfn.Timeout.duration(Duration.seconds(260)),
     });
-    invokeNarratorTurn.addRetry({
-      errors: ["BedrockThrottlingError"],
-      interval: Duration.seconds(2),
-      backoffRate: 2,
-      maxAttempts: 4,
-    });
+    invokeNarratorTurn.addRetry(throttlingRetry);
     const writeNarratorInfraFailure = new sfnTasks.LambdaInvoke(this, "WriteNarratorInfraFailure", {
       lambdaFunction: frameWriter,
       payload: sfn.TaskInput.fromObject({
@@ -591,6 +598,7 @@ export class OrchestrationStack extends StageStack {
             "detail.$": "$.error.Cause",
           },
         },
+        infraFailure: infraFailureTelemetry(false),
       }),
       payloadResponseOnly: true,
       resultPath: sfn.JsonPath.DISCARD,
@@ -637,12 +645,7 @@ export class OrchestrationStack extends StageStack {
       payloadResponseOnly: true,
       taskTimeout: sfn.Timeout.duration(Duration.seconds(260)),
     });
-    invokeDiaryTurn.addRetry({
-      errors: ["BedrockThrottlingError"],
-      interval: Duration.seconds(2),
-      backoffRate: 2,
-      maxAttempts: 4,
-    });
+    invokeDiaryTurn.addRetry(throttlingRetry);
     const writeDiaryInfraFailure = new sfnTasks.LambdaInvoke(this, "WriteDiaryInfraFailure", {
       lambdaFunction: frameWriter,
       payload: sfn.TaskInput.fromObject({
@@ -659,6 +662,7 @@ export class OrchestrationStack extends StageStack {
             "detail.$": "$.error.Cause",
           },
         },
+        infraFailure: infraFailureTelemetry(),
       }),
       payloadResponseOnly: true,
       resultPath: sfn.JsonPath.DISCARD,
@@ -699,12 +703,7 @@ export class OrchestrationStack extends StageStack {
       payloadResponseOnly: true,
       taskTimeout: sfn.Timeout.duration(Duration.seconds(260)),
     });
-    invokeBuildsDiaryTurn.addRetry({
-      errors: ["BedrockThrottlingError"],
-      interval: Duration.seconds(2),
-      backoffRate: 2,
-      maxAttempts: 4,
-    });
+    invokeBuildsDiaryTurn.addRetry(throttlingRetry);
     const writeBuildsDiaryInfraFailure = new sfnTasks.LambdaInvoke(
       this,
       "WriteBuildsDiaryInfraFailure",
@@ -724,6 +723,7 @@ export class OrchestrationStack extends StageStack {
               "detail.$": "$.error.Cause",
             },
           },
+          infraFailure: infraFailureTelemetry(),
         }),
         payloadResponseOnly: true,
         resultPath: sfn.JsonPath.DISCARD,
@@ -773,12 +773,7 @@ export class OrchestrationStack extends StageStack {
       payloadResponseOnly: true,
       taskTimeout: sfn.Timeout.duration(Duration.seconds(260)),
     });
-    invokeRetreatTurn.addRetry({
-      errors: ["BedrockThrottlingError"],
-      interval: Duration.seconds(2),
-      backoffRate: 2,
-      maxAttempts: 4,
-    });
+    invokeRetreatTurn.addRetry(throttlingRetry);
     const writeRetreatsInfraFailure = new sfnTasks.LambdaInvoke(this, "WriteRetreatsInfraFailure", {
       lambdaFunction: frameWriter,
       payload: sfn.TaskInput.fromObject({
@@ -795,6 +790,7 @@ export class OrchestrationStack extends StageStack {
             "detail.$": "$.error.Cause",
           },
         },
+        infraFailure: infraFailureTelemetry(),
       }),
       payloadResponseOnly: true,
       resultPath: sfn.JsonPath.DISCARD,
@@ -900,12 +896,7 @@ export class OrchestrationStack extends StageStack {
       payloadResponseOnly: true,
       taskTimeout: sfn.Timeout.duration(Duration.seconds(260)),
     });
-    invokeBuildTurn.addRetry({
-      errors: ["BedrockThrottlingError"],
-      interval: Duration.seconds(2),
-      backoffRate: 2,
-      maxAttempts: 4,
-    });
+    invokeBuildTurn.addRetry(throttlingRetry);
     const writeBuildsInfraFailure = new sfnTasks.LambdaInvoke(this, "WriteBuildsInfraFailure", {
       lambdaFunction: frameWriter,
       payload: sfn.TaskInput.fromObject({
@@ -922,6 +913,7 @@ export class OrchestrationStack extends StageStack {
             "detail.$": "$.error.Cause",
           },
         },
+        infraFailure: infraFailureTelemetry(),
       }),
       payloadResponseOnly: true,
       resultPath: sfn.JsonPath.DISCARD,

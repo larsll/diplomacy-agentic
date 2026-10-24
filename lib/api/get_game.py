@@ -10,6 +10,8 @@ from typing import Any
 import boto3
 from boto3.dynamodb.conditions import Key
 
+from agents.runtime_bridge.client import RuntimeModelInvocation
+from agents.runtime_bridge.usage import compute_cost_usd
 from api.authz import CREATOR, VIEWER, require_role
 from api.cors import cors_headers
 from api.step_functions import reconcile_status
@@ -60,7 +62,12 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
 
 
 def _spend_breakdown(game_id: str) -> dict[str, Any]:
-    """Aggregate one embedded usage record per logical turn from replay frames."""
+    """Aggregate the token telemetry on outcome frames once per logical turn.
+
+    Cost is recomputed from the model catalog (as spend accounting does), so it is an estimate;
+    the authoritative total is ``totalSpendUsd``. Turns whose model has no complete pricing are
+    counted in ``unpricedLogicalTurns`` instead of silently lowering ``costUsd``.
+    """
     table_name = os.environ.get("FRAMES_TABLE_NAME")
     if not table_name:
         return {"total": _empty_spend(), "byPower": {}, "byPhase": {}}
@@ -68,35 +75,57 @@ def _spend_breakdown(game_id: str) -> dict[str, Any]:
     query_kwargs: dict[str, Any] = {
         "KeyConditionExpression": Key("PK").eq(f"GAME#{game_id}") & Key("SK").begins_with("FRAME#")
     }
-    seen_turn_ids: set[str] = set()
-    total = _empty_spend()
-    by_power: dict[str, dict[str, float | int]] = {}
-    by_phase: dict[str, dict[str, float | int]] = {}
+    # Later frames of the same logical turn repeat the same turn-level usage, so keep one.
+    turns: dict[str, tuple[str, str, dict[str, Any]]] = {}
     while True:
         response = table.query(**query_kwargs)
         for frame in response["Items"]:
             payload = frame.get("payload", {})
-            usage = payload.get("usage") if isinstance(payload, dict) else None
-            if not isinstance(usage, dict):
+            usage = payload.get("tokenUsage") if isinstance(payload, dict) else None
+            if not isinstance(usage, dict) or not _count(usage, "modelCallCount"):
+                # Failure-only turns (no completed call) cost nothing and are not spend turns.
                 continue
-            turn_id = usage.get("logicalTurnId")
-            if not isinstance(turn_id, str) or turn_id in seen_turn_ids:
-                continue
-            seen_turn_ids.add(turn_id)
-            power = payload.get("power", "NARRATOR")
-            if not isinstance(power, str):
-                power = "NARRATOR"
-            phase = frame["phase"]
-            for aggregate in (
-                total,
-                by_power.setdefault(power, _empty_spend()),
-                by_phase.setdefault(phase, _empty_spend()),
-            ):
-                _add_usage(aggregate, usage)
+            turns[_logical_turn_key(frame, payload)] = (
+                _frame_actor(frame, payload),
+                frame["phase"],
+                usage,
+            )
         if "LastEvaluatedKey" not in response:
             break
         query_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+
+    total = _empty_spend()
+    by_power: dict[str, dict[str, float | int]] = {}
+    by_phase: dict[str, dict[str, float | int]] = {}
+    for power, phase, usage in turns.values():
+        for aggregate in (
+            total,
+            by_power.setdefault(power, _empty_spend()),
+            by_phase.setdefault(phase, _empty_spend()),
+        ):
+            _add_usage(aggregate, usage)
     return {"total": total, "byPower": by_power, "byPhase": by_phase}
+
+
+def _logical_turn_key(frame: dict[str, Any], payload: dict[str, Any]) -> str:
+    """Identify the agent request behind a frame (mirrors ``logicalTurnKey`` in the web app).
+
+    A negotiation turn writes one MESSAGE frame per message plus a NEGOTIATION_READY frame, all
+    carrying the same turn-level usage, so they share one key per power and round. READY frames
+    written before they carried ``round`` fall back to a per-phase key.
+    """
+    if frame.get("type") == "MESSAGE":
+        return f"{frame['phase']}:NEGOTIATION:{payload.get('from')}:{payload.get('round')}"
+    if frame.get("type") == "NEGOTIATION_READY":
+        if payload.get("round") is None:
+            return f"{frame['phase']}:NEGOTIATION_READY:{payload.get('power')}"
+        return f"{frame['phase']}:NEGOTIATION:{payload.get('power')}:{payload.get('round')}"
+    return str(frame["SK"])
+
+
+def _frame_actor(frame: dict[str, Any], payload: dict[str, Any]) -> str:
+    actor = payload.get("from") if frame.get("type") == "MESSAGE" else payload.get("power")
+    return actor if isinstance(actor, str) and frame.get("type") != "NARRATION" else "NARRATOR"
 
 
 def _empty_spend() -> dict[str, float | int]:
@@ -107,26 +136,44 @@ def _empty_spend() -> dict[str, float | int]:
         "outputTokens": 0,
         "cacheReadInputTokens": 0,
         "cacheWriteInputTokens": 0,
-        "latencyMs": 0,
         "costUsd": 0.0,
+        "unpricedLogicalTurns": 0,
     }
+
+
+_TOKEN_FIELDS = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheWriteInputTokens")
+
+
+def _count(usage: dict[str, Any], field: str) -> int:
+    value = usage.get(field, 0)
+    return int(value) if isinstance(value, int | float | Decimal) else 0
 
 
 def _add_usage(aggregate: dict[str, float | int], usage: dict[str, Any]) -> None:
     aggregate["logicalTurns"] += 1
-    aggregate["invocations"] += len(usage.get("invocations", []))
-    for field in (
-        "inputTokens",
-        "outputTokens",
-        "cacheReadInputTokens",
-        "cacheWriteInputTokens",
-        "latencyMs",
-    ):
-        value = usage.get(field, 0)
-        if isinstance(value, int | float | Decimal):
-            aggregate[field] += float(value) if isinstance(value, Decimal) else value
-    cost = usage.get("costUsd")
-    if isinstance(cost, int | float | Decimal):
+    aggregate["invocations"] += _count(usage, "modelCallCount")
+    for field in _TOKEN_FIELDS:
+        aggregate[field] += _count(usage, field)
+    model_id = usage.get("modelId")
+    cost = None
+    if isinstance(model_id, str):
+        # Cost is linear in tokens, so one pseudo-invocation of the turn's totals prices the turn.
+        cost, _ = compute_cost_usd(
+            [
+                RuntimeModelInvocation(
+                    invocation_id="",
+                    model_id=model_id,
+                    input_tokens=_count(usage, "inputTokens"),
+                    output_tokens=_count(usage, "outputTokens"),
+                    cache_read_input_tokens=_count(usage, "cacheReadInputTokens"),
+                    cache_write_input_tokens=_count(usage, "cacheWriteInputTokens"),
+                    latency_ms=0,
+                )
+            ]
+        )
+    if cost is None:
+        aggregate["unpricedLogicalTurns"] += 1
+    else:
         aggregate["costUsd"] += float(cost)
 
 

@@ -409,6 +409,60 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
     }
   });
 
+  test("catch-written degraded frames report the throttling attempts that failed", () => {
+    const app = new App();
+    const stage = new AiDiplomacyStage(app, namespace, {
+      env: { account: "111111111111", region: "eu-central-1" },
+      namespace,
+      bundlePythonDependencies: false,
+      gameConfigPath: TEST_GAME_CONFIG_PATH,
+    });
+    const orchestrationTemplate = Template.fromStack(stage.applicationStacks[3]);
+
+    type TelemetryState = {
+      Type?: string;
+      Retry?: { ErrorEquals: string[]; MaxAttempts: number }[];
+      Parameters?: { infraFailure?: Record<string, unknown> };
+      ItemProcessor?: { States: Record<string, TelemetryState> };
+      Iterator?: { States: Record<string, TelemetryState> };
+    };
+    const tasks: [string, TelemetryState][] = [];
+    const collect = (states: Record<string, TelemetryState>) => {
+      for (const [name, state] of Object.entries(states)) {
+        if (state.Type === "Task") tasks.push([name, state]);
+        if (state.ItemProcessor) collect(state.ItemProcessor.States);
+        if (state.Iterator) collect(state.Iterator.States);
+      }
+    };
+    collect(stateMachineStates(orchestrationTemplate) as Record<string, TelemetryState>);
+
+    const throttlingAttempts = tasks.flatMap(([, state]) =>
+      (state.Retry ?? [])
+        .filter((retry) => retry.ErrorEquals.includes("BedrockThrottlingError"))
+        .map((retry) => retry.MaxAttempts),
+    );
+    expect(throttlingAttempts).toHaveLength(7);
+    expect(new Set(throttlingAttempts)).toEqual(new Set([4]));
+
+    const infraFailures = tasks.filter(([name]) => /^Write.*InfraFailure$/.test(name));
+    expect(infraFailures.map(([name]) => name)).toHaveLength(7);
+    for (const [name, state] of infraFailures) {
+      const telemetry = state.Parameters?.infraFailure;
+      expect({
+        name,
+        errorType: telemetry?.["errorType.$"],
+        attempts: telemetry?.retryAttempts,
+      }).toEqual({
+        name,
+        errorType: "$.error.Error",
+        attempts: 4,
+      });
+      expect(name === "WriteNarratorInfraFailure" ? undefined : "$.modelId").toBe(
+        telemetry?.["modelId.$"],
+      );
+    }
+  });
+
   test("initializes the board and invokes all seven national Runtimes", () => {
     const app = new App();
     const stage = new AiDiplomacyStage(app, namespace, {

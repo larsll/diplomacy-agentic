@@ -74,7 +74,9 @@ Example payloads:
 { "from": "FRANCE", "to": "ENGLAND", "body": "..." }   // to: "PUBLIC" for press
 
 // NEGOTIATION_READY
-{ "power": "FRANCE", "via": "end_negotiation" | "submit_orders" }
+{ "power": "FRANCE", "via": "end_negotiation" | "submit_orders", "round": 1 }
+// `round` lets a turn's MESSAGE and NEGOTIATION_READY frames, which repeat the same tokenUsage,
+// be counted as one logical request; frames from before it existed omit it.
 // Written by lib/orchestration/negotiation_writer.py whenever a power signals it's done
 // negotiating for the round, so the Replay UI/report_game.py can show readiness explicitly
 // instead of inferring it from the absence of further messages.
@@ -111,6 +113,24 @@ Example payloads:
 // ORDER_SUBMITTED for a builds turn where nothing legal can be built (every home supply center
 // occupied) skips the model call and carries `"orders": []`, `"blockedReason":
 // "NO_FREE_HOME_CENTER"` and `"requiredCount"`.
+
+// tokenUsage — attached to every outcome frame written after a model call (ORDER_SUBMITTED,
+// MESSAGE, NEGOTIATION_READY, DIARY_ENTRY, NARRATION, DEGRADED_EVENT). One outcome frame is one
+// logical agent request, and its tokenUsage aggregates every model call of that request,
+// including correction re-asks. It adds no frame and no write.
+{ "modelCallCount": 2, "inputTokens": 0, "outputTokens": 0, "cacheReadInputTokens": 0,
+  "cacheWriteInputTokens": 0, "modelId": "...", "failedCallCount": 1 }
+// `modelCallCount` is completed calls (those that reported usage). `failedCallCount` is calls the
+// Runtime started that never completed (timeout, throttling, provider error); it is omitted when
+// unmeasured (frames from before it existed, or an older Runtime). Additional calls for a request
+// = `modelCallCount + failedCallCount - 1`. Failed calls carry no tokens and never create spend
+// records. See agents-and-prompts.md for what the counter does and does not observe.
+// A DEGRADED_EVENT written by a Step Functions Catch (the turn Lambda failed before writing an
+// outcome frame; `reason: TIMEOUT`) also carries tokenUsage with `modelCallCount: 0`. Its
+// `failedCallCount` is the number of failed Step Functions attempts: 1 + the 4 retries after
+// `BedrockThrottlingError`, 1 for any other error (set by the frame writer from the Catch's
+// `infraFailure` input). It is a lower bound on failed Runtime calls, and `modelId` is absent for
+// the Narrator.
 
 // ELIMINATION
 // Its phase is the Winter phase whose adjustments dropped the power to zero supply centers.

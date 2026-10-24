@@ -64,6 +64,7 @@ def test_response_json_uses_the_runtime_contract() -> None:
         "toolCalls": [{"id": "tool-1", "name": "submit_orders", "input": {"orders": []}}],
         "textOutput": "",
         "modelInvocations": [],
+        "failedModelCalls": 0,
     }
 
 

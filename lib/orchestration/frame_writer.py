@@ -15,8 +15,39 @@ def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, bool]:
     if "frames" in event:
         write_frames(event["gameId"], event["frames"])
     else:
-        write_frame(event["gameId"], event["frame"])
+        write_frame(event["gameId"], _with_infra_failure_usage(event["frame"], event))
     return {"written": True}
+
+
+def _with_infra_failure_usage(
+    frame: Mapping[str, Any], event: Mapping[str, Any]
+) -> Mapping[str, Any]:
+    """Attach `tokenUsage` to a Step Functions Catch frame so retry statistics can count it.
+
+    The turn Lambda raised before writing an outcome frame, so the Runtime's own failed-call
+    count is lost. Each Step Functions attempt is one request that failed, and only
+    `BedrockThrottlingError` is retried, so this is a lower bound on failed Runtime calls.
+    """
+    infra_failure = event.get("infraFailure")
+    payload = frame.get("payload")
+    if not isinstance(infra_failure, Mapping) or not isinstance(payload, Mapping):
+        return frame
+    if "tokenUsage" in payload:
+        return frame
+    attempts = 1
+    if infra_failure.get("errorType") == "BedrockThrottlingError":
+        attempts += int(infra_failure.get("retryAttempts", 0))
+    usage: dict[str, Any] = {
+        "modelCallCount": 0,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0,
+        "failedCallCount": attempts,
+    }
+    if infra_failure.get("modelId"):
+        usage["modelId"] = infra_failure["modelId"]
+    return {**frame, "payload": {**payload, "tokenUsage": usage}}
 
 
 def write_frame(game_id: str, frame: Mapping[str, Any]) -> None:

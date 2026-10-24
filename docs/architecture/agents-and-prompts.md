@@ -130,6 +130,18 @@ error. Existing per-stage retry limits still apply; exhaustion produces the usua
 `MALFORMED_OUTPUT` degraded event rather than an opaque HTTP 500. Unrelated runtime errors
 are not converted to token exhaustion.
 
+**Retry telemetry.** Retry frequency is derived from the `tokenUsage` already attached to outcome
+frames, not from extra frames. The Runtime wraps the model's `stream` (`call_counter.py`) and counts
+each entry; `failedModelCalls = entries − usage events` is returned next to `modelInvocations`, and
+the bridge adds it to the frame's `tokenUsage.failedCallCount`. What it observes: every call the
+Runtime starts, including Strands-internal throttling retries and calls cancelled at the caller
+deadline. What it does not: retries inside a single provider SDK stream and automatic context
+summaries (excluded on purpose). A failure that ends the Lambda before an outcome frame is written
+(a Step Functions retry after `BedrockThrottlingError`) loses the Runtime's own count; the
+Catch-written `DEGRADED_EVENT` is covered separately, see `data-model.md`. Failed calls have no usage
+metadata, so they are counted rather than recorded as zero-token invocations, which would create
+spend records. A response without `failedModelCalls` is unmeasured, never zero.
+
 Final successful action confirmations use a `CONFIRMATION` Runtime request: validate the pending
 tool IDs and append the tool result through Strands' message-added persistence hooks without
 calling the model. A repeat of the already-persisted result is a no-op. Normal corrections

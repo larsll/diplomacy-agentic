@@ -19,7 +19,7 @@ from .messages import (
     _send_confirmation,
     _tool_result_message,
 )
-from .token_usage import add_token_usage
+from .token_usage import ModelInvocationLog, add_token_usage
 
 
 def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -43,7 +43,7 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": [{"text": _render_turn_context({**event, "inbox": inbox})}]}
     ]
-    model_invocations: list[RuntimeModelInvocation] = []
+    model_invocations: list[RuntimeModelInvocation] = ModelInvocationLog()
 
     for attempt in range(_MAX_TOOL_CORRECTION_ATTEMPTS + 1):
         try:

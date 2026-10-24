@@ -93,10 +93,29 @@ export function calculateTokenUsageCost(
   ) / 1_000;
 }
 
-function tokenUsageActor(frame: Frame, payload: Record<string, unknown>): string {
+export function tokenUsageActor(frame: Frame, payload: Record<string, unknown>): string {
   if (frame.type === "NARRATION") return "NARRATOR";
   if (frame.type === "MESSAGE") return String(payload.from ?? "NARRATOR");
   return typeof payload.power === "string" ? payload.power : "NARRATOR";
+}
+
+/**
+ * Identity of the logical agent request behind a frame. A negotiation turn writes one MESSAGE
+ * frame per message (and one NEGOTIATION_READY), all carrying the same turn-level token usage, so
+ * they share one key per power and round. READY frames written before they carried `round` fall
+ * back to a per-phase key.
+ */
+export function logicalTurnKey(frame: Frame, payload: Record<string, unknown>): string {
+  if (frame.type === "MESSAGE") {
+    return `${frame.phase}:NEGOTIATION:${payload.from}:${payload.round}`;
+  }
+  if (frame.type === "NEGOTIATION_READY") {
+    if (payload.round === undefined || payload.round === null) {
+      return `${frame.phase}:NEGOTIATION_READY:${payload.power}`;
+    }
+    return `${frame.phase}:NEGOTIATION:${payload.power}:${payload.round}`;
+  }
+  return frame.sequence;
 }
 
 /** Aggregate token telemetry once per logical turn, with per-actor turn and cumulative totals. */
@@ -113,13 +132,7 @@ export function aggregateTokenUsage(
     const usage = tokenUsage(frame.payload);
     if (!usage) continue;
     const payload = frame.payload as Record<string, unknown>;
-    const turnId =
-      frame.type === "MESSAGE"
-        ? `${frame.phase}:NEGOTIATION:${payload.from}:${payload.round}`
-        : frame.type === "NEGOTIATION_READY"
-          ? `${frame.phase}:NEGOTIATION_READY:${payload.power}`
-          : frame.sequence;
-    usageByTurn.set(turnId, {
+    usageByTurn.set(logicalTurnKey(frame, payload), {
       phase: frame.phase,
       actor: tokenUsageActor(frame, payload),
       usage,
