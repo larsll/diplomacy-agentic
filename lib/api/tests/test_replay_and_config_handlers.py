@@ -192,7 +192,17 @@ def test_get_game_spend_breakdown_uses_frame_token_usage_once_per_logical_turn(
             },
             {
                 "type": "NEGOTIATION_READY",
+                "payload": {"power": "FRANCE", "round": 1, "tokenUsage": _token_usage()},
+            },
+            # Written before READY frames carried `round`: still one request per power and phase.
+            {
+                "type": "NEGOTIATION_READY",
                 "payload": {"power": "FRANCE", "tokenUsage": _token_usage()},
+            },
+            # A later round is a separate request, even with no messages.
+            {
+                "type": "NEGOTIATION_READY",
+                "payload": {"power": "FRANCE", "round": 2, "tokenUsage": _token_usage()},
             },
             {
                 "type": "ORDER_SUBMITTED",
@@ -204,19 +214,19 @@ def test_get_game_spend_breakdown_uses_frame_token_usage_once_per_logical_turn(
     )
 
     assert breakdown["total"] == {
-        "logicalTurns": 4,
-        "invocations": 6,
-        "inputTokens": 4000,
-        "outputTokens": 2000,
-        "cacheReadInputTokens": 400,
-        "cacheWriteInputTokens": 100,
-        "costUsd": pytest.approx(4 * 0.000595),
+        "logicalTurns": 5,
+        "invocations": 8,
+        "inputTokens": 5000,
+        "outputTokens": 2500,
+        "cacheReadInputTokens": 500,
+        "cacheWriteInputTokens": 125,
+        "costUsd": pytest.approx(5 * 0.000595),
         "unpricedLogicalTurns": 0,
     }
     assert set(breakdown["byPower"]) == {"FRANCE", "NARRATOR"}
-    assert breakdown["byPower"]["FRANCE"]["logicalTurns"] == 3
+    assert breakdown["byPower"]["FRANCE"]["logicalTurns"] == 4
     assert breakdown["byPower"]["NARRATOR"]["logicalTurns"] == 1
-    assert breakdown["byPhase"]["1901-SPRING-MOVEMENT"]["logicalTurns"] == 4
+    assert breakdown["byPhase"]["1901-SPRING-MOVEMENT"]["logicalTurns"] == 5
 
 
 @mock_aws

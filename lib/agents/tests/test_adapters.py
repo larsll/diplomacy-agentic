@@ -950,7 +950,7 @@ def test_negotiation_turn_handler_treats_submit_orders_as_readiness_with_error_r
     assert result == {"written": 0, "ready": True}
     frames = write_frames_mock.call_args.args[1]
     assert frames[0]["type"] == "NEGOTIATION_READY"
-    assert frames[0]["payload"] == {"power": "GERMANY", "via": "submit_orders"}
+    assert frames[0]["payload"] == {"power": "GERMANY", "via": "submit_orders", "round": 1}
     # ...but the model is told this specific call was invalid, via the confirmation toolResult.
     confirmation_messages = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
     tool_result = confirmation_messages[1]["content"][0]["toolResult"]

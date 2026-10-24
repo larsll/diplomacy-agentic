@@ -69,7 +69,7 @@ def evaluate_negotiation_turn(
                     "type": "NEGOTIATION_READY",
                     "phase": phase,
                     "timestamp": timestamp,
-                    "payload": {"power": power, "via": tool_name},
+                    "payload": {"power": power, "via": tool_name, "round": round_number},
                 }
             )
             tool_results.append(
@@ -87,7 +87,7 @@ def evaluate_negotiation_turn(
                     "type": "NEGOTIATION_READY",
                     "phase": phase,
                     "timestamp": timestamp,
-                    "payload": {"power": power, "via": tool_name},
+                    "payload": {"power": power, "via": tool_name, "round": round_number},
                 }
             )
             tool_results.append(

@@ -150,10 +150,20 @@ describe("summarizeRetryStatistics", () => {
     const { total } = summarizeRetryStatistics([
       message("ENGLAND"),
       message("GERMANY"),
-      frame("NEGOTIATION_READY", { power: "FRANCE" }, { calls: 2, failed: 0 }),
+      frame("NEGOTIATION_READY", { power: "FRANCE", round: 1 }, { calls: 2, failed: 0 }),
     ]);
 
-    expect(total).toMatchObject({ requests: 2, retryCalls: 2 });
+    expect(total).toMatchObject({ requests: 1, retryCalls: 1 });
+  });
+
+  it("keeps a READY-only later round and a pre-round READY frame as separate requests", () => {
+    const { total } = summarizeRetryStatistics([
+      frame("MESSAGE", { from: "FRANCE", to: "ENGLAND", round: 1 }, { calls: 2, failed: 0 }),
+      frame("NEGOTIATION_READY", { power: "FRANCE", round: 2 }, { calls: 1, failed: 0 }),
+      frame("NEGOTIATION_READY", { power: "FRANCE" }, { calls: 1, failed: 0 }),
+    ]);
+
+    expect(total).toMatchObject({ requests: 3, retryCalls: 1 });
   });
 
   it("groups by the model that served the request and by power", () => {

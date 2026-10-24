@@ -101,14 +101,19 @@ export function tokenUsageActor(frame: Frame, payload: Record<string, unknown>):
 
 /**
  * Identity of the logical agent request behind a frame. A negotiation turn writes one MESSAGE
- * frame per message (and one NEGOTIATION_READY), all carrying the same turn-level token usage.
+ * frame per message (and one NEGOTIATION_READY), all carrying the same turn-level token usage, so
+ * they share one key per power and round. READY frames written before they carried `round` fall
+ * back to a per-phase key.
  */
 export function logicalTurnKey(frame: Frame, payload: Record<string, unknown>): string {
   if (frame.type === "MESSAGE") {
     return `${frame.phase}:NEGOTIATION:${payload.from}:${payload.round}`;
   }
   if (frame.type === "NEGOTIATION_READY") {
-    return `${frame.phase}:NEGOTIATION_READY:${payload.power}`;
+    if (payload.round === undefined || payload.round === null) {
+      return `${frame.phase}:NEGOTIATION_READY:${payload.power}`;
+    }
+    return `${frame.phase}:NEGOTIATION:${payload.power}:${payload.round}`;
   }
   return frame.sequence;
 }

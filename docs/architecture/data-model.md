@@ -74,7 +74,9 @@ Example payloads:
 { "from": "FRANCE", "to": "ENGLAND", "body": "..." }   // to: "PUBLIC" for press
 
 // NEGOTIATION_READY
-{ "power": "FRANCE", "via": "end_negotiation" | "submit_orders" }
+{ "power": "FRANCE", "via": "end_negotiation" | "submit_orders", "round": 1 }
+// `round` lets a turn's MESSAGE and NEGOTIATION_READY frames, which repeat the same tokenUsage,
+// be counted as one logical request; frames from before it existed omit it.
 // Written by lib/orchestration/negotiation_writer.py whenever a power signals it's done
 // negotiating for the round, so the Replay UI/report_game.py can show readiness explicitly
 // instead of inferring it from the absence of further messages.

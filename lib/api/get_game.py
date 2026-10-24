@@ -111,12 +111,15 @@ def _logical_turn_key(frame: dict[str, Any], payload: dict[str, Any]) -> str:
     """Identify the agent request behind a frame (mirrors ``logicalTurnKey`` in the web app).
 
     A negotiation turn writes one MESSAGE frame per message plus a NEGOTIATION_READY frame, all
-    carrying the same turn-level usage.
+    carrying the same turn-level usage, so they share one key per power and round. READY frames
+    written before they carried ``round`` fall back to a per-phase key.
     """
     if frame.get("type") == "MESSAGE":
         return f"{frame['phase']}:NEGOTIATION:{payload.get('from')}:{payload.get('round')}"
     if frame.get("type") == "NEGOTIATION_READY":
-        return f"{frame['phase']}:NEGOTIATION_READY:{payload.get('power')}"
+        if payload.get("round") is None:
+            return f"{frame['phase']}:NEGOTIATION_READY:{payload.get('power')}"
+        return f"{frame['phase']}:NEGOTIATION:{payload.get('power')}:{payload.get('round')}"
     return str(frame["SK"])
 
 
