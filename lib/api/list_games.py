@@ -139,7 +139,7 @@ def _parse_filters(params: dict[str, Any]) -> dict[str, Any]:
         if key not in raw:
             continue
         try:
-            filters[key] = float(raw[key])  # type: ignore[arg-type]
+            filters[key] = float(raw[key])
         except (TypeError, ValueError):
             continue
     return filters

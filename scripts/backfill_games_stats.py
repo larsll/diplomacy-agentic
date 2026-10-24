@@ -72,7 +72,7 @@ def main() -> None:
         if item.get("SK") != "META" or ("stats" in item and not args.force):
             continue
         status = item.get("status")
-        if status not in _TERMINAL_STATUSES:
+        if not isinstance(status, str) or status not in _TERMINAL_STATUSES:
             continue
         game_id = str(item["PK"]).removeprefix("GAME#")
         stats = compute_stats(game_id, end_reason=status)

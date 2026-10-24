@@ -124,7 +124,7 @@ def _add_usage(aggregate: dict[str, float | int], usage: dict[str, Any]) -> None
     ):
         value = usage.get(field, 0)
         if isinstance(value, int | float | Decimal):
-            aggregate[field] += value
+            aggregate[field] += float(value) if isinstance(value, Decimal) else value
     cost = usage.get("costUsd")
     if isinstance(cost, int | float | Decimal):
         aggregate["costUsd"] += float(cost)
