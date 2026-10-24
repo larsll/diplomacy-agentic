@@ -104,8 +104,8 @@ web.env:						## (internal) regenerate web/.env.production.local from the deploy
 .PHONY: test test.python test.scripts test.cdk
 test: test.python test.scripts test.cdk		## Run all test suites (Python Levels 0-1 + scripts + CDK)
 
-test.python: venv					## Run Level 0-1 Python tests (engine/agents/api/config/orchestration)
-	$(VENV_PYTHON) -m pytest engine/ lib/agents/ lib/api/ lib/config/ lib/orchestration/
+test.python: venv					## Run Level 0-1 Python tests (engine/agents/api/config/orchestration/runtime)
+	$(VENV_PYTHON) -m pytest engine/ lib/agents/ lib/api/ lib/config/ lib/orchestration/ runtime/
 
 test.scripts: venv					## Run scripts/ unit tests
 	$(VENV_PYTHON) -m pytest scripts/
@@ -127,11 +127,14 @@ lint.cdk:						## Lint the CDK app with eslint
 lint.web:						## Lint the web SPA with eslint
 	cd web && npm run lint
 
-.PHONY: format format.python format.cdk
+.PHONY: format format.python format-check.python format.cdk
 format: format.python format.cdk			## Auto-format Python and CDK code
 
 format.python: venv					## Format Python with ruff
 	$(VENV_PYTHON) -m ruff format .
+
+format-check.python: venv				## Check Python formatting with ruff
+	$(VENV_PYTHON) -m ruff format --check .
 
 format.cdk:						## Format the CDK app with prettier
 	cd cdk && npm run format

@@ -36,6 +36,6 @@ Use this checklist for every change. Mark non-applicable items explicitly rather
 ## Validation
 
 - [ ] Relevant Level 0-2 tests pass locally.
-- [ ] Formatting, linting, and type checking pass for touched languages.
+- [ ] Formatting, linting, and type checking pass for touched languages (Python: `make format-check.python`, `make lint.python`, and `make typecheck.python`).
 - [ ] CDK tests and synthesis pass for infrastructure changes.
 - [ ] The diff contains no unrelated formatting, generated artifacts, or accidental scope expansion.
