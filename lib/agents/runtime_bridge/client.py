@@ -38,6 +38,7 @@ class RuntimeModelAttempt:
 
     invocation_id: str
     model_id: str
+    retry_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -70,6 +71,7 @@ def invoke_runtime_once(
     timeout_s: int,
     model_id: str | None = None,
     on_model_attempts: Callable[[list[RuntimeModelAttempt]], None] | None = None,
+    retry_reason: str | None = None,
 ) -> RuntimeInvocation:
     """Invoke the Runtime once and validate its JSON protocol response."""
     payload = {
@@ -81,6 +83,7 @@ def invoke_runtime_once(
         "actorId": _runtime_actor_id(game_id, power),
         "timeoutSeconds": timeout_s,
         **({"modelId": model_id} if model_id else {}),
+        **({"retryReason": retry_reason} if retry_reason else {}),
     }
     try:
         response = _agentcore_runtime_client(timeout_s).invoke_agent_runtime(
@@ -172,11 +175,15 @@ def _parse_model_attempt(value: object) -> RuntimeModelAttempt:
     if not isinstance(value, dict):
         raise TypeError("model attempt must be an object")
     if not all(
-        isinstance(value.get(field), str) and value[field]
-        for field in ("invocationId", "modelId")
+        isinstance(value.get(field), str) and value[field] for field in ("invocationId", "modelId")
     ):
         raise TypeError("model attempt identifiers must be non-empty strings")
-    return RuntimeModelAttempt(invocation_id=value["invocationId"], model_id=value["modelId"])
+    reason = value.get("retryReason")
+    if reason is not None and reason not in ("CONTENT", "TECHNICAL", "UNKNOWN"):
+        reason = "UNKNOWN"
+    return RuntimeModelAttempt(
+        invocation_id=value["invocationId"], model_id=value["modelId"], retry_reason=reason
+    )
 
 
 def _parse_tool_call(value: object) -> dict[str, Any]:

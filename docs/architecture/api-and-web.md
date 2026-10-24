@@ -125,7 +125,8 @@ Three pages:
    power, and the compliance metric from `DEGRADED_EVENT` counts (illegal order / malformed output
    / timeout, broken out — throttling retries are explicitly excluded from this count).
    Model retry frequency is shown separately, grouped by the **observed model ID**, with
-   per-power attribution. Replay's shared live/completed Score and Statistics panel exposes the
+   per-power attribution. A **By model / By power** segmented selector switches a single table,
+   keeping the same metric columns in both views. Replay's shared live/completed Score and Statistics panel exposes the
    same counters in its **Retries** tab, accumulated up to the selected phase.
 
 ### Retry frequency (issue #120)
@@ -141,8 +142,16 @@ For each model (and separately each power/model):
 - **Additional retry calls**: distinct invocation IDs beyond the first in each logical request.
   An initial call is never a retry. Three calls for one request contribute two retries.
 - **Requests requiring retry**: logical requests with at least two distinct observed attempts.
+  Three calls for one request contribute **two additional retry calls**, but only **one
+  request requiring retry**: one measures overhead, the other how often requests need help.
 - **Request retry rate**: `100 × requests requiring retry / original requests`, **not**
   retries divided by calls. A failure without an additional invocation contributes no retry.
+- **Content / Technical / Unknown retry calls**: a breakdown of additional retry calls by
+  the structured failure that triggered each call, not the request's final outcome.
+  Content covers illegal orders, malformed/missing required tool output, and context overflow; technical covers
+  timeout, throttling, service, and transport failures. Unknown includes older attempts without
+  reason telemetry. These three counts sum to additional retry calls and are shown in both views.
+  Technical calls are not counted as content failures or compliance penalties.
 
 The shared aggregation deduplicates invocation IDs, so replayed bookkeeping never adds calls.
 Multiple powers using one model share a model row but retain separate power rows. The

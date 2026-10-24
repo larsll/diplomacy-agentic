@@ -6,6 +6,7 @@ from typing import Any
 from botocore.exceptions import ClientError
 
 from agents.adapter_types import AgentMalformedOutputError, AgentTimeoutError
+from agents.runtime_bridge.attempts import record_retry_reason
 from agents.runtime_bridge.client import RuntimeModelInvocation
 
 from ._common import _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS, _log_event
@@ -107,6 +108,7 @@ def _continue_messages(
     stateless: bool,
 ) -> list[dict[str, Any]]:
     """Retain context for Runtime retries while preserving Harness session behavior."""
+    record_retry_reason("CONTENT")
     if stateless:
         return [*current_messages, *correction_messages]
     return correction_messages

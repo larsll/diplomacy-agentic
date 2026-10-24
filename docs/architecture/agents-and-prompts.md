@@ -125,10 +125,26 @@ telemetry. These metrics describe **observed requests and attempts**, not comple
 traffic; missing telemetry can undercount retries. Old or entirely unmeasured games are
 unavailable, not zero; partially measured games include only observed requests.
 
-Reason breakdown (logical/technical/unknown, including mixed sequences) is deferred. Retry
-frequency is an operational metric, not a model-reasoning or rules-compliance score. No model
-prose is parsed or classified. See [api-and-web.md](api-and-web.md#retry-frequency-issue-120)
-for counter and rate definitions.
+Each additional attempt's optional `retryReason` records the structured failure category that
+triggered **that call**: `CONTENT` for invalid orders, malformed/missing required tool output,
+or context-window overflow; `TECHNICAL` for typed timeout, throttling, service, or transport
+failures; `UNKNOWN` when no reliable category is available. An initial call contributes no retry
+regardless of a reason field. Mixed sequences retain each call's category; duplicate invocation
+records never add another reason count. Older attempt frames without this field remain measured
+but their additional calls appear under Unknown.
+
+Bridge correction loops forward the content category into the next Runtime call. Within a
+Runtime request, typed stream failures supply the next attempt's category. A returned
+`model_unavailable` failure leaves a best-effort technical marker in the existing private agent
+session for a Step Functions re-execution of the same logical request. Failures with no
+restorable structured marker leave the retry reason Unknown rather than inferred from prompt
+text or a repeated invocation alone. Marker persistence is bounded by the remaining response
+budget so slow telemetry storage cannot turn a retryable failure into a caller timeout.
+
+Retry frequency is an operational metric, not a model-reasoning or rules-compliance score.
+Technical retry calls are shown separately from content failures and never add compliance
+penalties. No model prose is parsed or classified. See
+[api-and-web.md](api-and-web.md#retry-frequency-issue-120) for counter and rate definitions.
 
 **Model catalog** (`lib/config/model-catalog.json`) is hardcoded — `{provider, modelId,
 displayName, inputPricePer1k, outputPricePer1k}` plus optional `apiFormat`, `additionalParams`,

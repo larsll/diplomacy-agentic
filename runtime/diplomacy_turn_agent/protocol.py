@@ -16,6 +16,7 @@ class RuntimeRequest:
     actor_id: str
     model_id: str | None = None
     timeout_seconds: int | None = None
+    retry_reason: str | None = None
 
 
 def parse_request(payload: object) -> RuntimeRequest:
@@ -38,6 +39,9 @@ def parse_request(payload: object) -> RuntimeRequest:
     if model_id is not None and (not isinstance(model_id, str) or not model_id):
         raise ValueError("Runtime request modelId must be a non-empty string")
     timeout_seconds = payload.get("timeoutSeconds")
+    retry_reason = payload.get("retryReason")
+    if retry_reason is not None and retry_reason not in ("CONTENT", "TECHNICAL", "UNKNOWN"):
+        retry_reason = "UNKNOWN"
     if timeout_seconds is not None and (
         not isinstance(timeout_seconds, int)
         or isinstance(timeout_seconds, bool)
@@ -52,6 +56,7 @@ def parse_request(payload: object) -> RuntimeRequest:
         actor_id=payload["actorId"],
         model_id=model_id,
         timeout_seconds=timeout_seconds,
+        retry_reason=retry_reason,
     )
 
 

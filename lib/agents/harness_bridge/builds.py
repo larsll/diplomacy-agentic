@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from agents.adapter_types import AgentMalformedOutputError, AgentTimeoutError
+from agents.runtime_bridge.attempts import record_retry_reason
 from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
 
@@ -267,6 +268,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             )
         except AgentTimeoutError:
             # Issue #33: a timeout forfeits the build quota; make one confirmation ask first.
+            record_retry_reason("TECHNICAL")
             confirmed = _maybe_confirm_build_forfeiture(
                 event, game_id, power, phase, model_invocations
             )
@@ -278,6 +280,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
         except AgentMalformedOutputError as error:
             if attempt == retry_limit:
                 # Issue #33: a final malformed output forfeits the build quota.
+                record_retry_reason("CONTENT")
                 confirmed = _maybe_confirm_build_forfeiture(
                     event, game_id, power, phase, model_invocations
                 )
@@ -307,6 +310,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             )
             if attempt == retry_limit:
                 # Issue #33: a final no-tool sheet forfeits the build quota.
+                record_retry_reason("CONTENT")
                 confirmed = _maybe_confirm_build_forfeiture(
                     event, game_id, power, phase, model_invocations
                 )
@@ -423,6 +427,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 return salvaged
             # Issue #33: before silently forfeiting a non-empty build quota, make one
             # confirmation ask so the agent can re-submit a legal subset or confirm.
+            record_retry_reason("CONTENT")
             confirmed = _maybe_confirm_build_forfeiture(
                 event, game_id, power, phase, model_invocations
             )

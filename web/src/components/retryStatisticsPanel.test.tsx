@@ -1,6 +1,7 @@
 import createWrapper from "@cloudscape-design/components/test-utils/dom";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
 import type { Frame } from "../api";
 import RetryStatisticsPanel from "./retryStatisticsPanel";
 
@@ -21,15 +22,23 @@ describe("RetryStatisticsPanel", () => {
     expect(screen.queryByText("0.0%")).not.toBeInTheDocument();
   });
 
-  it("renders shared-model totals, a request-based rate, and separate power attribution", () => {
+  it("switches one table between model and power with identical metric columns", async () => {
+    const user = userEvent.setup();
+    const technical = attempt("france", "2", "FRANCE");
+    technical.payload.retryReason = "TECHNICAL";
+    const content = attempt("france", "3", "FRANCE");
+    content.payload.retryReason = "CONTENT";
     const { container } = render(<RetryStatisticsPanel
       frames={[
-        attempt("france", "1", "FRANCE"), attempt("france", "2", "FRANCE"),
-        attempt("france", "3", "FRANCE"), attempt("england", "4", "ENGLAND"),
+        attempt("france", "1", "FRANCE"), technical,
+        content, attempt("england", "4", "ENGLAND"),
       ]}
       powers={["FRANCE", "ENGLAND", "GERMANY"]}
     />);
-    const [models, powers] = createWrapper(container).findAllTables();
+    const wrapper = createWrapper(container);
+    expect(wrapper.findAllTables()).toHaveLength(1);
+    const models = wrapper.findTable()!;
+    const headers = models.findColumnHeaders().map((cell) => cell.getElement().textContent);
     expect(models.findRows()).toHaveLength(1);
     expect(models.findBodyCell(1, 1)?.getElement().textContent).toBe("actual-model");
     expect(models.findBodyCell(1, 2)?.getElement().textContent).toBe("ENGLAND, FRANCE");
@@ -37,9 +46,24 @@ describe("RetryStatisticsPanel", () => {
     expect(models.findBodyCell(1, 4)?.getElement().textContent).toBe("2");
     expect(models.findBodyCell(1, 5)?.getElement().textContent).toBe("1");
     expect(models.findBodyCell(1, 6)?.getElement().textContent).toBe("50.0%");
+    expect(models.findBodyCell(1, 7)?.getElement().textContent).toBe("1");
+    expect(models.findBodyCell(1, 8)?.getElement().textContent).toBe("1");
+    expect(models.findBodyCell(1, 9)?.getElement().textContent).toBe("0");
+    await user.click(screen.getByRole("button", { name: "By power", pressed: false }));
+    expect(wrapper.findAllTables()).toHaveLength(1);
+    const powers = wrapper.findTable()!;
     expect(powers.findRows()).toHaveLength(2);
+    expect(powers.findColumnHeaders().map((cell) => cell.getElement().textContent)).toEqual(headers);
+    expect(powers.findBodyCell(2, 2)?.getElement().textContent).toBe("FRANCE");
+    expect(powers.findBodyCell(2, 4)?.getElement().textContent).toBe("2");
+    expect(powers.findBodyCell(2, 5)?.getElement().textContent).toBe("1");
+    expect(powers.findBodyCell(2, 7)?.getElement().textContent).toBe("1");
+    expect(powers.findBodyCell(2, 8)?.getElement().textContent).toBe("1");
+    await user.click(screen.getByRole("button", { name: "By model", pressed: false }));
+    expect(wrapper.findTable()!.findRows()).toHaveLength(1);
     expect(screen.getByText(/Unavailable \(no measured attempts\): GERMANY/)).toBeInTheDocument();
     expect(screen.getByText(/all measured logical requests/)).toBeInTheDocument();
+    expect(screen.getByText(/one request with three calls/)).toBeInTheDocument();
   });
 
   it("displays a measured no-retry request as zero, resolving the observed model through the catalog", () => {
@@ -49,7 +73,7 @@ describe("RetryStatisticsPanel", () => {
         inputPricePer1k: 0, outputPricePer1k: 0,
       }]}
     />);
-    expect(screen.getAllByText("Observed model - Bedrock Runtime")).toHaveLength(2);
-    expect(screen.getAllByText("0.0%")).toHaveLength(2);
+    expect(screen.getAllByText("Observed model - Bedrock Runtime")).toHaveLength(1);
+    expect(screen.getAllByText("0.0%")).toHaveLength(1);
   });
 });

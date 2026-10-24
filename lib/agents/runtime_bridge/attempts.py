@@ -25,6 +25,8 @@ class _Request:
     stage: str
     request_id: str
     seen: set[str] = field(default_factory=set)
+    retry_reason: str | None = None
+    invocation_reason: str | None = None
 
 
 _request: ContextVar[_Request | None] = ContextVar("model_request", default=None)
@@ -33,6 +35,7 @@ _Handler = Callable[[dict[str, Any], Any], dict[str, Any]]
 
 def with_model_request_context(stage: str) -> Callable[[_Handler], _Handler]:
     """Scope a logical identity to a handler, never to a Lambda/SFN retry attempt."""
+
     def decorate(handler: _Handler) -> _Handler:
         @wraps(handler)
         def wrapper(event: dict[str, Any], context: Any) -> dict[str, Any]:
@@ -56,13 +59,30 @@ def with_model_request_context(stage: str) -> Callable[[_Handler], _Handler]:
                 return handler(event, context)
             finally:
                 _request.reset(token)
+
         return wrapper
+
     return decorate
 
 
 def logical_request_id() -> str | None:
     context = _request.get()
     return context.request_id if context is not None else None
+
+
+def record_retry_reason(reason: str) -> None:
+    context = _request.get()
+    if context is not None:
+        context.retry_reason = reason
+
+
+def invocation_retry_reason() -> str | None:
+    context = _request.get()
+    if context is None:
+        return None
+    context.invocation_reason = context.retry_reason
+    context.retry_reason = None
+    return context.invocation_reason
 
 
 def persist_model_attempts(attempts: list[RuntimeModelAttempt]) -> None:
@@ -72,10 +92,13 @@ def persist_model_attempts(attempts: list[RuntimeModelAttempt]) -> None:
         return
     frames = []
     new_ids = set()
-    for attempt in attempts:
+    for index, attempt in enumerate(attempts):
         if attempt.invocation_id in context.seen or attempt.invocation_id in new_ids:
             continue
         new_ids.add(attempt.invocation_id)
+        reason = attempt.retry_reason
+        if reason is None and index == 0:
+            reason = context.invocation_reason
         frames.append(
             {
                 "type": "MODEL_ATTEMPT",
@@ -87,6 +110,7 @@ def persist_model_attempts(attempts: list[RuntimeModelAttempt]) -> None:
                     "modelId": attempt.model_id,
                     "power": context.power,
                     "stage": context.stage,
+                    **({"retryReason": reason} if reason is not None else {}),
                 },
             }
         )

@@ -59,6 +59,8 @@ _UNAVAILABLE_ERROR_CODES = {
 }
 # Finish before the caller's own timeout so a stalled stream never outlives the request.
 _DEADLINE_MARGIN_SECONDS = 5
+_RETRY_PERSISTENCE_TIMEOUT_SECONDS = 1.0
+_RESPONSE_MARGIN_SECONDS = 1
 
 
 def _is_model_unavailable(error: Exception) -> bool:
@@ -222,6 +224,50 @@ def agent_factory() -> Any:
 
 
 get_or_create_agent = agent_factory()
+_RETRY_STATE_KEY = "diplomacy_model_retry"
+
+
+def _resume_retry_reason(agent: Any, request: RuntimeRequest) -> str | None:
+    """Only an explicitly recorded failure can classify a replayed logical request."""
+    reason = request.retry_reason
+    try:
+        pending = agent.state.get(_RETRY_STATE_KEY)
+        if (
+            isinstance(pending, dict)
+            and pending.get("logicalTurnId") == request.logical_turn_id
+            and pending.get("retryReason") == "TECHNICAL"
+        ):
+            reason = reason or "TECHNICAL"
+        agent.state.delete(_RETRY_STATE_KEY)
+    except Exception:
+        logging.getLogger(__name__).warning("Retry telemetry state unavailable", exc_info=True)
+    return reason
+
+
+async def _record_unavailable_retry(
+    agent: Any, request: RuntimeRequest, started_at: float | None = None
+) -> None:
+    """Persist a structured marker through the existing private session, best effort."""
+    try:
+        agent.state.set(
+            _RETRY_STATE_KEY,
+            {"logicalTurnId": request.logical_turn_id, "retryReason": "TECHNICAL"},
+        )
+        manager = getattr(agent, "_session_manager", None)
+        budget = _RETRY_PERSISTENCE_TIMEOUT_SECONDS
+        if request.timeout_seconds is not None and started_at is not None:
+            budget = min(
+                budget,
+                request.timeout_seconds
+                - (time.monotonic() - started_at)
+                - _RESPONSE_MARGIN_SECONDS,
+            )
+        if manager is not None and budget > 0:
+            await asyncio.wait_for(asyncio.to_thread(manager.sync_agent, agent), timeout=budget)
+    except Exception:
+        logging.getLogger(__name__).warning(
+            "Retry telemetry state persistence failed", exc_info=True
+        )
 
 
 def _tool_result_message(prompt: object) -> dict[str, Any] | None:
@@ -308,6 +354,7 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
         # A transient model failure left this exact message unanswered; resume, don't duplicate.
         prompt = None
     first_new_message = len(agent.messages)
+    retry_reason = _resume_retry_reason(agent, request)
     started_at = time.monotonic()
     cancel = threading.Event()
     deadline = (
@@ -318,7 +365,7 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
         else None
     )
     try:
-        with collect_model_attempts(model_attempts):
+        with collect_model_attempts(model_attempts, retry_reason):
             async for item in agent.stream_async(prompt, cancel_signal=cancel):
                 event = item.get("event") if isinstance(item, dict) else None
                 if not isinstance(event, dict):
@@ -349,6 +396,7 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
         logging.getLogger(__name__).warning(
             "Model unavailable: logicalTurnId=%s error=%r", request.logical_turn_id, error
         )
+        await _record_unavailable_retry(agent, request, started_at)
         return _model_unavailable_response(model_invocations, model_attempts)
     finally:
         if deadline is not None:
@@ -359,6 +407,7 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
             request.logical_turn_id,
             request.timeout_seconds,
         )
+        await _record_unavailable_retry(agent, request, started_at)
         return _model_unavailable_response(model_invocations, model_attempts)
     return response_json(
         tool_calls=_inline_function_calls(agent.messages[first_new_message:]),

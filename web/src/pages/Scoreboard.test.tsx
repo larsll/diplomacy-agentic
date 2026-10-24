@@ -124,7 +124,7 @@ describe("Scoreboard", () => {
         })],
       });
     renderScoreboard();
-    expect(await screen.findAllByText("observed-model")).toHaveLength(2);
+    expect(await screen.findAllByText("observed-model")).toHaveLength(1);
     expect(getFrames).toHaveBeenNthCalledWith(2, "game-1", "next");
   });
 });

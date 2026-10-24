@@ -23,6 +23,7 @@ describe("retry statistics", () => {
     const frames = Array.from({ length: calls }, (_, index) => attempt("request", `call-${index}`));
     expect(summarizeRetryStatistics(frames)).toEqual([{
       modelId: "model-a", powers: ["FRANCE"], requests: 1, retries, retriedRequests,
+      contentRetries: 0, technicalRetries: 0, unknownRetries: retries,
     }]);
   });
 
@@ -32,6 +33,7 @@ describe("retry statistics", () => {
     expect(summarizeRetryStatistics([original, original, retry, { ...retry, sequence: "new-sequence" }]))
       .toEqual([{
         modelId: "model-a", powers: ["FRANCE"], requests: 1, retries: 1, retriedRequests: 1,
+        contentRetries: 0, technicalRetries: 0, unknownRetries: 1,
       }]);
   });
 
@@ -48,8 +50,10 @@ describe("retry statistics", () => {
       attempt("game-2:GERMANY:orders", "7", "GERMANY", "model-b"),
     ]);
     expect(rows).toEqual([
-      { modelId: "model-a", powers: ["ENGLAND", "FRANCE"], requests: 3, retries: 3, retriedRequests: 2 },
-      { modelId: "model-b", powers: ["GERMANY"], requests: 1, retries: 0, retriedRequests: 0 },
+      { modelId: "model-a", powers: ["ENGLAND", "FRANCE"], requests: 3, retries: 3, retriedRequests: 2,
+        contentRetries: 0, technicalRetries: 0, unknownRetries: 3 },
+      { modelId: "model-b", powers: ["GERMANY"], requests: 1, retries: 0, retriedRequests: 0,
+        contentRetries: 0, technicalRetries: 0, unknownRetries: 0 },
     ]);
   });
 
@@ -59,5 +63,26 @@ describe("retry statistics", () => {
       { ...attempt("confirmation", "confirmation"), type: "CONFIRMATION" },
       { ...attempt("missing", "missing"), payload: {} },
     ])).toEqual([]);
+  });
+
+  it("attributes each additional call's trigger once, retaining mixed and unknown reasons", () => {
+    const withReason = (id: string, retryReason?: string) => {
+      const frame = attempt("mixed", id);
+      frame.payload.retryReason = retryReason;
+      return frame;
+    };
+    const technical = withReason("2", "TECHNICAL");
+    const frames = [
+      withReason("1", "CONTENT"), // An initial call is never a retry.
+      technical, technical, withReason("3", "CONTENT"),
+      withReason("4"), withReason("5", "UNRECOGNIZED"),
+    ];
+    expect(summarizeRetryStatistics(frames)[0]).toMatchObject({
+      requests: 1, retries: 4, retriedRequests: 1,
+      contentRetries: 1, technicalRetries: 1, unknownRetries: 2,
+    });
+    expect(summarizeRetryStatistics([
+      ...frames, attempt("new-request", "6", "ENGLAND"),
+    ])[0].requests).toBe(2);
   });
 });

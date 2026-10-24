@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import pytest
 
 import agents.harness_bridge as bridge
-from agents.adapter_types import BedrockThrottlingError
+from agents.adapter_types import AgentTimeoutError, BedrockThrottlingError
 from agents.harness_bridge import builds_turn_handler, orders_turn_handler
 from agents.runtime_bridge.attempts import (
     logical_request_id,
@@ -84,7 +84,7 @@ def test_actual_additional_calls_survive_recovery_or_fallback(
     monkeypatch.setattr(
         "agents.harness_bridge.orders._salvage_valid_orders", Mock(return_value=(None, []))
     )
-    validation = (
+    validation: list[str | None] = (
         [None] if failure != "illegal" else ["Illegal order"] * (total - int(recover))
     )
     if failure == "illegal" and recover:
@@ -109,10 +109,10 @@ def test_actual_additional_calls_survive_recovery_or_fallback(
     assert {payload["power"] for payload in payloads} == {"FRANCE"}
     # Retry count is distinct invocations minus one; never count the initial call.
     assert len(payloads) - 1 == (1 if recover else 2)
-    assert all(
-        set(payload) == {"requestId", "invocationId", "modelId", "power", "stage"}
-        for payload in payloads
-    )
+    assert "retryReason" not in payloads[0]
+    assert [payload["retryReason"] for payload in payloads[1:]] == ["CONTENT"] * (total - 1)
+    assert runtime.call_args_list[0].kwargs["retry_reason"] is None
+    assert all(call.kwargs["retry_reason"] == "CONTENT" for call in runtime.call_args_list[1:total])
     assert runtime.call_count == total + int(recover)
     assert len({call.kwargs["logical_turn_id"] for call in runtime.call_args_list}) == 1
     assert runtime.call_args_list[0].kwargs["logical_turn_id"] == payloads[0]["requestId"]
@@ -242,9 +242,89 @@ def test_mixed_sfn_retry_correction_and_replayed_processing_share_one_request(
     payloads = [call.args[1][0]["payload"] for call in frames.call_args_list]
     assert len({payload["requestId"] for payload in payloads}) == 1
     assert [payload["invocationId"] for payload in payloads] == [
-        "throttled", "malformed", "success", "success"
+        "throttled",
+        "malformed",
+        "success",
+        "success",
     ]
     assert len({payload["invocationId"] for payload in payloads}) - 1 == 2
+
+
+def test_bridge_correction_preserves_runtime_mixed_reasons(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    correction = _response("corrected", tool_calls=_orders_call())
+    correction.model_attempts[:] = [
+        RuntimeModelAttempt("correction", "model", "CONTENT"),
+        RuntimeModelAttempt("throttled-retry", "model", "TECHNICAL"),
+        RuntimeModelAttempt("unknown-retry", "model", "UNKNOWN"),
+    ]
+    runtime = Mock(side_effect=[_response("malformed"), correction])
+    frames = Mock()
+    monkeypatch.setattr("agents.harness_bridge.client.invoke_runtime_once", runtime)
+    monkeypatch.setattr("agents.runtime_bridge.attempts.write_frames", frames)
+    monkeypatch.setattr("agents.harness_bridge.orders._validate_orders", Mock(return_value=None))
+    monkeypatch.setattr("agents.harness_bridge.orders._send_confirmation", Mock())
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", Mock())
+
+    orders_turn_handler(_event(), None)
+
+    payloads = [frame["payload"] for call in frames.call_args_list for frame in call.args[1]]
+    assert [payload.get("retryReason") for payload in payloads] == [
+        None,
+        "CONTENT",
+        "TECHNICAL",
+        "UNKNOWN",
+    ]
+    assert len({payload["requestId"] for payload in payloads}) == 1
+
+
+@pytest.mark.parametrize("failure", ["malformed", "illegal", "timeout", "valid_empty"])
+def test_build_forfeiture_reask_uses_its_trigger_not_a_stale_correction_reason(
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+) -> None:
+    empty = _orders_call()
+    empty[0]["input"]["orders"] = []
+    second: RuntimeInvocation | Exception = _response(
+        "second", tool_calls=empty if failure == "valid_empty" else []
+    )
+    first = _response("first")
+    if failure == "illegal":
+        first = _response("first", tool_calls=_orders_call())
+        second = _response("second", tool_calls=_orders_call())
+    elif failure == "timeout":
+        second = AgentTimeoutError("timed out")
+    runtime = Mock(side_effect=[first, second, _response("forfeit", tool_calls=empty)])
+    frames = Mock()
+    monkeypatch.setattr("agents.harness_bridge.client.invoke_runtime_once", runtime)
+    monkeypatch.setattr("agents.runtime_bridge.attempts.write_frames", frames)
+    monkeypatch.setattr(
+        "agents.harness_bridge.builds._render_turn_context", Mock(return_value="Act")
+    )
+    monkeypatch.setattr(
+        "agents.harness_bridge.builds._validate_builds_orders",
+        Mock(return_value="Illegal order" if failure == "illegal" else None),
+    )
+    monkeypatch.setattr(
+        "agents.harness_bridge.builds._salvage_valid_orders", Mock(return_value=(None, []))
+    )
+    monkeypatch.setattr("agents.harness_bridge.builds._send_confirmation", Mock())
+    monkeypatch.setattr("agents.harness_bridge.builds.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", Mock())
+    event = _event()
+    event["requiredCount"] = 1
+    event["config"]["timing"]["orderRetryLimit"] = 1
+    builds_turn_handler(event, None)
+
+    payloads = [frame["payload"] for call in frames.call_args_list for frame in call.args[1]]
+    expected = {
+        "malformed": [None, "CONTENT", "CONTENT"],
+        "illegal": [None, "CONTENT", "CONTENT"],
+        "timeout": [None, "TECHNICAL"],
+        "valid_empty": [None, "CONTENT", None],
+    }
+    assert [payload.get("retryReason") for payload in payloads] == expected[failure]
 
 
 def test_reused_attempts_are_deduplicated_and_usage_records_not_counted(
@@ -296,9 +376,11 @@ def test_identity_dimensions_are_stable_but_logical_requests_are_distinct(stage:
 def test_stage_separates_requests() -> None:
     identities = []
     for stage in ("NEGOTIATION", "ORDERS", "RETREATS", "BUILDS", "DIARY", "NARRATOR"):
+
         @with_model_request_context(stage)
         def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             return {"id": logical_request_id()}
+
         identities.append(handler(_event(), None)["id"])
     assert len(set(identities)) == 6
 
@@ -382,7 +464,8 @@ def test_telemetry_write_failure_preserves_result_and_spend_accounting(
     account.assert_called_once_with("game-123", [usage])
     assert outcomes.call_args.args[1][0]["type"] == "ORDER_SUBMITTED"
     record = next(
-        record for record in caplog.records
+        record
+        for record in caplog.records
         if record.message.startswith("Model attempt telemetry persistence failed ")
     )
     detail = json.loads(record.message.removeprefix("Model attempt telemetry persistence failed "))
@@ -459,6 +542,24 @@ def test_attempt_protocol_accepts_failed_calls_without_usage() -> None:
     )
     assert response.model_attempts == [RuntimeModelAttempt("failed", "model")]
     assert response.model_invocations == []
+
+
+@pytest.mark.parametrize("reason", [None, "CONTENT", "TECHNICAL", "UNKNOWN", "future", {}])
+def test_attempt_reason_is_optional_and_unknown_values_are_forward_compatible(reason: Any) -> None:
+    response = _parse_runtime_response(
+        json.dumps(
+            {
+                "schemaVersion": "1.0",
+                "toolCalls": [],
+                "modelInvocations": [],
+                "modelAttempts": [
+                    {"invocationId": "call", "modelId": "model", "retryReason": reason}
+                ],
+            }
+        ).encode()
+    )
+    expected = reason if reason in (None, "CONTENT", "TECHNICAL", "UNKNOWN") else "UNKNOWN"
+    assert response.model_attempts[0].retry_reason == expected
 
 
 def test_attempts_are_observed_before_malformed_tool_calls_are_rejected() -> None:

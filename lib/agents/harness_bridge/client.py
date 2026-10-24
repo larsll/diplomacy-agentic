@@ -15,7 +15,11 @@ from agents.adapter_types import (
     AgentTimeoutError,
     BedrockThrottlingError,
 )
-from agents.runtime_bridge.attempts import logical_request_id, persist_model_attempts
+from agents.runtime_bridge.attempts import (
+    invocation_retry_reason,
+    logical_request_id,
+    persist_model_attempts,
+)
 from agents.runtime_bridge.client import RuntimeModelInvocation, invoke_runtime_once
 
 from ._common import _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS, _log_event, _model_catalog_by_id
@@ -74,6 +78,7 @@ def _invoke_once(
             timeout_s=timeout_s,
             model_id=model_id,
             on_model_attempts=persist_model_attempts,
+            retry_reason=invocation_retry_reason(),
         )
         persist_model_attempts(result.model_attempts)
         if result.model_invocations:
