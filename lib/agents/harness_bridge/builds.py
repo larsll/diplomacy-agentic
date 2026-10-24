@@ -22,7 +22,7 @@ from .messages import (
     _uniform_success_results,
 )
 from .recovery import _recover_build_unit_type, _recover_missing_build_type, _recover_orders_fixed
-from .token_usage import add_token_usage
+from .token_usage import ModelInvocationLog, add_token_usage
 from .validation import _salvage_valid_orders, _validate_builds_orders
 
 
@@ -252,7 +252,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": [{"text": _render_turn_context({**event, "phase": "builds"})}]}
     ]
-    model_invocations: list[RuntimeModelInvocation] = []
+    model_invocations: list[RuntimeModelInvocation] = ModelInvocationLog()
 
     for attempt in range(retry_limit + 1):
         try:

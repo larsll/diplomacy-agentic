@@ -1043,6 +1043,7 @@ def test_orders_frame_aggregates_runtime_retry_token_usage(
         "outputTokens": 30,
         "cacheReadInputTokens": 45,
         "cacheWriteInputTokens": 45,
+        "modelId": "model-1",
     }
 
 
@@ -3651,3 +3652,124 @@ def test_builds_final_no_tool_triggers_reask(monkeypatch: pytest.MonkeyPatch) ->
     reask_text = reask_msgs[0]["content"][0]["text"]
     assert "Are you sure you want to forfeit" in reask_text
     assert any(f["type"] == "ORDER_SUBMITTED" for f in write_frames_mock.call_args.args[1])
+
+
+def test_orders_frame_reports_failed_model_calls_across_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_call = Mock(
+        side_effect=[
+            RuntimeInvocation(
+                tool_calls=[{"id": "tool-1", "name": "end_negotiation", "input": {}}],
+                text_output="",
+                model_invocations=[RuntimeModelInvocation("call-1", "model-1", 100, 20, 0, 0, 1)],
+                failed_model_calls=1,
+            ),
+            RuntimeInvocation(
+                tool_calls=[
+                    {
+                        "id": "tool-2",
+                        "name": "submit_orders",
+                        "input": {"orders": [{"type": "HOLD", "location": "PAR"}]},
+                    }
+                ],
+                text_output="",
+                model_invocations=[RuntimeModelInvocation("call-2", "model-1", 50, 10, 0, 0, 1)],
+                failed_model_calls=2,
+            ),
+            RuntimeInvocation(
+                tool_calls=[], text_output="", model_invocations=[], failed_model_calls=0
+            ),
+        ]
+    )
+    monkeypatch.setattr("agents.harness_bridge.client.invoke_runtime_once", runtime_call)
+    monkeypatch.setattr("agents.harness_bridge.orders._validate_orders", Mock(return_value=None))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", write_frames_mock)
+
+    orders_turn_handler(
+        {
+            "runtimeArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:runtime/france",
+            "harnessArn": "unused",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"orderRetryLimit": 2, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    payload = write_frames_mock.call_args.args[1][0]["payload"]
+    assert payload["tokenUsage"]["modelCallCount"] == 2
+    assert payload["tokenUsage"]["failedCallCount"] == 3
+    assert payload["tokenUsage"]["modelId"] == "model-1"
+
+
+def test_runtime_response_without_failed_calls_leaves_frame_unmeasured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_call = Mock(
+        return_value=RuntimeInvocation(
+            tool_calls=[
+                {
+                    "id": "tool-1",
+                    "name": "submit_orders",
+                    "input": {"orders": [{"type": "HOLD", "location": "PAR"}]},
+                }
+            ],
+            text_output="",
+            model_invocations=[RuntimeModelInvocation("call-1", "model-1", 50, 10, 0, 0, 1)],
+        )
+    )
+    monkeypatch.setattr("agents.harness_bridge.client.invoke_runtime_once", runtime_call)
+    monkeypatch.setattr("agents.harness_bridge.orders._validate_orders", Mock(return_value=None))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", write_frames_mock)
+
+    orders_turn_handler(
+        {
+            "runtimeArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:runtime/france",
+            "harnessArn": "unused",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"orderRetryLimit": 2, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert "failedCallCount" not in write_frames_mock.call_args.args[1][0]["payload"]["tokenUsage"]
+
+
+@pytest.mark.parametrize(
+    ("stop_reason", "error"),
+    [("model_unavailable", BedrockThrottlingError), ("max_tokens", AgentMalformedOutputError)],
+)
+def test_failed_runtime_calls_are_recorded_before_the_call_raises(
+    monkeypatch: pytest.MonkeyPatch, stop_reason: str, error: type[Exception]
+) -> None:
+    from agents.harness_bridge.client import _invoke_once
+    from agents.harness_bridge.token_usage import ModelInvocationLog
+
+    monkeypatch.setattr(
+        "agents.harness_bridge.client.invoke_runtime_once",
+        Mock(
+            return_value=RuntimeInvocation(
+                [], "", [], stop_reason=stop_reason, failed_model_calls=2
+            )
+        ),
+    )
+    log = ModelInvocationLog()
+
+    with pytest.raises(error):
+        _invoke_once(
+            harness_arn="arn:aws:bedrock-agentcore:eu-central-1:111111111111:runtime/x",
+            game_id="game-123",
+            power="FRANCE",
+            model_id="requested-model",
+            messages=[],
+            model_invocations=log,
+        )
+
+    assert log.failed_calls == 2
+    assert log.model_id == "requested-model"

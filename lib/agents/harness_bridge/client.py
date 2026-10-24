@@ -18,6 +18,7 @@ from agents.adapter_types import (
 from agents.runtime_bridge.client import RuntimeModelInvocation, invoke_runtime_once
 
 from ._common import _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS, _log_event, _model_catalog_by_id
+from .token_usage import ModelInvocationLog
 
 
 @cache
@@ -88,6 +89,12 @@ def _invoke_once(
                 )
         if model_invocations is not None:
             model_invocations.extend(result.model_invocations)
+            if isinstance(model_invocations, ModelInvocationLog):
+                if result.failed_model_calls is not None:
+                    model_invocations.failed_calls = (
+                        model_invocations.failed_calls or 0
+                    ) + result.failed_model_calls
+                model_invocations.model_id = model_invocations.model_id or model_id
         if result.stop_reason == "model_unavailable":
             raise BedrockThrottlingError("Model was temporarily unavailable inside the Runtime")
         if result.stop_reason == "max_tokens":

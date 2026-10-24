@@ -1,14 +1,35 @@
-"""Token-only Runtime telemetry attached to authoritative outcome frames."""
+"""Token and call-count Runtime telemetry attached to authoritative outcome frames."""
 
+from collections.abc import Iterable
 from typing import Any
 
 from agents.runtime_bridge.client import RuntimeModelInvocation
 
 
-def aggregate_token_usage(invocations: list[RuntimeModelInvocation]) -> dict[str, int] | None:
+class ModelInvocationLog(list[RuntimeModelInvocation]):
+    """Completed Runtime calls for one logical turn, plus calls that returned no usage.
+
+    A failed call (timeout, throttling, provider error) never yields usage metadata, so it
+    cannot appear in the list itself. ``failed_calls`` stays ``None`` until a Runtime reports
+    the count, which keeps unmeasured turns distinguishable from "zero failures".
+    """
+
+    def __init__(self, invocations: Iterable[RuntimeModelInvocation] = ()) -> None:
+        super().__init__(invocations)
+        self.failed_calls: int | None = None
+        self.model_id: str | None = None
+
+
+def aggregate_token_usage(
+    invocations: list[RuntimeModelInvocation] | None,
+) -> dict[str, Any] | None:
     """Sum token counts from all Runtime calls contributing to one outcome frame."""
-    if not invocations:
+    if invocations is None:
         return None
+    failed_calls = getattr(invocations, "failed_calls", None)
+    if not invocations and not failed_calls:
+        return None
+    model_id = invocations[0].model_id if invocations else getattr(invocations, "model_id", None)
     return {
         "modelCallCount": len(invocations),
         "inputTokens": sum(invocation.input_tokens for invocation in invocations),
@@ -19,10 +40,14 @@ def aggregate_token_usage(invocations: list[RuntimeModelInvocation]) -> dict[str
         "cacheWriteInputTokens": sum(
             invocation.cache_write_input_tokens for invocation in invocations
         ),
+        **({"modelId": model_id} if model_id else {}),
+        **({"failedCallCount": failed_calls} if failed_calls is not None else {}),
     }
 
 
-def add_token_usage(payload: dict[str, Any], invocations: list[RuntimeModelInvocation]) -> None:
+def add_token_usage(
+    payload: dict[str, Any], invocations: list[RuntimeModelInvocation] | None
+) -> None:
     """Attach measured Runtime tokens when this outcome involved Runtime model calls."""
     token_usage = aggregate_token_usage(invocations)
     if token_usage is not None:

@@ -112,6 +112,18 @@ Example payloads:
 // occupied) skips the model call and carries `"orders": []`, `"blockedReason":
 // "NO_FREE_HOME_CENTER"` and `"requiredCount"`.
 
+// tokenUsage — attached to every outcome frame written after a model call (ORDER_SUBMITTED,
+// MESSAGE, NEGOTIATION_READY, DIARY_ENTRY, NARRATION, DEGRADED_EVENT). One outcome frame is one
+// logical agent request, and its tokenUsage aggregates every model call of that request,
+// including correction re-asks. It adds no frame and no write.
+{ "modelCallCount": 2, "inputTokens": 0, "outputTokens": 0, "cacheReadInputTokens": 0,
+  "cacheWriteInputTokens": 0, "modelId": "...", "failedCallCount": 1 }
+// `modelCallCount` is completed calls (those that reported usage). `failedCallCount` is calls the
+// Runtime started that never completed (timeout, throttling, provider error); it is omitted when
+// unmeasured (frames from before it existed, or an older Runtime). Additional calls for a request
+// = `modelCallCount + failedCallCount - 1`. Failed calls carry no tokens and never create spend
+// records. See agents-and-prompts.md for what the counter does and does not observe.
+
 // ELIMINATION
 // Its phase is the Winter phase whose adjustments dropped the power to zero supply centers.
 { "powers": ["GERMANY"] }   // one or more powers dropped to zero supply centers this turn

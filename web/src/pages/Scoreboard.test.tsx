@@ -82,7 +82,7 @@ describe("Scoreboard", () => {
     // regardless of how many events that power accumulated (FRANCE had two).
     // Cloudscape mirrors heading text into an aria region, so match by index.
     await screen.findAllByText(/Rules compliance/);
-    const degradedTable = createWrapper(container).findAllTables().at(-1)!;
+    const degradedTable = createWrapper(container).findAllTables()[1];
     const rowCount = degradedTable.findRows().length;
     // Powers are sorted alphabetically: FRANCE is row 1, GERMANY is row 2.
     const powerColumn = Array.from({ length: rowCount }, (_, i) =>
@@ -101,5 +101,37 @@ describe("Scoreboard", () => {
     renderScoreboard();
 
     expect(await screen.findByText(/No degraded events recorded/)).toBeInTheDocument();
+  });
+
+  it("shows retry statistics per model from outcome-frame token usage", async () => {
+    const usage = (modelCallCount: number, failedCallCount?: number) => ({
+      tokenUsage: {
+        modelCallCount,
+        inputTokens: 1,
+        outputTokens: 1,
+        cacheReadInputTokens: 0,
+        cacheWriteInputTokens: 0,
+        modelId: "model-a",
+        ...(failedCallCount === undefined ? {} : { failedCallCount }),
+      },
+    });
+    vi.mocked(getFrames).mockResolvedValue({
+      frames: [
+        { ...frame("ORDER_SUBMITTED", { power: "FRANCE", ...usage(1, 0) }), sequence: "1" },
+        { ...frame("ORDER_SUBMITTED", { power: "FRANCE", ...usage(3, 0) }), sequence: "2" },
+      ],
+      nextCursor: undefined,
+    });
+
+    const { container } = renderScoreboard();
+
+    await screen.findAllByText(/Model call retries/);
+    const retryTable = createWrapper(container).findAllTables()[2];
+    await vi.waitFor(() => expect(retryTable.findRows()).toHaveLength(1));
+    const cells = [1, 2, 3, 4, 5, 6, 7].map(
+      (column) => retryTable.findBodyCell(1, column)?.getElement().textContent,
+    );
+    // model, requests, extra retry calls, requests needing a retry, rate, content, technical
+    expect(cells).toEqual(["model-a", "2", "2", "1", "50.0%", "2", "0"]);
   });
 });

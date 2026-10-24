@@ -124,6 +124,15 @@ Three pages:
 3. **Scoreboard** — per game (or aggregated across games by model): supply-center trajectory per
    power, and the compliance metric from `DEGRADED_EVENT` counts (illegal order / malformed output
    / timeout, broken out — throttling retries are explicitly excluded from this count).
+   **Model call retries** are shown separately (Scoreboard page and the live/replay score
+   panel's Retries tab), by model and by power, computed in the browser from the `tokenUsage` on
+   outcome frames (`web/src/retryStatistics.ts`). A *request* is one agent turn; *retry calls* are
+   its model calls beyond the first; the *retry rate* is requests needing at least one retry ÷
+   requests. Retries are split into *content* (the harness re-asked after invalid or missing
+   output) and *technical* (a call failed, e.g. timeout or throttling), and are operational
+   telemetry, never compliance. Frames without `failedCallCount` are excluded and shown as
+   "Unavailable" for games recorded before this existed. The Scoreboard page keeps its existing
+   5,000-frame read limit, so retry figures for very long games can be partial there.
 
 **Deploying the built SPA:** Vite bakes `VITE_*` values into the bundle at build time, not runtime
 — see `web/README.md` and the `make web.env`/`deploy.web` Makefile targets, which regenerate

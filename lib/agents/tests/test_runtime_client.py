@@ -184,3 +184,30 @@ def test_rejects_unknown_stop_reason(monkeypatch: pytest.MonkeyPatch) -> None:
             messages=[],
             timeout_s=90,
         )
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [(2, 2), (0, 0), (None, None), (-1, None), ("2", None), (True, None), (1.5, None)],
+)
+def test_parses_failed_model_calls_leniently(
+    monkeypatch: pytest.MonkeyPatch, raw: object, expected: int | None
+) -> None:
+    payload = _payload()
+    if raw is not None:
+        payload["failedModelCalls"] = raw
+    client = Mock()
+    client.invoke_agent_runtime.return_value = _response(payload)
+    monkeypatch.setattr("agents.runtime_bridge.client.boto3.client", Mock(return_value=client))
+
+    result = invoke_runtime_once(
+        runtime_arn="runtime",
+        game_id="game",
+        power="AUSTRIA",
+        stage="TURN",
+        logical_turn_id="turn",
+        messages=[],
+        timeout_s=90,
+    )
+
+    assert result.failed_model_calls == expected

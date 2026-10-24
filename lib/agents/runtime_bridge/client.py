@@ -40,6 +40,7 @@ class RuntimeInvocation:
     text_output: str
     model_invocations: list[RuntimeModelInvocation]
     stop_reason: str | None = None
+    failed_model_calls: int | None = None
 
 
 @cache
@@ -141,7 +142,13 @@ def _parse_runtime_response(body: bytes) -> RuntimeInvocation:
         text_output=text_output,
         model_invocations=[_parse_model_invocation(item) for item in invocations],
         stop_reason=stop_reason,
+        failed_model_calls=_parse_failed_model_calls(payload.get("failedModelCalls")),
     )
+
+
+def _parse_failed_model_calls(value: object) -> int | None:
+    # Retry telemetry is observational: an absent or invalid count is "unmeasured", never an error.
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
 def _parse_tool_call(value: object) -> dict[str, Any]:

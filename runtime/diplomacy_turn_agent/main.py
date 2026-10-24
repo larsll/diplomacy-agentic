@@ -14,6 +14,7 @@ import openai
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 from bedrock_agentcore.runtime.context import RequestContext
 from botocore.exceptions import ClientError
+from call_counter import ModelCallCounter, count_model_calls, exclude_model_calls, observe_model
 from memory.session import get_memory_session_manager
 from model import api_format, inject_rules, load_model, system_prompt_content
 from protocol import RuntimeRequest, parse_request, response_json
@@ -182,8 +183,15 @@ def _inline_function_calls(messages: list[dict[str, Any]]) -> list[dict[str, Any
     ]
 
 
+class _TurnConversationManager(SummarizingConversationManager):
+    def reduce_context(self, agent: Agent, e: Exception | None = None, **kwargs: Any) -> None:
+        # Automatic summaries use the same model but are not retries of the turn request.
+        with exclude_model_calls():
+            super().reduce_context(agent, e, **kwargs)
+
+
 def _make_conversation_manager() -> SummarizingConversationManager:
-    return SummarizingConversationManager(preserve_recent_messages=10)
+    return _TurnConversationManager(preserve_recent_messages=10)
 
 
 def agent_factory() -> Any:
@@ -193,7 +201,7 @@ def agent_factory() -> Any:
         key = f"{session_id}/{actor_id}"
         if key not in cache:
             agent = Agent(
-                model=load_model(model_id),
+                model=observe_model(load_model(model_id)),
                 session_manager=get_memory_session_manager(session_id, actor_id),
                 conversation_manager=_make_conversation_manager(),
                 system_prompt=system_prompt_content(
@@ -306,20 +314,22 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
         if request.timeout_seconds
         else None
     )
+    calls = ModelCallCounter()
     try:
-        async for item in agent.stream_async(prompt, cancel_signal=cancel):
-            event = item.get("event") if isinstance(item, dict) else None
-            if not isinstance(event, dict):
-                continue
-            usage = _usage_from_event(event, started_at, model_id)
-            if usage is not None:
-                model_invocations.append(usage)
-            delta = event.get("contentBlockDelta")
-            if isinstance(delta, dict):
-                content_delta = delta.get("delta")
-                text = content_delta.get("text") if isinstance(content_delta, dict) else None
-                if isinstance(text, str):
-                    text_output.append(text)
+        with count_model_calls(calls):
+            async for item in agent.stream_async(prompt, cancel_signal=cancel):
+                event = item.get("event") if isinstance(item, dict) else None
+                if not isinstance(event, dict):
+                    continue
+                usage = _usage_from_event(event, started_at, model_id)
+                if usage is not None:
+                    model_invocations.append(usage)
+                delta = event.get("contentBlockDelta")
+                if isinstance(delta, dict):
+                    content_delta = delta.get("delta")
+                    text = content_delta.get("text") if isinstance(content_delta, dict) else None
+                    if isinstance(text, str):
+                        text_output.append(text)
     except MaxTokensReachedException:
         logging.getLogger(__name__).warning(
             "Model output exhausted token limit: logicalTurnId=%s", request.logical_turn_id
@@ -329,6 +339,7 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
             text_output="",
             model_invocations=model_invocations,
             stop_reason="max_tokens",
+            failed_model_calls=calls.failed(len(model_invocations)),
         )
     except Exception as error:
         if not _is_model_unavailable(error):
@@ -336,7 +347,7 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
         logging.getLogger(__name__).warning(
             "Model unavailable: logicalTurnId=%s error=%r", request.logical_turn_id, error
         )
-        return _model_unavailable_response(model_invocations)
+        return _model_unavailable_response(model_invocations, calls)
     finally:
         if deadline is not None:
             deadline.cancel()
@@ -346,20 +357,24 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
             request.logical_turn_id,
             request.timeout_seconds,
         )
-        return _model_unavailable_response(model_invocations)
+        return _model_unavailable_response(model_invocations, calls)
     return response_json(
         tool_calls=_inline_function_calls(agent.messages[first_new_message:]),
         text_output="".join(text_output),
         model_invocations=model_invocations,
+        failed_model_calls=calls.failed(len(model_invocations)),
     )
 
 
-def _model_unavailable_response(model_invocations: list[dict[str, Any]]) -> str:
+def _model_unavailable_response(
+    model_invocations: list[dict[str, Any]], calls: ModelCallCounter
+) -> str:
     return response_json(
         tool_calls=[],
         text_output="",
         model_invocations=model_invocations,
         stop_reason="model_unavailable",
+        failed_model_calls=calls.failed(len(model_invocations)),
     )
 
 

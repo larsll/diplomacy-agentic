@@ -17,7 +17,7 @@ from .messages import (
     _tool_result_message,
     _uniform_error_results,
 )
-from .token_usage import add_token_usage
+from .token_usage import ModelInvocationLog, add_token_usage
 
 
 def _narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -43,7 +43,7 @@ def _narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": [{"text": _render_turn_context({**event, "phase": "narrate"})}]}
     ]
-    model_invocations: list[RuntimeModelInvocation] = []
+    model_invocations: list[RuntimeModelInvocation] = ModelInvocationLog()
 
     for attempt in range(_MAX_DIARY_NARRATOR_RETRY_ATTEMPTS + 1):
         try:

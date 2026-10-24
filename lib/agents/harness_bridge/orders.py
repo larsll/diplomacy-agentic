@@ -21,7 +21,7 @@ from .messages import (
     _uniform_success_results,
 )
 from .recovery import _recover_move_destination, _recover_orders_fixed
-from .token_usage import add_token_usage
+from .token_usage import ModelInvocationLog, add_token_usage
 from .validation import _salvage_valid_orders, _validate_orders
 
 
@@ -46,7 +46,7 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": [{"text": _render_turn_context({**event, "phase": "orders"})}]}
     ]
-    model_invocations: list[RuntimeModelInvocation] = []
+    model_invocations: list[RuntimeModelInvocation] = ModelInvocationLog()
 
     for attempt in range(retry_limit + 1):
         try:

@@ -180,7 +180,7 @@ def _salvage_valid_orders(
         "rejected": rejected,
         **({"warnings": warnings} if warnings else {}),
     }
-    add_token_usage(payload, model_invocations or [])
+    add_token_usage(payload, model_invocations)
     confirmation_text = (
         f"Partial sheet accepted: {len(salvaged)} order(s) salvaged, {len(rejected)} rejected."
     )
@@ -194,7 +194,7 @@ def _salvage_valid_orders(
         tool_results=_uniform_success_results(tool_calls, submit_orders_tool_id, confirmation_text),
         model_invocations=model_invocations,
     )
-    add_token_usage(payload, model_invocations or [])
+    add_token_usage(payload, model_invocations)
     write_frames(
         game_id,
         [
