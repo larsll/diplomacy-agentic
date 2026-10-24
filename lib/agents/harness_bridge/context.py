@@ -187,9 +187,9 @@ def _render_builds_context(event: Mapping[str, Any]) -> str:
             "'unitType' and 'location') or DISBAND orders for the required number of units."
         )
     retry_reason = event.get("retryReason")
-    if retry_reason and event.get("retryErrorType") == "ConfirmBuildForfeiture":
+    if isinstance(retry_reason, str) and event.get("retryErrorType") == "ConfirmBuildForfeiture":
         notice = retry_reason
-    elif retry_reason:
+    elif isinstance(retry_reason, str):
         notice = (
             f"Your previous submission was rejected: {retry_reason} Call submit_orders again "
             "with a corrected, fully legal set of build/disband orders."
@@ -205,9 +205,14 @@ def _render_diary_context(event: Mapping[str, Any]) -> str:
     # The diary runs right after a phase resolves, so gameState.phase is the phase that comes next:
     # FALL after Spring movement, WINTER-ADJUSTMENT after Fall movement, SPRING after Winter.
     match = re.match(r"^\d+-(SPRING|FALL|WINTER)", str(event["gameState"].get("phase", "")))
-    season = match.group(1) if match else None
-    resolved, upcoming = _DIARY_PHASE_TEXT.get(
-        season, ("The movement phase has resolved.", "Before the next round of negotiation begins")
+    season: str | None = match.group(1) if match else None
+    resolved, upcoming = (
+        _DIARY_PHASE_TEXT.get(
+            season,
+            ("The movement phase has resolved.", "Before the next round of negotiation begins"),
+        )
+        if season is not None
+        else ("The movement phase has resolved.", "Before the next round of negotiation begins")
     )
     adjustment = _describe_adjustment_result(event) if season == "SPRING" else ""
     return (

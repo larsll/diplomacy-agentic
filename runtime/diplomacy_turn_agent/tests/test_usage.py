@@ -4,7 +4,7 @@ import main
 import pytest
 
 
-def _metadata_event(usage: dict[str, int]) -> dict:
+def _metadata_event(usage: dict[str, int]) -> dict[str, object]:
     return {"metadata": {"usage": usage, "metrics": {"latencyMs": 42}}}
 
 

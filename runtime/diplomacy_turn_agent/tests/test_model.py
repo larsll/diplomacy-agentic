@@ -1,6 +1,6 @@
 import asyncio
 import json
-from typing import Any
+from typing import Any, cast
 
 import model
 import pytest
@@ -134,17 +134,20 @@ def test_unconfigured_max_tokens_preserves_sdk_default() -> None:
     assert "maxTokens" not in request["inferenceConfig"]
 
 
-def _converse_request(model_id: str) -> dict:
+def _converse_request(model_id: str) -> dict[str, Any]:
     loaded = model.load_model(model_id)
     tool_spec = {
         "name": "submit_orders",
         "description": "Submit orders.",
         "inputSchema": {"json": {"type": "object", "properties": {}}},
     }
-    return loaded.format_request(
-        [{"role": "user", "content": [{"text": "Your turn."}]}],
-        tool_specs=[tool_spec],
-        system_prompt_content=[{"text": "You are Austria."}],
+    return cast(
+        dict[str, Any],
+        loaded.format_request(
+            [{"role": "user", "content": [{"text": "Your turn."}]}],
+            tool_specs=[tool_spec],
+            system_prompt_content=[{"text": "You are Austria."}],
+        ),
     )
 
 

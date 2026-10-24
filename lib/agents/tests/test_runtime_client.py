@@ -14,14 +14,14 @@ def _clear_runtime_client_cache() -> None:
     _agentcore_runtime_client.cache_clear()
 
 
-def _response(payload: dict) -> dict:
+def _response(payload: dict[str, object]) -> dict[str, object]:
     return {
         "contentType": "application/json",
         "response": [json.dumps(payload).encode("utf-8")],
     }
 
 
-def _payload() -> dict:
+def _payload() -> dict[str, object]:
     return {
         "schemaVersion": "1.0",
         "toolCalls": [{"id": "tool-1", "name": "submit_orders", "input": {"orders": []}}],

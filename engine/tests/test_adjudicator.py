@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -922,7 +922,7 @@ def _state_requiring_one_german_build() -> dict[str, object]:
         "phase": "1901-WINTER-ADJUSTMENT",
         "units": [
             unit
-            for unit in base["units"]
+            for unit in cast(list[dict[str, object]], base["units"])
             if not (unit["power"] == "GERMANY" and unit["location"] == "Berlin")
         ],
     }
@@ -1066,7 +1066,7 @@ def test_validate_adjustment_orders_rejects_a_fleet_at_a_landlocked_center() -> 
         **base,
         "units": [
             unit
-            for unit in base["units"]
+            for unit in cast(list[dict[str, object]], base["units"])
             if not (unit["power"] == "GERMANY" and unit["location"] == "Munich")
         ],
     }

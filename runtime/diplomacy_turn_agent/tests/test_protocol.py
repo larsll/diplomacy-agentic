@@ -4,6 +4,7 @@ import time
 from collections.abc import AsyncIterator, Iterator
 from copy import deepcopy
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import main
@@ -193,14 +194,16 @@ def test_tool_result_continues_the_existing_agent_session(
 
     class FakeAgent:
         def __init__(self) -> None:
-            self.messages = [prior_tool_call]
+            self.messages: list[dict[str, Any]] = [prior_tool_call]
             self.appended: list[dict[str, object]] = []
 
         async def _append_messages(self, message: dict[str, object]) -> None:
             self.appended.append(message)
             self.messages.append(message)
 
-        async def stream_async(self, prompt: object, **_: object):
+        async def stream_async(
+            self, prompt: object, **_: object
+        ) -> AsyncIterator[dict[str, object]]:
             assert prompt is None
             self.messages.append(
                 {
@@ -470,9 +473,11 @@ def test_truncation_returns_usage_but_never_partial_tool_calls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class TruncatedAgent:
-        messages: list = []
+        messages: list[dict[str, object]] = []
 
-        async def stream_async(self, prompt: object, **_: object):
+        async def stream_async(
+            self, prompt: object, **_: object
+        ) -> AsyncIterator[dict[str, object]]:
             self.messages.append(
                 {
                     "role": "assistant",
@@ -522,7 +527,9 @@ def test_real_strands_stream_preserves_truncated_usage_and_can_retry(
     loaded = BedrockModel(model_id="test", region_name="eu-central-1")
     calls = 0
 
-    async def stream(messages: object, *args: object, **kwargs: object):
+    async def stream(
+        messages: object, *args: object, **kwargs: object
+    ) -> AsyncIterator[dict[str, object]]:
         nonlocal calls
         calls += 1
         yield {"messageStart": {"role": "assistant"}}
@@ -583,9 +590,11 @@ def test_real_strands_confirmation_survives_session_reload_without_generation(
     tmp_path: Path,
 ) -> None:
     loaded = BedrockModel(model_id="test", region_name="eu-central-1")
-    histories: list = []
+    histories: list[Any] = []
 
-    async def stream(messages: object, *args: object, **kwargs: object):
+    async def stream(
+        messages: object, *args: object, **kwargs: object
+    ) -> AsyncIterator[dict[str, object]]:
         histories.append(deepcopy(messages))
         yield {"messageStart": {"role": "assistant"}}
         yield {
@@ -679,9 +688,9 @@ def test_real_strands_confirmation_survives_session_reload_without_generation(
 
 def test_unrelated_runtime_exception_is_not_masked(monkeypatch: pytest.MonkeyPatch) -> None:
     class BrokenAgent:
-        messages: list = []
+        messages: list[dict[str, object]] = []
 
-        async def stream_async(self, prompt: object, **_: object):
+        async def stream_async(self, prompt: object, **_: object) -> AsyncIterator[object]:
             raise RuntimeError("Unexpected failure")
             yield
 

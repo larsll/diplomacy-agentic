@@ -23,6 +23,7 @@ stats only once and never clobbers an existing stats block.
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 from typing import Any
 
 import boto3
@@ -30,11 +31,11 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 
-def _pk_condition(game_id: str):
+def _pk_condition(game_id: str) -> Any:
     return Key("PK").eq(f"GAME#{game_id}")
 
 
-def _scan_frames(game_id: str):
+def _scan_frames(game_id: str) -> Iterator[dict[str, Any]]:
     """Yield all of the game's replay frames (paginated)."""
     table = boto3.resource("dynamodb").Table(os.environ["FRAMES_TABLE_NAME"])
     response = table.query(KeyConditionExpression=_pk_condition(game_id))
