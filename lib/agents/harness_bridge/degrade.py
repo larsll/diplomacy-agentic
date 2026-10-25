@@ -5,7 +5,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from agents.adapter_types import AgentTimeoutError, BedrockThrottlingError
+from agents.adapter_types import AgentBusyError, AgentTimeoutError, BedrockThrottlingError
 from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
 
@@ -32,7 +32,9 @@ def _safety_net(
     This closes that gap at the source: ``BedrockThrottlingError`` and ``AgentTimeoutError`` are
     re-raised untouched (preserving the SFN ``addRetry`` on throttling and the handler's own
     TIMEOUT degrade), while any other unexpected exception is logged and degraded with a distinct
-    ``UNEXPECTED_ERROR`` reason so it is never again mislabelled as a timeout.
+    ``UNEXPECTED_ERROR`` reason so it is never again mislabelled as a timeout. ``AgentBusyError``
+    (the Runtime agent still held by an abandoned call) degrades immediately as ``AGENT_BUSY``:
+    it is neither a timeout nor throttling, and retrying it only adds load.
 
     ``narrator_turn_handler`` has no ``power`` (it runs once per season, not per power) and its
     degrade helper takes ``previousSummary`` instead - set ``requires_power=False`` to call
@@ -52,19 +54,17 @@ def _safety_net(
                 # Cannot write a meaningful frame without these - let the existing SFN catch
                 # handle it rather than raising a second, confusing error here.
                 raise
-            _log_event(
-                logging.ERROR,
-                "Unexpected error degrading turn to fallback",
-                gameId=game_id,
-                power=power,
-                phase=phase,
-                error=repr(error),
-            )
-            detail = f"Unexpected error: {error!r}"
+            if isinstance(error, AgentBusyError):
+                reason, detail = "AGENT_BUSY", str(error)
+                level, message = logging.WARNING, "Runtime agent busy, degrading turn to fallback"
+            else:
+                reason, detail = "UNEXPECTED_ERROR", f"Unexpected error: {error!r}"
+                level, message = logging.ERROR, "Unexpected error degrading turn to fallback"
+            _log_event(level, message, gameId=game_id, power=power, phase=phase, error=repr(error))
             if requires_power:
-                return degrade(game_id, power, phase, "UNEXPECTED_ERROR", detail)
+                return degrade(game_id, power, phase, reason, detail)
             previous_summary = event.get("previousSummary") or ""
-            return degrade(game_id, phase, "UNEXPECTED_ERROR", previous_summary, detail)
+            return degrade(game_id, phase, reason, previous_summary, detail)
 
     return wrapper
 

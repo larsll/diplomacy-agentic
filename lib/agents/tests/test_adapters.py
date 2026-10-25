@@ -6,7 +6,11 @@ from unittest.mock import Mock
 import pytest
 from botocore.exceptions import ClientError, ReadTimeoutError
 
-from agents.adapter_types import AgentMalformedOutputError, BedrockThrottlingError
+from agents.adapter_types import (
+    AgentBusyError,
+    AgentMalformedOutputError,
+    BedrockThrottlingError,
+)
 from agents.harness_bridge import (
     _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS,
     _render_turn_context,
@@ -2610,6 +2614,37 @@ def test_orders_safety_net_degrades_unexpected_error(monkeypatch: pytest.MonkeyP
     assert "KeyError" in frames[0]["payload"]["detail"]
 
 
+def test_orders_safety_net_degrades_a_busy_runtime_agent_as_agent_busy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Neither a timeout nor throttling: no retry, and a reason of its own in the degraded signal.
+    monkeypatch.setattr(
+        "agents.harness_bridge.orders._invoke_once",
+        Mock(side_effect=AgentBusyError("Runtime agent was still busy")),
+    )
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
+
+    result = orders_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"orderRetryLimit": 0, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"power": "FRANCE", "orders": []}
+    payload = write_frames_mock.call_args.args[1][0]["payload"]
+    assert payload["reason"] == "AGENT_BUSY"
+    assert payload["fallback"] == "HOLD"
+    assert "busy" in payload["detail"]
+
+
 def test_orders_safety_net_reraises_bedrock_throttling_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -3785,7 +3820,11 @@ def test_runtime_response_without_failed_calls_leaves_frame_unmeasured(
 
 @pytest.mark.parametrize(
     ("stop_reason", "error"),
-    [("model_unavailable", BedrockThrottlingError), ("max_tokens", AgentMalformedOutputError)],
+    [
+        ("model_unavailable", BedrockThrottlingError),
+        ("agent_busy", AgentBusyError),
+        ("max_tokens", AgentMalformedOutputError),
+    ],
 )
 def test_failed_runtime_calls_are_recorded_before_the_call_raises(
     monkeypatch: pytest.MonkeyPatch, stop_reason: str, error: type[Exception]

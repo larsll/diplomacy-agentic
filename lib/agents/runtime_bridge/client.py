@@ -135,7 +135,7 @@ def _parse_runtime_response(body: bytes) -> RuntimeInvocation:
     if not isinstance(invocations, list):
         raise TypeError("modelInvocations must be a list")
     stop_reason = payload.get("stopReason")
-    if stop_reason not in (None, "max_tokens", "model_unavailable"):
+    if stop_reason not in (None, "max_tokens", "model_unavailable", "agent_busy"):
         raise ValueError(f"unsupported Runtime stopReason: {stop_reason!r}")
     return RuntimeInvocation(
         tool_calls=normalized_calls,

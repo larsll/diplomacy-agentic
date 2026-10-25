@@ -59,11 +59,13 @@ _UNAVAILABLE_ERROR_CODES = {
 }
 # Finish before the caller's own timeout so a stalled stream never outlives the request.
 _DEADLINE_MARGIN_SECONDS = 5
+# The cooperative cancel only takes effect when the stream yields an event, so a silent provider
+# stream needs a hard cancel shortly after it. The grace window lets a live stream stop cleanly.
+_HARD_DEADLINE_GRACE_SECONDS = 2
 
 
 def _is_model_unavailable(error: Exception) -> bool:
-    # ConcurrencyException: an abandoned call is still holding this session's agent.
-    if isinstance(error, ModelThrottledException | ConcurrencyException):
+    if isinstance(error, ModelThrottledException):
         return True
     if isinstance(error, ClientError):
         code = str(error.response.get("Error", {}).get("Code", ""))
@@ -307,29 +309,39 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
     first_new_message = len(agent.messages)
     started_at = time.monotonic()
     cancel = threading.Event()
-    deadline = (
-        asyncio.get_running_loop().call_later(
-            max(request.timeout_seconds - _DEADLINE_MARGIN_SECONDS, 1), cancel.set
-        )
+    soft_seconds = (
+        max(request.timeout_seconds - _DEADLINE_MARGIN_SECONDS, 1)
         if request.timeout_seconds
         else None
+    )
+    deadline = (
+        asyncio.get_running_loop().call_later(soft_seconds, cancel.set)
+        if soft_seconds is not None
+        else None
+    )
+    hard_deadline = asyncio.timeout(
+        soft_seconds + _HARD_DEADLINE_GRACE_SECONDS if soft_seconds is not None else None
     )
     calls = ModelCallCounter()
     try:
         with count_model_calls(calls):
-            async for item in agent.stream_async(prompt, cancel_signal=cancel):
-                event = item.get("event") if isinstance(item, dict) else None
-                if not isinstance(event, dict):
-                    continue
-                usage = _usage_from_event(event, started_at, model_id)
-                if usage is not None:
-                    model_invocations.append(usage)
-                delta = event.get("contentBlockDelta")
-                if isinstance(delta, dict):
-                    content_delta = delta.get("delta")
-                    text = content_delta.get("text") if isinstance(content_delta, dict) else None
-                    if isinstance(text, str):
-                        text_output.append(text)
+            # Cancelling the consuming task also frees the Agent, which releases its lock on exit.
+            async with hard_deadline:
+                async for item in agent.stream_async(prompt, cancel_signal=cancel):
+                    event = item.get("event") if isinstance(item, dict) else None
+                    if not isinstance(event, dict):
+                        continue
+                    usage = _usage_from_event(event, started_at, model_id)
+                    if usage is not None:
+                        model_invocations.append(usage)
+                    delta = event.get("contentBlockDelta")
+                    if isinstance(delta, dict):
+                        content_delta = delta.get("delta")
+                        text = (
+                            content_delta.get("text") if isinstance(content_delta, dict) else None
+                        )
+                        if isinstance(text, str):
+                            text_output.append(text)
     except MaxTokensReachedException:
         logging.getLogger(__name__).warning(
             "Model output exhausted token limit: logicalTurnId=%s", request.logical_turn_id
@@ -340,6 +352,22 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
             model_invocations=model_invocations,
             stop_reason="max_tokens",
             failed_model_calls=calls.failed(len(model_invocations)),
+        )
+    except TimeoutError:
+        if not hard_deadline.expired():
+            raise
+        cancel.set()
+    except ConcurrencyException:
+        # An earlier call still holds this session's agent; nothing ran and nothing was throttled.
+        logging.getLogger(__name__).warning(
+            "Agent busy with an earlier request: logicalTurnId=%s", request.logical_turn_id
+        )
+        return response_json(
+            tool_calls=[],
+            text_output="",
+            model_invocations=[],
+            stop_reason="agent_busy",
+            failed_model_calls=0,
         )
     except Exception as error:
         if not _is_model_unavailable(error):

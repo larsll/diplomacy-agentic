@@ -89,7 +89,9 @@ Example payloads:
 // instead of inferring it from the absence of further messages.
 
 // DEGRADED_EVENT
-{ "power": "FRANCE", "reason": "ILLEGAL_ORDER" | "MALFORMED_OUTPUT" | "TIMEOUT", "fallback": "HOLD", "stage": "NEGOTIATION" | "ORDERS" | "NARRATION" | "DIARY" | "RETREATS" | "BUILDS", "detail": "..." }
+{ "power": "FRANCE", "reason": "ILLEGAL_ORDER" | "MALFORMED_OUTPUT" | "TIMEOUT" | "UNEXPECTED_ERROR" | "AGENT_BUSY", "fallback": "HOLD", "stage": "NEGOTIATION" | "ORDERS" | "NARRATION" | "DIARY" | "RETREATS" | "BUILDS", "detail": "..." }
+// `UNEXPECTED_ERROR` (an uncaught harness exception) and `AGENT_BUSY` (the Runtime's Agent was
+// still held by an earlier call) are infrastructure-side reasons, not model-quality ones.
 // `stage` identifies which state-machine phase produced the failure, so the Replay UI can route
 // the event to the tab it belongs with instead of always showing it under adjudication.
 // `fallback` is `HOLD` (orders), `DISBAND` (retreats/builds), or `SKIP` (negotiation/narration/
