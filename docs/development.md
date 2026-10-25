@@ -33,6 +33,15 @@ and `gh auth login` state. Known gap — re-run both after each rebuild.
 - `cdk deploy` to a personal/sandbox namespace (`make deploy namespace=<you>`) for iterating
   against real AWS services without affecting a shared environment.
 
+**Keeping `cdk synth` fast:** `make synth`/`diff`/`deploy` prune stale assets from `cdk/cdk.out`
+afterwards (`make cdk.prune`). CDK never deletes old `asset.<hash>` directories and hashes the
+whole directory on every synth (cdk-nag runs as a validation plugin), so a stale `cdk.out` grew to
+GBs and made synth several times slower. Pruning keeps the current assets, so Docker-bundled
+layers are not re-bundled. The AgentCore Runtime image uses the repo root as its build context,
+filtered by an allowlist in the root `.dockerignore`; when you change a `COPY` line in
+`runtime/diplomacy_turn_agent/Dockerfile`, update that allowlist too. The CDK jest setup removes
+the temporary cloud assemblies its tests create (`aws-cdk-lib/testhelpers/jest-autoclean`; set
+`CDK_NO_CLEAN_TESTS=1` to keep them when debugging).
 **CI (`.github/workflows/ci.yml`):** Level 0–2 tests, lint, `cdk synth`, on every push — no deploy
 credentials needed for the base checks.
 
