@@ -84,7 +84,10 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, bool]:
 def _season_outcomes(game_id: str, cursor: int, powers: set[str]) -> dict[str, dict[str, Any]]:
     outcomes: dict[str, dict[str, Any]] = defaultdict(lambda: {"responses": 0, "failures": []})
     for frame in _frames_after(game_id, cursor):
-        payload = frame.get("payload") or {}
+        payload = frame.get("payload")
+        # RESOLUTION frames carry a list of order outcomes, not a dict.
+        if not isinstance(payload, dict):
+            continue
         frame_type = frame.get("type")
         power = payload.get("from") if frame_type == "MESSAGE" else payload.get("power")
         if power not in powers:

@@ -52,7 +52,7 @@ def _start(tables: Tables, limit: int | None = 1) -> None:
     )
 
 
-def _frame(frame_type: str, payload: dict[str, Any], phase: str = "1901-SPRING-MOVEMENT") -> None:
+def _frame(frame_type: str, payload: Any, phase: str = "1901-SPRING-MOVEMENT") -> None:
     write_frame(
         "game-123",
         {
@@ -124,6 +124,16 @@ def test_any_valid_response_keeps_the_power_mobile(
     assert lambda_handler(EVENT, None) == {"aborted": False}
     assert tables.meta()["status"] == "RUNNING"
     assert tables.meta()["immobility"]["streaks"] == {"FRANCE": 0}
+
+
+def test_frames_with_list_payloads_are_skipped(tables: Tables) -> None:
+    _start(tables)
+    # Real RESOLUTION frames carry a list of order outcomes; BOARD_STATE is a dict without a power.
+    _frame("RESOLUTION", [{"power": "FRANCE", "order": "A PAR H", "result": "SUCCESS"}])
+    _frame("BOARD_STATE", {"phase": "1901-SPRING-MOVEMENT", "units": []})
+    _degraded("FRANCE")
+
+    assert lambda_handler(EVENT, None) == {"aborted": True}
 
 
 def test_blocked_build_frames_and_unknown_powers_are_ignored(tables: Tables) -> None:
