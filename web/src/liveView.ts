@@ -362,6 +362,7 @@ export function seasonInNegotiation(frames: Frame[], phase: PhaseInfo): boolean 
     (frame) =>
       frame.type === "MESSAGE" ||
       frame.type === "NEGOTIATION_READY" ||
+      frame.type === "NEGOTIATION_PASS" ||
       frame.type === "BOARD_STATE" ||
       frame.type === "DIARY_ENTRY" ||
       frame.type === "NARRATION" ||

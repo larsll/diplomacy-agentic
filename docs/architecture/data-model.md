@@ -64,8 +64,9 @@ endings), `endedAt` (ISO timestamp of the final frame). See `lib/orchestration/g
 |---|---|---|
 | `GAME#<gameId>` | `FRAME#00001` ... `FRAME#NNNNN` | `type`, `phase` (e.g. `1901-SPRING-NEGOTIATION-R2`), `timestamp`, `payload` |
 
-`type` ∈ `MESSAGE`, `NEGOTIATION_READY`, `ORDER_SUBMITTED`, `RESOLUTION`, `NARRATION`,
-`BOARD_STATE`, `DEGRADED_EVENT`, `BUDGET_STOPPED`, `ABORTED`, `ELIMINATION`, `GAME_END`.
+`type` ∈ `MESSAGE`, `NEGOTIATION_READY`, `NEGOTIATION_PASS`, `ORDER_SUBMITTED`, `RESOLUTION`,
+`NARRATION`, `BOARD_STATE`, `DEGRADED_EVENT`, `BUDGET_STOPPED`, `ABORTED`, `ELIMINATION`,
+`GAME_END`.
 
 Example payloads:
 
@@ -77,6 +78,12 @@ Example payloads:
 { "power": "FRANCE", "via": "end_negotiation" | "submit_orders", "round": 1 }
 // `round` lets a turn's MESSAGE and NEGOTIATION_READY frames, which repeat the same tokenUsage,
 // be counted as one logical request; frames from before it existed omit it.
+
+// NEGOTIATION_PASS
+{ "power": "FRANCE", "round": 1, "tools": ["diary_entry"] }
+// Written when a valid negotiation turn sent no message and signalled no readiness (for example
+// it only called the ignored diary_entry tool). It exists so the turn's tokenUsage is not lost and
+// the replay shows why the power was silent; it does not mean the power is done negotiating.
 // Written by lib/orchestration/negotiation_writer.py whenever a power signals it's done
 // negotiating for the round, so the Replay UI/report_game.py can show readiness explicitly
 // instead of inferring it from the absence of further messages.
@@ -115,7 +122,7 @@ Example payloads:
 // "NO_FREE_HOME_CENTER"` and `"requiredCount"`.
 
 // tokenUsage — attached to every outcome frame written after a model call (ORDER_SUBMITTED,
-// MESSAGE, NEGOTIATION_READY, DIARY_ENTRY, NARRATION, DEGRADED_EVENT). One outcome frame is one
+// MESSAGE, NEGOTIATION_READY, NEGOTIATION_PASS, DIARY_ENTRY, NARRATION, DEGRADED_EVENT). One outcome frame is one
 // logical agent request, and its tokenUsage aggregates every model call of that request,
 // including correction re-asks. It adds no frame and no write.
 { "modelCallCount": 2, "inputTokens": 0, "outputTokens": 0, "cacheReadInputTokens": 0,

@@ -7,7 +7,7 @@ from agents.adapter_types import AgentMalformedOutputError, AgentTimeoutError
 from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
 from orchestration.negotiation_context import load_inbox
-from orchestration.negotiation_writer import evaluate_negotiation_turn
+from orchestration.negotiation_writer import build_pass_frame, evaluate_negotiation_turn
 
 from ._common import _MAX_TOOL_CORRECTION_ATTEMPTS
 from .client import _invoke_once
@@ -97,9 +97,12 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
                 ],
                 model_invocations=model_invocations,
             )
-            for frame in result.frames:
+            frames = result.frames or [
+                build_pass_frame(power, phase, round_number, timestamp, tool_calls)
+            ]
+            for frame in frames:
                 add_token_usage(frame["payload"], model_invocations)
-            write_frames(game_id, result.frames)
+            write_frames(game_id, frames)
             written = sum(1 for frame in result.frames if frame["type"] == "MESSAGE")
             return {"written": written, "ready": result.ready}
         if attempt == _MAX_TOOL_CORRECTION_ATTEMPTS:

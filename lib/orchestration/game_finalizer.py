@@ -5,7 +5,7 @@ table stays the single source of truth for listing and filtering:
 
 - ``frameCount`` — total number of replay frames;
 - ``turnCount`` — number of distinct phases that had negotiation activity (a
-  ``MESSAGE`` or ``NEGOTIATION_READY`` frame); negotiation frames carry the
+  ``MESSAGE``, ``NEGOTIATION_READY`` or ``NEGOTIATION_PASS`` frame); negotiation frames carry the
   season's movement phase, not a phase name of their own;
 - ``endReason`` — the GAME_END reason (SOLO_VICTORY, LAST_POWER_STANDING,
   TURN_LIMIT) when the game ended naturally, otherwise the terminal status
@@ -62,7 +62,11 @@ def compute_stats(game_id: str, *, end_reason: str) -> dict[str, Any]:
     for frame in _scan_frames(game_id):
         frame_count += 1
         phase = frame.get("phase")
-        if isinstance(phase, str) and frame.get("type") in ("MESSAGE", "NEGOTIATION_READY"):
+        if isinstance(phase, str) and frame.get("type") in (
+            "MESSAGE",
+            "NEGOTIATION_READY",
+            "NEGOTIATION_PASS",
+        ):
             negotiations.add(phase)
         timestamp = frame.get("timestamp")
         if isinstance(timestamp, str) and (last_timestamp is None or timestamp > last_timestamp):

@@ -959,6 +959,48 @@ def test_negotiation_turn_handler_treats_submit_orders_as_readiness_with_error_r
     assert "submit_orders is invalid during negotiation" in tool_result["content"][0]["text"]
 
 
+def test_negotiation_turn_with_only_diary_entry_writes_pass_frame_with_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_call = Mock(
+        side_effect=[
+            RuntimeInvocation(
+                tool_calls=[{"id": "tool-1", "name": "diary_entry", "input": {}}],
+                text_output="",
+                model_invocations=[RuntimeModelInvocation("call-1", "model-1", 100, 20, 30, 40, 1)],
+            ),
+            RuntimeInvocation(tool_calls=[], text_output="", model_invocations=[]),
+        ]
+    )
+    monkeypatch.setattr("agents.harness_bridge.client.invoke_runtime_once", runtime_call)
+    monkeypatch.setattr("agents.harness_bridge.negotiation.load_inbox", Mock(return_value=[]))
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.negotiation.write_frames", write_frames_mock)
+
+    result = negotiation_turn_handler(
+        {
+            "runtimeArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:runtime/russia",
+            "harnessArn": "unused",
+            "gameId": "game-123",
+            "power": "RUSSIA",
+            "round": 2,
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"maxMessagesPerAgentPerRound": 3, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result == {"written": 0, "ready": False}
+    frames = write_frames_mock.call_args.args[1]
+    assert [frame["type"] for frame in frames] == ["NEGOTIATION_PASS"]
+    payload = frames[0]["payload"]
+    assert payload["power"] == "RUSSIA"
+    assert payload["round"] == 2
+    assert payload["tools"] == ["diary_entry"]
+    assert payload["tokenUsage"]["modelCallCount"] == 1
+    assert payload["tokenUsage"]["modelId"] == "model-1"
+
+
 def test_orders_turn_handler_writes_order_submitted_frame_on_success(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

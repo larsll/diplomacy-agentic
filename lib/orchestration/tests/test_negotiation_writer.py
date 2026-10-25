@@ -4,7 +4,11 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from orchestration.negotiation_writer import evaluate_negotiation_turn, lambda_handler
+from orchestration.negotiation_writer import (
+    build_pass_frame,
+    evaluate_negotiation_turn,
+    lambda_handler,
+)
 
 
 def _create_table(dynamodb: Any, name: str) -> Any:
@@ -179,6 +183,23 @@ def test_empty_send_messages_input_error_points_to_end_negotiation() -> None:
     assert tool_result.status == "error"
     assert '{"messages": [{"to":' in tool_result.text
     assert "call end_negotiation instead" in tool_result.text
+
+
+def test_build_pass_frame_records_the_ignored_tools() -> None:
+    frame = build_pass_frame(
+        "FRANCE",
+        "1901-SPRING-MOVEMENT",
+        2,
+        "2026-08-27T00:00:00Z",
+        [{"id": "tool-1", "name": "diary_entry", "input": {}}],
+    )
+
+    assert frame == {
+        "type": "NEGOTIATION_PASS",
+        "phase": "1901-SPRING-MOVEMENT",
+        "timestamp": "2026-08-27T00:00:00Z",
+        "payload": {"power": "FRANCE", "round": 2, "tools": ["diary_entry"]},
+    }
 
 
 @mock_aws

@@ -128,6 +128,13 @@ export function FrameLine({
           round (via {str(payload, "via")})
         </Box>
       );
+    case "NEGOTIATION_PASS":
+      return (
+        <Box color="text-body-secondary">
+          <PowerBadge power={str(payload, "power")} /> sent no message and did not end negotiation
+          this round
+        </Box>
+      );
     case "ORDER_SUBMITTED": {
       const orders =
         (payload.orders as {
