@@ -441,8 +441,82 @@ def test_stalled_model_stream_is_cancelled_at_the_caller_deadline_and_session_re
     assert second["textOutput"] == "Ready."
 
 
-def test_busy_session_agent_is_reported_as_unavailable() -> None:
-    assert main._is_model_unavailable(ConcurrencyException("busy"))
+def test_silent_model_stream_is_cancelled_at_the_deadline_and_frees_the_agent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaded = BedrockModel(model_id="test", region_name="eu-central-1")
+    calls = 0
+
+    async def stream(*_: object, **__: object) -> AsyncIterator[dict[str, object]]:
+        nonlocal calls
+        calls += 1
+        yield {"messageStart": {"role": "assistant"}}
+        if calls == 1:
+            # Headers received, then nothing: the cooperative cancel signal is never observed.
+            await asyncio.Event().wait()
+        yield {"contentBlockStart": {"contentBlockIndex": 0, "start": {}}}
+        yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "Ready."}}}
+        yield {"contentBlockStop": {"contentBlockIndex": 0}}
+        yield {"messageStop": {"stopReason": "end_turn"}}
+
+    monkeypatch.setattr(loaded, "stream", stream)
+    monkeypatch.setattr(main, "_DEADLINE_MARGIN_SECONDS", 0)
+    monkeypatch.setattr(main, "_HARD_DEADLINE_GRACE_SECONDS", 0.5)
+    agent = Agent(model=loaded, checkpointing=True, callback_handler=None, retry_strategy=None)
+    monkeypatch.setattr(main, "get_or_create_agent", lambda *_: agent)
+    request = parse_request(
+        _turn_payload(
+            messages=[{"role": "user", "content": [{"text": "Negotiate."}]}], timeoutSeconds=1
+        )
+    )
+
+    started = time.monotonic()
+    first = json.loads(asyncio.run(main._run_turn(request, "session")))
+    elapsed = time.monotonic() - started
+    second = json.loads(asyncio.run(main._run_turn(request, "session")))
+
+    assert first["stopReason"] == "model_unavailable"
+    assert elapsed < 3
+    assert "stopReason" not in second
+    assert second["textOutput"] == "Ready."
+
+
+def test_busy_session_agent_is_not_reported_as_model_unavailable() -> None:
+    assert not main._is_model_unavailable(ConcurrencyException("busy"))
+
+
+def test_concurrent_request_on_a_busy_agent_returns_agent_busy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaded = BedrockModel(model_id="test", region_name="eu-central-1")
+
+    async def stream(*_: object, **__: object) -> AsyncIterator[dict[str, object]]:
+        yield {"messageStart": {"role": "assistant"}}
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(loaded, "stream", stream)
+    monkeypatch.setattr(main, "_DEADLINE_MARGIN_SECONDS", 0)
+    monkeypatch.setattr(main, "_HARD_DEADLINE_GRACE_SECONDS", 0.5)
+    agent = Agent(model=loaded, checkpointing=True, callback_handler=None, retry_strategy=None)
+    monkeypatch.setattr(main, "get_or_create_agent", lambda *_: agent)
+    request = parse_request(
+        _turn_payload(
+            messages=[{"role": "user", "content": [{"text": "Negotiate."}]}], timeoutSeconds=1
+        )
+    )
+
+    async def scenario() -> tuple[dict[str, Any], dict[str, Any]]:
+        holder = asyncio.create_task(main._run_turn(request, "session"))
+        await asyncio.sleep(0.2)
+        busy = json.loads(await main._run_turn(request, "session"))
+        return busy, json.loads(await holder)
+
+    busy, holder = asyncio.run(scenario())
+
+    assert busy["stopReason"] == "agent_busy"
+    assert busy["toolCalls"] == []
+    assert busy["failedModelCalls"] == 0
+    assert holder["stopReason"] == "model_unavailable"
 
 
 @pytest.mark.parametrize("value", [0, -5, True, "90", 1.5])

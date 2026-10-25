@@ -16,7 +16,7 @@
         "TURKEY": {"$ref": "#/$defs/power"}
       }
     },
-    "timing": {"type": "object", "additionalProperties": false, "required": ["maxNegotiationRounds", "maxMessagesPerAgentPerRound", "orderRetryLimit", "modelCallTimeoutSeconds", "maxGameTurns"], "properties": {"maxNegotiationRounds": {"type": "integer", "minimum": 1, "maximum": 10}, "maxMessagesPerAgentPerRound": {"type": "integer", "minimum": 1, "maximum": 10}, "orderRetryLimit": {"type": "integer", "minimum": 0, "maximum": 5}, "modelCallTimeoutSeconds": {"type": "integer", "minimum": 1}, "maxGameTurns": {"type": "integer", "minimum": 1, "maximum": 60}}},
+    "timing": {"type": "object", "additionalProperties": false, "required": ["maxNegotiationRounds", "maxMessagesPerAgentPerRound", "orderRetryLimit", "modelCallTimeoutSeconds", "maxGameTurns"], "properties": {"maxNegotiationRounds": {"type": "integer", "minimum": 1, "maximum": 10}, "maxMessagesPerAgentPerRound": {"type": "integer", "minimum": 1, "maximum": 10}, "orderRetryLimit": {"type": "integer", "minimum": 0, "maximum": 5}, "modelCallTimeoutSeconds": {"type": "integer", "minimum": 1}, "maxGameTurns": {"type": "integer", "minimum": 1, "maximum": 60}, "maxImmobilizedSeasons": {"type": "integer", "minimum": 0, "maximum": 10}}},
     "budget": {"type": "object", "additionalProperties": false, "required": ["maxSpendUsd"], "properties": {"maxSpendUsd": {"type": "number", "exclusiveMinimum": 0}}},
     "promptVersion": {"type": "string", "minLength": 1}
   },

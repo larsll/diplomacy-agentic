@@ -93,6 +93,14 @@ export default function GameConfigModal({
                 <Box>Order retry limit: {config.timing.orderRetryLimit}</Box>
                 <Box>Model call timeout (s): {config.timing.modelCallTimeoutSeconds}</Box>
                 <Box>Max game turns: {config.timing.maxGameTurns}</Box>
+                {config.timing.maxImmobilizedSeasons !== undefined && (
+                  <Box>
+                    Max immobilized seasons:{" "}
+                    {config.timing.maxImmobilizedSeasons === 0
+                      ? "disabled"
+                      : config.timing.maxImmobilizedSeasons}
+                  </Box>
+                )}
               </SpaceBetween>
             </Container>
 

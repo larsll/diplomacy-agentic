@@ -220,6 +220,18 @@ export default function NewGame() {
                 onChange={({ detail }) => setTiming({ ...timing, maxGameTurns: Number(detail.value) })}
               />
             </FormField>
+            <FormField
+              label="Max immobilized seasons"
+              description="Abort the game after a power produces nothing valid for this many consecutive seasons (0 disables)."
+            >
+              <Input
+                type="number"
+                value={String(timing.maxImmobilizedSeasons ?? 1)}
+                onChange={({ detail }) =>
+                  setTiming({ ...timing, maxImmobilizedSeasons: Number(detail.value) })
+                }
+              />
+            </FormField>
             <FormField label="Budget (USD)">
               <Input type="number" value={maxSpendUsd} onChange={({ detail }) => setMaxSpendUsd(detail.value)} />
             </FormField>

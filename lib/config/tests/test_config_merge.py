@@ -14,6 +14,7 @@ def test_partial_override_is_deeply_merged_with_defaults() -> None:
     assert config["timing"]["maxNegotiationRounds"] == 1
     assert config["timing"]["maxMessagesPerAgentPerRound"] == 8
     assert config["timing"]["orderRetryLimit"] == 2
+    assert config["timing"]["maxImmobilizedSeasons"] == 1
     default_model_id = "google.gemma-4-31b"
     assert config["powers"]["FRANCE"]["modelId"] == default_model_id
     assert config["powers"]["FRANCE"]["promptOverride"] == "Be direct."
@@ -23,6 +24,8 @@ def test_partial_override_is_deeply_merged_with_defaults() -> None:
     "override",
     [
         {"timing": {"maxNegotiationRounds": 0}},
+        {"timing": {"maxImmobilizedSeasons": -1}},
+        {"timing": {"maxImmobilizedSeasons": 11}},
         {"budget": {"maxSpendUsd": 0}},
         {"powers": {"ENGLAND": {"modelId": "missing-model"}}},
         {"powers": {"ENGLAND": {"provider": "bedrock"}}},

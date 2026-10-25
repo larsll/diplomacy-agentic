@@ -188,6 +188,20 @@ export function FrameLine({
       );
     case "ABORTED":
       return <Alert type="warning">Aborted — {str(payload, "reason")}</Alert>;
+    case "GAME_ABORTED": {
+      const failures = Array.isArray(payload.failures)
+        ? payload.failures.map((failure: { stage?: string; reason?: string }) =>
+            `${failure.stage ?? "?"}: ${failure.reason ?? "?"}`,
+          )
+        : [];
+      return (
+        <Alert type="error">
+          Game aborted — {str(payload, "power")} was immobilized for{" "}
+          {str(payload, "consecutiveSeasons")} consecutive season(s) (last: {str(payload, "season")}
+          {failures.length > 0 ? `; ${failures.join(", ")}` : ""})
+        </Alert>
+      );
+    }
     case "BUDGET_STOPPED":
       return (
         <Alert type="warning">

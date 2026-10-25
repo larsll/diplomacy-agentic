@@ -9,7 +9,7 @@ table stays the single source of truth for listing and filtering:
   season's movement phase, not a phase name of their own;
 - ``endReason`` — the GAME_END reason (SOLO_VICTORY, LAST_POWER_STANDING,
   TURN_LIMIT) when the game ended naturally, otherwise the terminal status
-  (BUDGET_STOPPED, ABORTED, FAILED, HUNG);
+  (BUDGET_STOPPED, ABORTED, FAILED, HUNG), or ``IMMOBILIZED_POWER`` for an automatic abort;
 - ``winners`` — the GAME_END winners (absent for non-GAME_END endings);
 - ``endedAt`` — the timestamp of the game's final frame.
 
@@ -92,8 +92,11 @@ def compute_stats(game_id: str, *, end_reason: str) -> dict[str, Any]:
     return stats
 
 
-def finalize_game(game_id: str, status: str) -> None:
+def finalize_game(game_id: str, status: str, *, end_reason: str | None = None) -> None:
     """Write the terminal status and stats block to the game's META item.
+
+    ``end_reason`` overrides the stats ``endReason`` (default: the status), e.g. an automatic
+    abort records ``IMMOBILIZED_POWER`` while the status stays ``ABORTED``.
 
     A no-op when the game has no frames or when stats were already written
     (re-finalization must never clobber an existing stats block).
@@ -101,7 +104,7 @@ def finalize_game(game_id: str, status: str) -> None:
     games_table = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
     if games_table.get_item(Key={"PK": f"GAME#{game_id}", "SK": "META"}) is None:
         return
-    stats = compute_stats(game_id, end_reason=status)
+    stats = compute_stats(game_id, end_reason=end_reason or status)
     if not stats:
         return
     try:

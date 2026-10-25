@@ -135,6 +135,28 @@ def test_build_report_renders_budget_stop() -> None:
     assert "-- BUDGET STOPPED ($0.11 of $0.1)" in report
 
 
+def test_build_report_renders_immobilized_power_abort() -> None:
+    report = build_report(
+        [
+            _INITIAL_BOARD,
+            {
+                "type": "GAME_ABORTED",
+                "payload": {
+                    "reason": "IMMOBILIZED_POWER",
+                    "power": "FRANCE",
+                    "season": "1901-SPRING",
+                    "consecutiveSeasons": 1,
+                },
+            },
+        ]
+    )
+
+    assert (
+        "-- GAME ABORTED (IMMOBILIZED_POWER): FRANCE immobilized for 1 season(s), "
+        "last 1901-SPRING" in report
+    )
+
+
 def test_build_report_summarizes_successful_move_and_bounce() -> None:
     resolved_board = {
         "type": "BOARD_STATE",

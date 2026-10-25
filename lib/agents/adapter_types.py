@@ -9,5 +9,9 @@ class AgentTimeoutError(TimeoutError):
     """Raised when a model invocation exceeds its configured timeout."""
 
 
+class AgentBusyError(RuntimeError):
+    """Raised when the Runtime's agent is still busy with an earlier, abandoned request."""
+
+
 class BedrockThrottlingError(RuntimeError):
     """Raised when Bedrock throttles an AgentCore Harness invocation."""

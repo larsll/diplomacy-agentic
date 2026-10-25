@@ -142,6 +142,14 @@ Catch-written `DEGRADED_EVENT` is covered separately, see `data-model.md`. Faile
 metadata, so they are counted rather than recorded as zero-token invocations, which would create
 spend records. A response without `failedModelCalls` is unmeasured, never zero.
 
+**Call deadline.** The request's `timeoutSeconds` (minus a safety margin) sets a cooperative
+cancel signal, and a hard `asyncio.timeout` a couple of seconds later cancels the consuming task.
+The hard cancel is what ends a call whose provider stream goes silent after `HTTP 200`: Strands
+only checks the cooperative signal when the stream yields an event. Either way the Runtime returns
+`stopReason: "model_unavailable"` and the Agent's lock is released for the next request. A request
+that finds the Agent still busy returns `stopReason: "agent_busy"` instead (see
+[orchestration.md](orchestration.md)).
+
 Final successful action confirmations use a `CONFIRMATION` Runtime request: validate the pending
 tool IDs and append the tool result through Strands' message-added persistence hooks without
 calling the model. A repeat of the already-persisted result is a no-op. Normal corrections

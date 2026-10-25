@@ -113,6 +113,22 @@ export class OrchestrationStack extends StageStack {
     // finalize_game queries the game's frames to compute the stats block.
     props.framesTable.grant(budgetStop, "dynamodb:Query", "dynamodb:BatchWriteItem");
     props.gamesTable.grant(budgetStop, "dynamodb:GetItem", "dynamodb:UpdateItem");
+    const immobilizedCheck = new lambda.Function(this, "ImmobilizedCheck", {
+      runtime: lambda.Runtime.PYTHON_3_14,
+      handler: "orchestration.immobilized_check.lambda_handler",
+      timeout: Duration.seconds(30),
+      code: repoCode,
+      environment: {
+        FRAMES_TABLE_NAME: props.framesTable.tableName,
+        GAMES_TABLE_NAME: props.gamesTable.tableName,
+      },
+      logGroup: new logs.LogGroup(this, "ImmobilizedCheckLogs", {
+        retention: logs.RetentionDays.ONE_WEEK,
+      }),
+    });
+    // Reads the season's frames, and (like budget stop) writes the abort frame and finalizes stats.
+    props.framesTable.grant(immobilizedCheck, "dynamodb:Query", "dynamodb:BatchWriteItem");
+    props.gamesTable.grant(immobilizedCheck, "dynamodb:GetItem", "dynamodb:UpdateItem");
     const negotiationTurn = new lambda.Function(this, "NegotiationTurn", {
       runtime: lambda.Runtime.PYTHON_3_14,
       handler: "agents.harness_bridge.negotiation_turn_handler",
@@ -1103,7 +1119,31 @@ export class OrchestrationStack extends StageStack {
     const checkNeedsRetreats = new sfn.Choice(this, "CheckNeedsRetreats")
       .when(sfn.Condition.stringMatches("$.gameState.phase", "*-RETREAT"), selectRetreatRuntimes)
       .otherwise(diaryPhase);
-    diaryPhase.next(checkNeedsAdjustments);
+    // A season ends once its diary is written: abort here if a power was immobilized for the
+    // configured number of consecutive seasons (Spring and Fall after DiaryPhase, Winter after
+    // BuildsDiaryPhase), otherwise carry on.
+    const gameAborted = new sfn.Succeed(this, "GameAborted");
+    const checkImmobilizedAfter = (id: string, next: sfn.IChainable): sfnTasks.LambdaInvoke => {
+      const check = new sfnTasks.LambdaInvoke(this, `CheckImmobilized${id}`, {
+        lambdaFunction: immobilizedCheck,
+        payload: sfn.TaskInput.fromObject({
+          "gameId.$": "$.gameId",
+          "phase.$": "$.gameState.phase",
+          "timestamp.$": "$$.State.EnteredTime",
+        }),
+        payloadResponseOnly: true,
+        resultPath: "$.immobilityCheck",
+      });
+      // Fail open: a broken safety check must not kill a healthy game.
+      check.addCatch(next, { errors: ["States.ALL"], resultPath: "$.immobilityCheckError" });
+      check.next(
+        new sfn.Choice(this, `ContinueAfterImmobilizedCheck${id}`)
+          .when(sfn.Condition.booleanEquals("$.immobilityCheck.aborted", true), gameAborted)
+          .otherwise(next),
+      );
+      return check;
+    };
+    diaryPhase.next(checkImmobilizedAfter("Season", checkNeedsAdjustments));
     // Only Winter Adjustments (year-end) reaches BuildsDiaryPhase, so only that path checks win
     // conditions and advances the turn counter. Both paths check spend after their turn completes,
     // then fire the season narrator (recapping the season that just ended) before negotiation.
@@ -1111,7 +1151,7 @@ export class OrchestrationStack extends StageStack {
       .next(writeAdjustmentsResolutionFrames)
       .next(buildsDiaryPhase)
       .next(markYearEnd)
-      .next(checkSpend);
+      .next(checkImmobilizedAfter("Winter", checkSpend));
     markSeasonNarrator.next(invokeNarratorTurn);
 
     // The narrator no longer fires after movement. It now fires once per season, right before

@@ -11,6 +11,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError, ReadTimeoutError
 
 from agents.adapter_types import (
+    AgentBusyError,
     AgentMalformedOutputError,
     AgentTimeoutError,
     BedrockThrottlingError,
@@ -97,6 +98,8 @@ def _invoke_once(
                 model_invocations.model_id = model_invocations.model_id or model_id
         if result.stop_reason == "model_unavailable":
             raise BedrockThrottlingError("Model was temporarily unavailable inside the Runtime")
+        if result.stop_reason == "agent_busy":
+            raise AgentBusyError("Runtime agent was still busy with an earlier request")
         if result.stop_reason == "max_tokens":
             raise AgentMalformedOutputError(
                 "Model exhausted its output token limit before completing a tool call. "
