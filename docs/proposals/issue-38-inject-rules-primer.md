@@ -93,7 +93,7 @@ same model.
   with `"injectRules": true`, so existing games see no system-prompt diff once the new primer
   file is in place (the primer content itself is an intentional change, but the inclusion
   semantics are unchanged).
-- No workflow, branch-protection, or `demo`-stage changes are part of this work.
+- No workflow, branch-protection, or `prod`-namespace changes are part of this work.
 
 ## Files touched
 
@@ -133,5 +133,5 @@ same model.
 - Changing persona neutrality (ADR 0002) or forced tool-use extraction (ADR 0003).
 - Adding a per-power `injectRules` override in `game-config.schema.json` (possible follow-up).
 - Copying verbatim rules text from the Avalon Hill rulebook or Wikibooks.
-- Any change to `.github/workflows/`, repository settings, branch protection, or the `demo`
-  stage in `cdk/lib/pipeline-stack.ts`.
+- Any change to `.github/workflows/`, repository settings, branch protection, or the `prod`
+  namespace in `cdk/lib/pipeline-stack.ts`.

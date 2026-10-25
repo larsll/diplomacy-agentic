@@ -12,7 +12,7 @@ const env = {
 
 // Required: -c namespace=<name>, e.g. `npx cdk deploy --all -c namespace=dev`.
 // Optional: -c retain=true keeps stateful resources (S3 bucket, Cognito user pool) on stack
-// deletion; use it for persistent deployments (e.g. the "demo" namespace).
+// deletion; use it for persistent deployments (e.g. the "prod" namespace).
 const namespace = app.node.tryGetContext("namespace") as string | undefined;
 if (!namespace) {
   throw new Error(

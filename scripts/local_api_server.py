@@ -135,7 +135,7 @@ def _make_handler(environment: dict[str, str]) -> type[BaseHTTPRequestHandler]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", default="dev", choices=["dev", "demo"])
+    parser.add_argument("--stage", default="dev")
     parser.add_argument("--region", default="eu-central-1")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()

@@ -112,7 +112,7 @@ def main() -> None:
     parser.add_argument(
         "--stage",
         default="dev",
-        help="Deployed namespace to target, such as dev, demo, or a personal sandbox.",
+        help="Deployed namespace to target, such as dev, prod, or a personal sandbox.",
     )
     parser.add_argument("--region", default="eu-central-1")
     parser.add_argument("--max-negotiation-rounds", type=int, default=1)

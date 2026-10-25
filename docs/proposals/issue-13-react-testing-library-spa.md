@@ -161,8 +161,8 @@ framework-specific internals. That's the pattern the rest of the suite should fo
   `replayMapSvg.test.ts` already covers the one surface where pixel-level fidelity
   matters.
 - It does **not** change the CI workflow. The `web` job already runs `npm test`, which
-  now picks up the new files automatically. No new steps, no new secrets, no `demo`
-  stage involvement.
+  now picks up the new files automatically. No new steps, no new secrets, no `prod`-namespace
+  involvement.
 - It does **not** touch `cdk/`, `.github/workflows/`, or any ADR.
 
 ## Initial implementation
@@ -250,7 +250,7 @@ existing ones.
 - No refactor of the SPA itself. The only production-file change is the `setupFiles`
   entry in `vitest.config.ts`.
 - No new CI job, no new workflow steps, no `cdk/` change, no `.github/workflows/`
-  change, no `demo`-stage impact.
+  change, no `prod`-namespace impact.
 - No change to `pydip`'s authority over order legality or adjudication (ADR 0001).
 
 ## Acceptance criteria

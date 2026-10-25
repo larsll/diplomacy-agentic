@@ -53,8 +53,8 @@ npm run dev:local       # vite with VITE_API_BASE_URL=http://localhost:8000
 
 No `.env.local` needed for this path — leaving `VITE_COGNITO_*` unset makes `src/auth.ts` skip the
 Hosted UI redirect entirely, and `local_api_server.py` injects a fake authenticated user in place
-of the Cognito authorizer. Pass `--stage demo` to `dev:local-api` via
-`npm run dev:local-api -- --stage demo` if targeting that stage instead.
+of the Cognito authorizer. Pass `--stage <namespace>` to `dev:local-api` via
+`npm run dev:local-api -- --stage prod` if targeting another namespace instead.
 
 ## Deploying the built SPA
 

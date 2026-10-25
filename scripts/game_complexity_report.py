@@ -153,7 +153,7 @@ def format_table(rows: Sequence[MoveRow]) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", default="dev", choices=["dev", "demo"])
+    parser.add_argument("--stage", default="dev")
     parser.add_argument("--region", default="eu-central-1")
     parser.add_argument("--game-id", required=True)
     args = parser.parse_args()

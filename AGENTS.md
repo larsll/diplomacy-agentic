@@ -47,5 +47,5 @@ tracked as GitHub issues and pull requests, not in `PLAN.md`/`PROGRESS.md`.
 
 ## Approval required
 - Do not change `.github/workflows/`, repository settings, or branch protection without explicit human approval.
-- Do not change `cdk/lib/pipeline-stack.ts` in a way that affects the `demo` stage without explicit human approval.
+- Do not change `cdk/lib/pipeline-stack.ts` in a way that affects the `prod` namespace without explicit human approval.
 - Never commit credentials, account identifiers, secrets, or generated local environment files.
