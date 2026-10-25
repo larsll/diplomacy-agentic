@@ -1,10 +1,21 @@
-.git
-.venv
-.pytest_cache
-.mypy_cache
-.ruff_cache
+# This file is the build context filter for the AgentCore Runtime image: the CDK DockerImageAsset in
+# cdk/lib/agent-stack.ts uses the repo root as its context (so `make build.runtime` does too).
+# It is an allowlist of exactly the paths runtime/diplomacy_turn_agent/Dockerfile copies, so edits
+# elsewhere (docs, web, cdk, tests) don't change the asset hash, which would otherwise rebuild
+# and re-push the image and stage another copy under cdk/cdk.out. Keep it in sync with the
+# Dockerfile's COPY lines.
+*
+!runtime/diplomacy_turn_agent
+!engine
+!lib/agents/prompts
+!lib/agents/schema
+!lib/config/model-catalog.json
+
+# Local caches and environments that can sit inside the allowed directories.
+**/.venv
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
 **/__pycache__
 **/*.py[cod]
 **/node_modules
-cdk/cdk.out
-web/dist

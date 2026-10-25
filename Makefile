@@ -150,18 +150,27 @@ typecheck.cdk:						## Type-check the CDK app (tsc --noEmit)
 
 ##@ CDK (manual deploy — usage: make deploy namespace=alice retain=true webDomainName=example.com)
 
-.PHONY: synth diff deploy deploy.cdk deploy.web destroy
+.PHONY: synth diff deploy deploy.cdk deploy.web destroy cdk.prune
 synth:							## Synth the CDK app for `namespace` (default: dev)
 	cd cdk && npx cdk synth $(CDK_CONTEXT)
+	-@$(MAKE) --no-print-directory cdk.prune
 
 diff:							## Diff the CDK app against the deployed `namespace`
 	cd cdk && npx cdk diff $(CDK_CONTEXT)
+	-@$(MAKE) --no-print-directory cdk.prune
+
+# CDK never deletes old asset.<hash> dirs and hashes the whole cdk.out on every synth (cdk-nag
+# validation plugin), so a stale cdk.out slows every run. Pruning keeps the current assets (and
+# their bundling cache). Failure is non-fatal: it must not abort `make deploy`.
+cdk.prune:						## Delete stale assets from cdk/cdk.out, keeping the ones the last synth uses
+	python3 -m scripts.prune_cdk_out cdk/cdk.out
 
 deploy: deploy.cdk deploy.web				## Deploy all stacks, then build+upload the web SPA, for `namespace` (default: dev)
 
 deploy.cdk:						## Deploy all stacks for `namespace` (default: dev)
 	# --all is broken for this CDK CLI version (nested-Stage stacks aren't matched); use a glob instead.
 	cd cdk && npx cdk deploy '$(namespace)/*' $(CDK_CONTEXT)
+	-@$(MAKE) --no-print-directory cdk.prune
 
 deploy.web: build.web					## Build and upload the web SPA to the `AiDiplomacy-Web-<namespace>` stack's bucket/distribution
 	@bucket=$$(aws cloudformation describe-stacks --stack-name AiDiplomacy-Web-$(namespace) \
