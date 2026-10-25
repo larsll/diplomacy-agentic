@@ -35,19 +35,18 @@ export class WebStack extends StageStack {
     // Route 53 and is resolved by lookup. fromLookup throws at synth if it isn't found,
     // which is the desired failure mode for a typo'd domain.
     const domainName = props.webDomainName;
-    const recordName = domainName
-      ? `diplomacy-${this.namespace}.${domainName}`
-      : undefined;
+    const recordName = domainName ? `diplomacy-${this.namespace}.${domainName}` : undefined;
     const hostedZone = domainName
       ? route53.HostedZone.fromLookup(this, "HostedZone", { domainName })
       : undefined;
-    const certificate = recordName && hostedZone
-      ? new certificatemanager.DnsValidatedCertificate(this, "SiteCertificate", {
-          domainName: recordName,
-          hostedZone,
-          region: "us-east-1",
-        })
-      : undefined;
+    const certificate =
+      recordName && hostedZone
+        ? new certificatemanager.DnsValidatedCertificate(this, "SiteCertificate", {
+            domainName: recordName,
+            hostedZone,
+            region: "us-east-1",
+          })
+        : undefined;
     this.distribution = new cloudfront.Distribution(this, "Distribution", {
       defaultRootObject: "index.html",
       defaultBehavior: {
@@ -68,12 +67,16 @@ export class WebStack extends StageStack {
       new route53.ARecord(this, "SiteAliasRecord", {
         zone: hostedZone,
         recordName,
-        target: route53.RecordTarget.fromAlias(new route53Targets.CloudFrontTarget(this.distribution)),
+        target: route53.RecordTarget.fromAlias(
+          new route53Targets.CloudFrontTarget(this.distribution),
+        ),
       });
       new route53.AaaaRecord(this, "SiteAliasRecordIpv6", {
         zone: hostedZone,
         recordName,
-        target: route53.RecordTarget.fromAlias(new route53Targets.CloudFrontTarget(this.distribution)),
+        target: route53.RecordTarget.fromAlias(
+          new route53Targets.CloudFrontTarget(this.distribution),
+        ),
       });
     }
 

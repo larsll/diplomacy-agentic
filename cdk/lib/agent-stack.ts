@@ -173,7 +173,9 @@ export class AgentStack extends StageStack {
       toolNames: string,
     ): CfnResource => {
       if (!modelCatalogById.has(modelId)) {
-        throw new Error(`Runtime ${resourceName} default model ${modelId} is not in the model catalog`);
+        throw new Error(
+          `Runtime ${resourceName} default model ${modelId} is not in the model catalog`,
+        );
       }
       const runtime = new CfnResource(this, `${resourceName}Runtime`, {
         type: "AWS::BedrockAgentCore::Runtime",

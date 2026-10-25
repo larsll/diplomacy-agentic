@@ -188,7 +188,8 @@ export class ApiStack extends StageStack {
     // both the deployed webOriginUrl and localhost dev keep working.
     const corsGatewayResponseHeaders = {
       "Access-Control-Allow-Origin": "method.request.header.origin",
-      "Access-Control-Allow-Headers": "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token,X-Amz-User-Agent,X-Amzn-Trace-Id'",
+      "Access-Control-Allow-Headers":
+        "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token,X-Amz-User-Agent,X-Amzn-Trace-Id'",
     };
     this.api.addGatewayResponse("Default4xx", {
       type: apigateway.ResponseType.DEFAULT_4XX,
