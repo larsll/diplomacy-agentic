@@ -390,7 +390,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
     collect(stateMachineStates(orchestrationTemplate) as Record<string, AnyState>);
 
     expect(tasks.map(([name]) => name)).toContain("InitializeBoard");
-    expect(tasks.length).toBe(29);
+    expect(tasks.length).toBe(31);
     for (const [name, state] of tasks) {
       const retriers = (state.Retry ?? []).filter((retry) =>
         retry.ErrorEquals.includes("Lambda.CodeArtifactUserPendingException"),
@@ -485,6 +485,11 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
     });
     orchestrationTemplate.hasResourceProperties("AWS::Lambda::Function", {
       Handler: "orchestration.budget_stop.lambda_handler",
+      Runtime: "python3.14",
+      Timeout: 30,
+    });
+    orchestrationTemplate.hasResourceProperties("AWS::Lambda::Function", {
+      Handler: "orchestration.immobilized_check.lambda_handler",
       Runtime: "python3.14",
       Timeout: 30,
     });
@@ -644,6 +649,25 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
     expect(states.AdjudicateAdjustments).toMatchObject({ Next: "SelectActivePowers" });
     expect(states.UpdateActiveRuntimes).toMatchObject({ Next: "WriteAdjustmentsResolutionFrames" });
     expect(states.WriteAdjustmentsResolutionFrames).toMatchObject({ Next: "BuildsDiaryPhase" });
+    // Spring/Fall end after DiaryPhase and Winter after MarkYearEnd; an abort ends the execution.
+    expect(states.CheckImmobilizedSeason).toMatchObject({
+      Next: "ContinueAfterImmobilizedCheckSeason",
+      Catch: [{ ErrorEquals: ["States.ALL"], Next: "CheckNeedsAdjustments" }],
+    });
+    expect(states.ContinueAfterImmobilizedCheckSeason).toMatchObject({
+      Choices: [
+        { Variable: "$.immobilityCheck.aborted", BooleanEquals: true, Next: "GameAborted" },
+      ],
+      Default: "CheckNeedsAdjustments",
+    });
+    expect(states.MarkYearEnd).toMatchObject({ Next: "CheckImmobilizedWinter" });
+    expect(states.ContinueAfterImmobilizedCheckWinter).toMatchObject({
+      Choices: [
+        { Variable: "$.immobilityCheck.aborted", BooleanEquals: true, Next: "GameAborted" },
+      ],
+      Default: "CheckSpend",
+    });
+    expect(states.GameAborted).toMatchObject({ Type: "Succeed" });
     expect(JSON.stringify(states.WriteEliminationFrame)).toContain("$.resolutionPhase.phase");
     // Eliminated powers leave $.runtimes, so the negotiation gate must tolerate absent slots.
     const negotiationGate = JSON.stringify(states.EvaluateNegotiation);
@@ -692,7 +716,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
             ),
             Match.stringLikeRegexp(
               ".*RESOLUTION.*gameState\\.orderOutcomes.*BOARD_STATE.*CheckNeedsRetreats.*" +
-                "DiaryPhase.*CheckNeedsAdjustments.*runtimes.*InvokeDiaryTurn.*" +
+                "DiaryPhase.*CheckImmobilizedSeason.*runtimes.*InvokeDiaryTurn.*" +
                 "BedrockThrottlingError.*States.ALL.*WriteDiaryInfraFailure.*",
             ),
             Match.stringLikeRegexp(
@@ -707,12 +731,15 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
                 "InvokeRetreatTurn.*BedrockThrottlingError.*States.ALL.*WriteRetreatsInfraFailure.*",
             ),
             Match.stringLikeRegexp(
-              ".*select_retreat_powers.*CheckNeedsAdjustments.*WINTER-ADJUSTMENT.*" +
+              ".*select_retreat_powers.*CheckImmobilizedSeason.*",
+            ),
+            Match.stringLikeRegexp(
+              ".*ContinueAfterImmobilizedCheckSeason.*CheckNeedsAdjustments.*WINTER-ADJUSTMENT.*" +
                 "SelectAdjustmentRuntimes.*CheckSpend.*",
             ),
             Match.stringLikeRegexp(
-              ".*adjudicate_adjustments.*BuildTurns.*adjustmentSelection\\.items.*" +
-                "InvokeBuildTurn.*BedrockThrottlingError.*States.ALL.*",
+              ".*BuildTurns.*adjustmentSelection\\.items.*" +
+                "InvokeBuildTurn.*BedrockThrottlingError.*",
             ),
             Match.stringLikeRegexp(
               ".*ContinueAfterSpendCheck.*\\\"Variable\\\":\\\"\\$\\.spendCheck\\.budgetStopped\\\".*" +

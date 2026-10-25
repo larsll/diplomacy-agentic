@@ -75,6 +75,12 @@ def _describe_line(frame: dict[str, Any]) -> str:
             f"-- GAME END ({payload_map.get('reason', '')}): "
             f"winner(s) {', '.join(payload_map.get('winners', []))}"
         )
+    if frame_type == "GAME_ABORTED":
+        return (
+            f"-- GAME ABORTED ({payload_map.get('reason', '')}): {payload_map.get('power', '')} "
+            f"immobilized for {payload_map.get('consecutiveSeasons', '')} season(s), "
+            f"last {payload_map.get('season', '')}"
+        )
     if frame_type == "BUDGET_STOPPED":
         return (
             f"-- BUDGET STOPPED (${payload_map.get('totalSpendUsd', '')} of "

@@ -132,3 +132,27 @@ def test_finalize_game_never_clobbers_existing_stats(monkeypatch: Any) -> None:
 
     stored = games.get_item(Key={"PK": "GAME#abc", "SK": "META"})["Item"]
     assert stored["stats"]["turnCount"] == 0
+
+
+@mock_aws
+def test_finalize_game_records_a_custom_end_reason(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    games = _games_table(dynamodb)
+    frames = _frames_table(dynamodb)
+    games.put_item(Item={"PK": "GAME#abc", "SK": "META", "status": "ABORTED"})
+    frames.put_item(
+        Item={
+            "PK": "GAME#abc",
+            "SK": "FRAME#00001",
+            "type": "GAME_ABORTED",
+            "phase": "1901-SPRING-MOVEMENT",
+            "timestamp": "2026-01-01T00:00:00+00:00",
+        }
+    )
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+
+    finalize_game("abc", "ABORTED", end_reason="IMMOBILIZED_POWER")
+
+    stored = games.get_item(Key={"PK": "GAME#abc", "SK": "META"})["Item"]
+    assert stored["stats"]["endReason"] == "IMMOBILIZED_POWER"

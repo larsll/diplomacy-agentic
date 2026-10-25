@@ -19,7 +19,8 @@
     "maxMessagesPerAgentPerRound": 8,
     "orderRetryLimit": 2,
     "modelCallTimeoutSeconds": 90,
-    "maxGameTurns": 6
+    "maxGameTurns": 6,
+    "maxImmobilizedSeasons": 1
   },
   "budget": {
     "maxSpendUsd": 5.00
@@ -34,7 +35,9 @@ Validation rules (JSON Schema, `lib/config/game-config.schema.json`):
   Per-game overrides may select any catalog model; the stage default configuration only supplies
   the defaults.
 - `maxNegotiationRounds` ∈ [1, 10], `maxMessagesPerAgentPerRound` ∈ [1, 10], `orderRetryLimit` ∈
-  [0, 5], `modelCallTimeoutSeconds` ≥ 1, `maxGameTurns` ∈ [1, 60].
+  [0, 5], `modelCallTimeoutSeconds` ≥ 1, `maxGameTurns` ∈ [1, 60], `maxImmobilizedSeasons` ∈
+  [0, 10] (`0` disables the immobilized-power abort; optional so games stored before it was added
+  stay valid — see [ADR 0012](../adr/0012-abort-game-on-immobilized-power.md)).
 - `maxSpendUsd` > 0.
 
 ## DynamoDB tables
@@ -43,11 +46,12 @@ Validation rules (JSON Schema, `lib/config/game-config.schema.json`):
 
 | PK | SK | attributes |
 |---|---|---|
-| `GAME#<gameId>` | `META` | resolvedConfig (full, post-merge), status (`RUNNING`\|`COMPLETED`\|`FAILED`\|`ABORTED`\|`BUDGET_STOPPED`\|`HUNG`), createdAt, createdBy (Cognito sub), totalSpendUsd (atomic counter), stats (written once by `finalize_game`, see below) |
+| `GAME#<gameId>` | `META` | resolvedConfig (full, post-merge), status (`RUNNING`\|`COMPLETED`\|`FAILED`\|`ABORTED`\|`BUDGET_STOPPED`\|`HUNG`), createdAt, createdBy (Cognito sub), totalSpendUsd (atomic counter), stats (written once by `finalize_game`, see below), immobility (`{cursor, streaks}`: the immobilized-power check's frame cursor and per-power consecutive-season counts) |
 
 Status lifecycle: a game starts `RUNNING` and ends in one of the terminal states.
 `COMPLETED`/`FAILED`/`BUDGET_STOPPED`/`ABORTED` are written by the state machine or
-`finalize_game` when the run ends for a known reason. `HUNG` is assigned at read time
+`finalize_game` when the run ends for a known reason; the immobilized-power check also writes
+`ABORTED` (frame `GAME_ABORTED`, `stats.endReason = IMMOBILIZED_POWER`). `HUNG` is assigned at read time
 by the API's reconciliation path (`lib/api/step_functions.py`) when a `RUNNING` game has
 no recent activity (threshold `HUNG_AFTER_SECONDS`, default 3600); it is a read-time
 signal, not a state-machine transition.
@@ -65,8 +69,8 @@ endings), `endedAt` (ISO timestamp of the final frame). See `lib/orchestration/g
 | `GAME#<gameId>` | `FRAME#00001` ... `FRAME#NNNNN` | `type`, `phase` (e.g. `1901-SPRING-NEGOTIATION-R2`), `timestamp`, `payload` |
 
 `type` ∈ `MESSAGE`, `NEGOTIATION_READY`, `NEGOTIATION_PASS`, `ORDER_SUBMITTED`, `RESOLUTION`,
-`NARRATION`, `BOARD_STATE`, `DEGRADED_EVENT`, `BUDGET_STOPPED`, `ABORTED`, `ELIMINATION`,
-`GAME_END`.
+`NARRATION`, `BOARD_STATE`, `DEGRADED_EVENT`, `BUDGET_STOPPED`, `ABORTED`, `GAME_ABORTED`,
+`ELIMINATION`, `GAME_END`.
 
 Example payloads:
 

@@ -23,6 +23,8 @@ export interface GameConfig {
     orderRetryLimit: number;
     modelCallTimeoutSeconds: number;
     maxGameTurns: number;
+    // Absent on games created before the immobilized-power abort rule existed.
+    maxImmobilizedSeasons?: number;
   };
   budget: { maxSpendUsd: number };
   promptVersion: string;

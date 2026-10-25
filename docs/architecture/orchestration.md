@@ -28,6 +28,13 @@ StartGame (init board via pydip, write initial BOARD_STATE frame)
       → DiaryPhase: Map over 7 powers (concurrent) → invoke AgentCore Harness (`diary_entry`,
         best-effort) → write DIARY_ENTRY frames. Timeout/malformed → DEGRADED_EVENT, fallback SKIP
         (a missed diary entry never blocks the game).
+      → CheckImmobilized (end of every season, also after the Winter builds diary): an
+        `ImmobilizedCheck` Lambda reads the frames written since its last run. A power with at least
+        one invocation that season, all of them degraded (a salvaged order sheet or a blocked build
+        is not a failure), is *immobilized*; `timing.maxImmobilizedSeasons` (default 1, `0`
+        disables) consecutive immobilized seasons abort the game: status `ABORTED`, a
+        `GAME_ABORTED` frame listing the failure stages and reasons, `stats.endReason =
+        IMMOBILIZED_POWER`, and the execution ends (see ADR 0012).
       → NarrateResolution (see "Narrator agent" below) → write NARRATION frame
       → RetreatsPhase (if any dislodged units): single decision pass per affected power, no
         multi-round negotiation — same retry/degraded handling as OrdersPhase. `RETREAT`/`DISBAND` orders wired via

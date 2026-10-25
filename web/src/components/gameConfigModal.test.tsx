@@ -37,6 +37,7 @@ const CONFIG: GameConfig = {
     orderRetryLimit: 3,
     modelCallTimeoutSeconds: 120,
     maxGameTurns: 8,
+    maxImmobilizedSeasons: 2,
   },
   budget: { maxSpendUsd: 7.5 },
   promptVersion: "v2",
@@ -81,6 +82,7 @@ describe("GameConfigModal (issue #119)", () => {
     expect(dialog).toHaveTextContent("Order retry limit: 3");
     expect(dialog).toHaveTextContent("Model call timeout (s): 120");
     expect(dialog).toHaveTextContent("Max game turns: 8");
+    expect(dialog).toHaveTextContent("Max immobilized seasons: 2");
     // Budget + prompt version
     expect(dialog).toHaveTextContent("$7.5");
     expect(dialog).toHaveTextContent("v2");

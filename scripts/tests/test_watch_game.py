@@ -33,6 +33,19 @@ def test_describe_line_renders_each_frame_type() -> None:
     assert "BUDGET STOPPED ($0.11 of $0.1)" in _describe_line(
         {"type": "BUDGET_STOPPED", "payload": {"totalSpendUsd": 0.11, "maxSpendUsd": 0.1}}
     )
+    assert "GAME ABORTED (IMMOBILIZED_POWER): FRANCE immobilized for 2 season(s)" in (
+        _describe_line(
+            {
+                "type": "GAME_ABORTED",
+                "payload": {
+                    "reason": "IMMOBILIZED_POWER",
+                    "power": "FRANCE",
+                    "season": "1901-FALL",
+                    "consecutiveSeasons": 2,
+                },
+            }
+        )
+    )
 
 
 def test_watch_polls_frames_and_stops_at_terminal_execution_status(
