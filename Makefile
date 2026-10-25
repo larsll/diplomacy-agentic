@@ -127,7 +127,7 @@ lint.cdk:						## Lint the CDK app with eslint
 lint.web:						## Lint the web SPA with eslint
 	cd web && npm run lint
 
-.PHONY: format format.python format-check.python format.cdk
+.PHONY: format format.python format-check.python format.cdk format-check.cdk
 format: format.python format.cdk			## Auto-format Python and CDK code
 
 format.python: venv					## Format Python with ruff
@@ -138,6 +138,9 @@ format-check.python: venv				## Check Python formatting with ruff
 
 format.cdk:						## Format the CDK app with prettier
 	cd cdk && npm run format
+
+format-check.cdk:					## Check CDK formatting with prettier
+	cd cdk && npm run format:check
 
 .PHONY: typecheck typecheck.python typecheck.cdk
 typecheck: typecheck.python typecheck.cdk		## Run static type checkers

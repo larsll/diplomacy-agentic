@@ -60,7 +60,9 @@ describe("agent stack catalog-wide model access", () => {
 
     template.resourceCountIs("AWS::IAM::Role", 1);
     expect(runtimes.length).toBe(8);
-    const roleArns = new Set(runtimes.map((runtime) => JSON.stringify(runtime.Properties?.RoleArn)));
+    const roleArns = new Set(
+      runtimes.map((runtime) => JSON.stringify(runtime.Properties?.RoleArn)),
+    );
     expect(roleArns.size).toBe(1);
     for (const runtime of runtimes) {
       expect(Object.keys(runtime.Properties?.EnvironmentVariables ?? {}).sort()).toEqual([
@@ -74,7 +76,9 @@ describe("agent stack catalog-wide model access", () => {
 
   test("grants invoke access to every catalog model", () => {
     const catalog = JSON.parse(readFileSync(MODEL_CATALOG_PATH, "utf8")) as CatalogEntry[];
-    const resources = JSON.stringify(statementFor(buildStage(), "bedrock:InvokeModelWithResponseStream"));
+    const resources = JSON.stringify(
+      statementFor(buildStage(), "bedrock:InvokeModelWithResponseStream"),
+    );
 
     for (const entry of catalog) {
       const unprefixed = entry.modelId.replace(/^(global|us|eu|apac)\./, "");

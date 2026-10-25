@@ -40,6 +40,8 @@ jobs:
         with:
           node-version: lts/*
       - run: npm install
+      - run: npm run format:check
+      - run: npm run lint
       - run: npm test
       - run: npx cdk synth
 
@@ -57,4 +59,5 @@ jobs:
         with:
           node-version: lts/*
       - run: npm install
+      - run: npm run lint
       - run: npm test

@@ -32,9 +32,11 @@ function stateMachineStates(template: Template): Record<string, StateMachineStat
   if (!definition?.["Fn::Join"]) throw new Error("State machine definition not found");
 
   const [, fragments] = definition["Fn::Join"];
-  return (JSON.parse(
-    fragments.map((fragment) => (typeof fragment === "string" ? fragment : "RESOURCE")).join(""),
-  ) as { States: Record<string, StateMachineState> }).States;
+  return (
+    JSON.parse(
+      fragments.map((fragment) => (typeof fragment === "string" ? fragment : "RESOURCE")).join(""),
+    ) as { States: Record<string, StateMachineState> }
+  ).States;
 }
 
 describe.each(["dev", "demo"] as const)("%s application stage", (namespace) => {
@@ -434,7 +436,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
         if (state.Iterator) collect(state.Iterator.States);
       }
     };
-    collect(stateMachineStates(orchestrationTemplate) as Record<string, TelemetryState>);
+    collect(stateMachineStates(orchestrationTemplate));
 
     const throttlingAttempts = tasks.flatMap(([, state]) =>
       (state.Retry ?? [])
@@ -627,7 +629,11 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
     for (const [capture, adjudicate, write] of [
       ["CaptureMovementResolutionPhase", "AdjudicateOrders", "WriteResolutionFrames"],
       ["CaptureRetreatsResolutionPhase", "AdjudicateRetreats", "WriteRetreatsResolutionFrames"],
-      ["CaptureAdjustmentsResolutionPhase", "AdjudicateAdjustments", "WriteAdjustmentsResolutionFrames"],
+      [
+        "CaptureAdjustmentsResolutionPhase",
+        "AdjudicateAdjustments",
+        "WriteAdjustmentsResolutionFrames",
+      ],
     ]) {
       expect(states[capture]).toMatchObject({
         Parameters: { "phase.$": "$.gameState.phase" },
@@ -684,7 +690,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
               Match.stringLikeRegexp(`.*"power":"${power}".*`),
             ),
             Match.stringLikeRegexp(
-              ".*InitializeTurnState.*\\\"yearEnd\\\":false.*InitializeNarrative.*MarkWelcomeNarrator.*InvokeNarratorTurn.*" +
+              '.*InitializeTurnState.*\\"yearEnd\\":false.*InitializeNarrative.*MarkWelcomeNarrator.*InvokeNarratorTurn.*' +
                 "BedrockThrottlingError.*States.ALL.*WriteNarratorInfraFailure.*",
             ),
             Match.stringLikeRegexp(".*runtimeArn.*"),
@@ -730,9 +736,7 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
               ".*adjudicate_retreats.*retreatResults.*RetreatTurns.*retreatSelection\\.items.*" +
                 "InvokeRetreatTurn.*BedrockThrottlingError.*States.ALL.*WriteRetreatsInfraFailure.*",
             ),
-            Match.stringLikeRegexp(
-              ".*select_retreat_powers.*CheckImmobilizedSeason.*",
-            ),
+            Match.stringLikeRegexp(".*select_retreat_powers.*CheckImmobilizedSeason.*"),
             Match.stringLikeRegexp(
               ".*ContinueAfterImmobilizedCheckSeason.*CheckNeedsAdjustments.*WINTER-ADJUSTMENT.*" +
                 "SelectAdjustmentRuntimes.*CheckSpend.*",
@@ -742,9 +746,9 @@ describe.each(["dev", "demo"] as const)("%s game initialization workflow", (name
                 "InvokeBuildTurn.*BedrockThrottlingError.*",
             ),
             Match.stringLikeRegexp(
-              ".*ContinueAfterSpendCheck.*\\\"Variable\\\":\\\"\\$\\.spendCheck\\.budgetStopped\\\".*" +
-                "\\\"Next\\\":\\\"BudgetStopped\\\".*\\\"Variable\\\":\\\"\\$\\.turnState\\.yearEnd\\\".*" +
-                "\\\"Next\\\":\\\"CheckWinCondition\\\".*\\\"Default\\\":\\\"MarkSeasonNarrator\\\".*",
+              '.*ContinueAfterSpendCheck.*\\"Variable\\":\\"\\$\\.spendCheck\\.budgetStopped\\".*' +
+                '\\"Next\\":\\"BudgetStopped\\".*\\"Variable\\":\\"\\$\\.turnState\\.yearEnd\\".*' +
+                '\\"Next\\":\\"CheckWinCondition\\".*\\"Default\\":\\"MarkSeasonNarrator\\".*',
             ),
             Match.stringLikeRegexp(
               ".*compute_standings.*MarkLastPowerStanding.*MarkTurnLimit.*WriteGameEnd.*",
