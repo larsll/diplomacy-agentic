@@ -3,7 +3,7 @@
 This repo's full build, test, and workflow guidance lives in [AGENTS.md](../AGENTS.md) — read it
 before making any change. The points below are repeated here because they're easy to miss.
 
-- Never modify `.github/workflows/`, repository settings, branch protection, or the `demo` stage
+- Never modify `.github/workflows/`, repository settings, branch protection, or the `prod` namespace
   in `cdk/lib/pipeline-stack.ts` without explicit human approval.
 - `pydip` is the sole authority for Diplomacy order legality and adjudication; never delegate
   either to an LLM.

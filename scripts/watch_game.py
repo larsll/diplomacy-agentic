@@ -124,7 +124,7 @@ def watch(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", default="dev", choices=["dev", "demo"])
+    parser.add_argument("--stage", default="dev")
     parser.add_argument("--region", default="eu-central-1")
     parser.add_argument("--game-id", required=True)
     parser.add_argument("--poll-interval", type=int, default=10)

@@ -33,7 +33,7 @@ _TERMINAL_STATUSES = {"COMPLETED", "FAILED", "ABORTED", "BUDGET_STOPPED", "HUNG"
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", required=True, choices=["dev", "demo"])
+    parser.add_argument("--stage", required=True)
     parser.add_argument("--game-id", help="only backfill this one game")
     parser.add_argument(
         "--force", action="store_true", help="recompute even if stats already exist"

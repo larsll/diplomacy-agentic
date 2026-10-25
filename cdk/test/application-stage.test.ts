@@ -39,7 +39,7 @@ function stateMachineStates(template: Template): Record<string, StateMachineStat
   ).States;
 }
 
-describe.each(["dev", "demo"] as const)("%s application stage", (namespace) => {
+describe.each(["dev", "prod"] as const)("%s application stage", (namespace) => {
   test("contains all six stage-aware stacks", () => {
     const app = new App();
     const stage = new AiDiplomacyStage(app, namespace, {
@@ -57,7 +57,7 @@ describe.each(["dev", "demo"] as const)("%s application stage", (namespace) => {
   });
 });
 
-describe.each(["dev", "demo"] as const)("%s data stack", (namespace) => {
+describe.each(["dev", "prod"] as const)("%s data stack", (namespace) => {
   test("stores games and replay frames in on-demand composite-key tables", () => {
     const app = new App();
     const stage = new AiDiplomacyStage(app, namespace, {
@@ -84,7 +84,7 @@ describe.each(["dev", "demo"] as const)("%s data stack", (namespace) => {
   });
 });
 
-describe.each(["dev", "demo"] as const)("%s game creation infrastructure", (namespace) => {
+describe.each(["dev", "prod"] as const)("%s game creation infrastructure", (namespace) => {
   test("starts games through a stub state machine", () => {
     const app = new App();
     const stage = new AiDiplomacyStage(app, namespace, {
@@ -159,7 +159,7 @@ describe.each(["dev", "demo"] as const)("%s game creation infrastructure", (name
   });
 });
 
-describe.each(["dev", "demo"] as const)("%s web hosting infrastructure", (namespace) => {
+describe.each(["dev", "prod"] as const)("%s web hosting infrastructure", (namespace) => {
   test("serves the SPA from an S3-origin CloudFront distribution", () => {
     const app = new App();
     const stage = new AiDiplomacyStage(app, namespace, {
@@ -222,7 +222,7 @@ describe.each(["dev", "demo"] as const)("%s web hosting infrastructure", (namesp
   });
 });
 
-describe.each(["dev", "demo"] as const)("%s agent infrastructure", (namespace) => {
+describe.each(["dev", "prod"] as const)("%s agent infrastructure", (namespace) => {
   test("scopes adapter model access to the curated catalog", () => {
     const app = new App();
     const stage = new AiDiplomacyStage(app, namespace, {
@@ -362,7 +362,7 @@ describe.each(["dev", "demo"] as const)("%s agent infrastructure", (namespace) =
   });
 });
 
-describe.each(["dev", "demo"] as const)("%s game initialization workflow", (namespace) => {
+describe.each(["dev", "prod"] as const)("%s game initialization workflow", (namespace) => {
   test("retries Lambda-initializing 409s on every Lambda task", () => {
     const app = new App();
     const stage = new AiDiplomacyStage(app, namespace, {

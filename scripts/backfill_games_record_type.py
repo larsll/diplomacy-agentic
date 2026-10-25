@@ -22,7 +22,7 @@ _REGION = "eu-central-1"
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", required=True, choices=["dev", "demo"])
+    parser.add_argument("--stage", required=True)
     parser.add_argument("--dry-run", action="store_true", help="report without writing")
     args = parser.parse_args()
 

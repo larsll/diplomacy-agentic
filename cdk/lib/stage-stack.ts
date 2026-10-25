@@ -10,7 +10,7 @@ export function validateNamespace(namespace: string): void {
   if (!NAMESPACE_PATTERN.test(namespace)) {
     throw new Error(
       `Invalid namespace "${namespace}": must be 1-8 lowercase alphanumeric characters or ` +
-        'hyphens, and must not start or end with a hyphen (e.g. "dev", "demo", "alice").',
+        'hyphens, and must not start or end with a hyphen (e.g. "dev", "prod", "alice").',
     );
   }
 }
@@ -31,7 +31,7 @@ export const REPO_CODE_ASSET_EXCLUDES = [
 export interface StageStackProps extends StackProps {
   readonly namespace: string;
   // Whether stateful resources (S3 bucket, Cognito user pool) survive stack deletion.
-  // Set for persistent deployments (e.g. "demo"); left off for disposable/sandbox ones.
+  // Set for persistent deployments (e.g. "prod"); left off for disposable/sandbox ones.
   readonly retain?: boolean;
 }
 
