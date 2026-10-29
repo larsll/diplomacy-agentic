@@ -18,8 +18,11 @@ game in #107 degraded on every turn and still ran to the end.
   orders, retreats, builds or diary) and every one of them degraded. A power with no invocation
   that season is not judged, and a salvaged order sheet, a blocked build or any valid message,
   order or diary entry counts as a response. Eliminated powers and the narrator are ignored.
-- A season ends after its diary, so an `ImmobilizedCheck` Lambda runs after the Spring/Fall diary
-  and after the Winter builds diary. It reads the frames written since its last run (a frame
+- A season ends after its diary, so an `ImmobilizedCheck` Lambda runs after the Spring/Fall diary.
+  There is no check after the Winter builds diary: that window holds only the builds diary for
+  powers with nothing to build, so one flaky call would abort a healthy game (#137). The Winter
+  frames roll into the next Spring window, because the cursor only advances when the check runs. It
+  reads the frames written since its last run (a frame
   sequence cursor, because frame `phase` labels are not consistent within a season) and keeps
   per-power streaks on the game's META item.
 - `timing.maxImmobilizedSeasons` consecutive immobilized seasons abort the game. The default is 1,
@@ -37,4 +40,4 @@ game in #107 degraded on every turn and still ran to the end.
   `maxImmobilizedSeasons` trades budget for tolerance.
 - The check depends on the failure-handling reason codes being accurate. Misclassified infrastructure
   failures (see #127 and #128) would otherwise abort healthy games.
-- Each game gains two Lambda invocations per year and one extra Choice per season.
+- Each game gains two Lambda invocations per year and one extra Choice per checked season.

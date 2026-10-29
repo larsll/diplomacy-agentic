@@ -28,7 +28,8 @@ StartGame (init board via pydip, write initial BOARD_STATE frame)
       → DiaryPhase: Map over 7 powers (concurrent) → invoke AgentCore Harness (`diary_entry`,
         best-effort) → write DIARY_ENTRY frames. Timeout/malformed → DEGRADED_EVENT, fallback SKIP
         (a missed diary entry never blocks the game).
-      → CheckImmobilized (end of every season, also after the Winter builds diary): an
+      → CheckImmobilized (end of every Spring/Fall season; not after the Winter builds diary, whose
+        frames roll into the next Spring check): an
         `ImmobilizedCheck` Lambda reads the frames written since its last run. A power with at least
         one invocation that season, all of them degraded (a salvaged order sheet or a blocked build
         is not a failure), is *immobilized*; `timing.maxImmobilizedSeasons` (default 1, `0`

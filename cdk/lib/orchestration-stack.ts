@@ -1120,8 +1120,9 @@ export class OrchestrationStack extends StageStack {
       .when(sfn.Condition.stringMatches("$.gameState.phase", "*-RETREAT"), selectRetreatRuntimes)
       .otherwise(diaryPhase);
     // A season ends once its diary is written: abort here if a power was immobilized for the
-    // configured number of consecutive seasons (Spring and Fall after DiaryPhase, Winter after
-    // BuildsDiaryPhase), otherwise carry on.
+    // configured number of consecutive seasons, otherwise carry on. Only Spring and Fall (after
+    // DiaryPhase) are checked: the Winter window holds just the builds diary, so one flaky call
+    // would abort a healthy game. Its frames roll into the next Spring window instead.
     const gameAborted = new sfn.Succeed(this, "GameAborted");
     const checkImmobilizedAfter = (id: string, next: sfn.IChainable): sfnTasks.LambdaInvoke => {
       const check = new sfnTasks.LambdaInvoke(this, `CheckImmobilized${id}`, {
@@ -1151,7 +1152,7 @@ export class OrchestrationStack extends StageStack {
       .next(writeAdjustmentsResolutionFrames)
       .next(buildsDiaryPhase)
       .next(markYearEnd)
-      .next(checkImmobilizedAfter("Winter", checkSpend));
+      .next(checkSpend);
     markSeasonNarrator.next(invokeNarratorTurn);
 
     // The narrator no longer fires after movement. It now fires once per season, right before
