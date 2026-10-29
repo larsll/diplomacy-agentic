@@ -1,7 +1,8 @@
 """Abort a game when a power produced no valid response for consecutive seasons.
 
-Run at the end of every season (after the diary), the check reads the frames written since the
-previous check. A power is *immobilized* in that season when it had at least one agent invocation
+Run at the end of every Spring and Fall season (after the diary), the check reads the frames
+written since the previous check, so the Winter builds and diary frames fall into the following
+Spring window. A power is *immobilized* in that season when it had at least one agent invocation
 (negotiation, orders, retreats, builds or diary) and every one of them degraded. Invocations that
 ran no model (a blocked build) and salvaged order sheets count as responses, not failures.
 

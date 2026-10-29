@@ -392,7 +392,7 @@ describe.each(["dev", "prod"] as const)("%s game initialization workflow", (name
     collect(stateMachineStates(orchestrationTemplate) as Record<string, AnyState>);
 
     expect(tasks.map(([name]) => name)).toContain("InitializeBoard");
-    expect(tasks.length).toBe(31);
+    expect(tasks.length).toBe(30);
     for (const [name, state] of tasks) {
       const retriers = (state.Retry ?? []).filter((retry) =>
         retry.ErrorEquals.includes("Lambda.CodeArtifactUserPendingException"),
@@ -655,7 +655,8 @@ describe.each(["dev", "prod"] as const)("%s game initialization workflow", (name
     expect(states.AdjudicateAdjustments).toMatchObject({ Next: "SelectActivePowers" });
     expect(states.UpdateActiveRuntimes).toMatchObject({ Next: "WriteAdjustmentsResolutionFrames" });
     expect(states.WriteAdjustmentsResolutionFrames).toMatchObject({ Next: "BuildsDiaryPhase" });
-    // Spring/Fall end after DiaryPhase and Winter after MarkYearEnd; an abort ends the execution.
+    // Only Spring/Fall are checked, after DiaryPhase; Winter goes straight to CheckSpend because its
+    // window holds only the builds diary. An abort ends the execution.
     expect(states.CheckImmobilizedSeason).toMatchObject({
       Next: "ContinueAfterImmobilizedCheckSeason",
       Catch: [{ ErrorEquals: ["States.ALL"], Next: "CheckNeedsAdjustments" }],
@@ -666,13 +667,9 @@ describe.each(["dev", "prod"] as const)("%s game initialization workflow", (name
       ],
       Default: "CheckNeedsAdjustments",
     });
-    expect(states.MarkYearEnd).toMatchObject({ Next: "CheckImmobilizedWinter" });
-    expect(states.ContinueAfterImmobilizedCheckWinter).toMatchObject({
-      Choices: [
-        { Variable: "$.immobilityCheck.aborted", BooleanEquals: true, Next: "GameAborted" },
-      ],
-      Default: "CheckSpend",
-    });
+    expect(states.MarkYearEnd).toMatchObject({ Next: "CheckSpend" });
+    expect(states.CheckImmobilizedWinter).toBeUndefined();
+    expect(states.ContinueAfterImmobilizedCheckWinter).toBeUndefined();
     expect(states.GameAborted).toMatchObject({ Type: "Succeed" });
     expect(JSON.stringify(states.WriteEliminationFrame)).toContain("$.resolutionPhase.phase");
     // Eliminated powers leave $.runtimes, so the negotiation gate must tolerate absent slots.
