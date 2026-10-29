@@ -87,8 +87,8 @@ def test_create_game_persists_resolved_config_then_starts_execution(monkeypatch:
     assert response_body["status"] == "RUNNING"
     assert response_body["costEstimateUsd"]["minimum"] > 0
     assert response_body["costEstimateUsd"]["maximum"] > response_body["costEstimateUsd"]["minimum"]
-    # The default $5 budget lies within the estimated range, so no warning is expected.
-    assert "warning" not in response_body
+    # The measured estimate for the default six-turn roster exceeds the default $5 budget.
+    assert response_body["warning"] == "The configured budget is below the estimated game cost."
 
 
 def _creator_event(body: object) -> dict[str, Any]:

@@ -16,6 +16,7 @@ from botocore.exceptions import ClientError
 
 from api.authz import CREATOR, require_role
 from api.cors import cors_headers
+from api.cost_estimate import estimate_cost
 from config.catalog import (
     enabled_external_providers,
     find_entry,
@@ -25,12 +26,6 @@ from config.catalog import (
 from config.game_config import InvalidGameConfigError, merge_game_config
 
 logger = logging.getLogger(__name__)
-
-# A game turn is one game year: a spring and a fall movement phase, plus one adjustment phase.
-_MOVEMENT_PHASES_PER_TURN = 2
-_ADJUSTMENT_PHASES_PER_TURN = 1
-# Share of order calls expected to need each allowed correction retry.
-_RETRY_SHARE_PER_ALLOWED_RETRY = 0.25
 
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -48,7 +43,7 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         return _response(event, 400, {"message": str(error)})
 
     catalog = load_catalog()
-    cost_estimate = _estimate_cost(resolved_config, catalog)
+    cost_estimate = estimate_cost(resolved_config, catalog=catalog)
     unmetered_powers = _unmetered_powers(resolved_config, catalog)
     game_id = str(uuid4())
     created_by = event["requestContext"]["authorizer"]["claims"]["sub"]
@@ -152,28 +147,6 @@ def _to_dynamodb_value(value: Any) -> Any:
     if isinstance(value, list):
         return [_to_dynamodb_value(item) for item in value]
     return value
-
-
-def _estimate_cost(config: Mapping[str, Any], catalog: list[dict[str, Any]]) -> dict[str, float]:
-    timing = config["timing"]
-    movement_phases = timing["maxGameTurns"] * _MOVEMENT_PHASES_PER_TURN
-    adjustment_phases = timing["maxGameTurns"] * _ADJUSTMENT_PHASES_PER_TURN
-    order_attempts = 1 + timing["orderRetryLimit"] * _RETRY_SHARE_PER_ALLOWED_RETRY
-    negotiation_calls_per_power = (
-        timing["maxNegotiationRounds"] * timing["maxMessagesPerAgentPerRound"] * movement_phases
-    )
-    estimated_cost = 0.0
-    for selection in config["powers"].values():
-        entry = find_entry(catalog, selection["provider"], selection["modelId"])
-        if is_subscription_billed(entry):
-            continue
-        input_price, output_price = entry["inputPricePer1k"], entry["outputPricePer1k"]
-        negotiation_cost = negotiation_calls_per_power * (input_price * 0.5 + output_price * 0.25)
-        call_cost = (input_price + output_price * 0.25) * order_attempts
-        order_cost = movement_phases * call_cost
-        adjustment_cost = adjustment_phases * call_cost
-        estimated_cost += negotiation_cost + order_cost + adjustment_cost
-    return {"minimum": round(estimated_cost * 0.75, 2), "maximum": round(estimated_cost * 1.25, 2)}
 
 
 def _unmetered_powers(config: Mapping[str, Any], catalog: list[dict[str, Any]]) -> list[str]:
