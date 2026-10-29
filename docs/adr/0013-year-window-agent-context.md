@@ -1,0 +1,39 @@
+# 13. Agent context is a window of the last five game years plus the power's diary
+
+**Status:** Accepted (2026-10-29).
+
+## Context
+
+Each power's Strands session keeps the whole game transcript, including a full game-state JSON in
+most turn prompts. A 200k-context model (Haiku 4.5) overflowed after about eight years. The
+Strands `SummarizingConversationManager` then asked the model to summarize a history full of tool
+calls; the reply could contain a `toolUse` block, Strands stored it as a user message, Bedrock
+rejected every later call with `User messages cannot contain tool uses`, and the poisoned summary
+was persisted in the AgentCore session (#138).
+
+## Decision
+
+- Replace summarization with `YearWindowConversationManager`
+  (`runtime/diplomacy_turn_agent/year_window.py`). It makes no model call.
+- Keep the last five game years. The year of a message comes from the phase in its turn prompt
+  (`1905-FALL-MOVEMENT`); messages without one belong to the preceding prompt's year. History is
+  cut only at a year's first prompt, so tool calls and results stay paired.
+- When years are dropped, the power's own `diary_entry` summaries and plans from them are kept in
+  a short digest at the head of the history. Nothing else from dropped years is kept.
+- A context overflow always drops at least the oldest year, even inside the window, and raises
+  only when the history spans a single year.
+- The manager state (trim offset and diary entries) is stored in the AgentCore session. Sessions
+  written by the former summarizing manager restore with their trim offset only.
+
+## Consequences
+
+- The overflow failure and its poisoned-session loop cannot recur, and no model call is spent on
+  compaction.
+- The history changes once a year, when the oldest year leaves the window. That rewrites the
+  provider's prompt cache for the power once a year, instead of on every turn.
+- A power forgets older press, orders and board states. It keeps its own diary and gets the
+  current board state in each phase.
+- Five years must fit the smallest model context. At about 25k tokens per year, Haiku 4.5 uses
+  roughly 60% of its window; a game with more negotiation rounds or a smaller-context model may
+  still overflow, which the overflow path then handles one year at a time.
+- The digest grows by one entry per diary turn and is never pruned.

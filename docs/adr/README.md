@@ -19,3 +19,4 @@ documentation lives in [../architecture/](../architecture/) instead.
 | [0010](0010-end-of-game-scoring-and-move-classification.md) | End-of-game scoring is a deterministic engine scorecard; per-move records separate intent, outcome, and source | Accepted (design, pre-implementation) |
 | [0011](0011-catalog-wide-runtime-model-access.md) | Runtimes share one role granting every catalog model; models are selected per game | Accepted |
 | [0012](0012-abort-game-on-immobilized-power.md) | A game aborts when a power is immobilized for a season | Accepted |
+| [0013](0013-year-window-agent-context.md) | Agent context is a window of the last five game years plus the power's diary | Accepted |

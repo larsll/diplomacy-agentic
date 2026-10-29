@@ -14,19 +14,17 @@ import openai
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 from bedrock_agentcore.runtime.context import RequestContext
 from botocore.exceptions import ClientError
-from call_counter import ModelCallCounter, count_model_calls, exclude_model_calls, observe_model
+from call_counter import ModelCallCounter, count_model_calls, observe_model
 from memory.session import get_memory_session_manager
 from model import api_format, inject_rules, load_model, system_prompt_content
 from protocol import RuntimeRequest, parse_request, response_json
 from strands import Agent, tool
-from strands.agent.conversation_manager.summarizing_conversation_manager import (
-    SummarizingConversationManager,
-)
 from strands.types.exceptions import (
     ConcurrencyException,
     MaxTokensReachedException,
     ModelThrottledException,
 )
+from year_window import YearWindowConversationManager
 
 from engine.map_render import render_static_map
 
@@ -185,15 +183,8 @@ def _inline_function_calls(messages: list[dict[str, Any]]) -> list[dict[str, Any
     ]
 
 
-class _TurnConversationManager(SummarizingConversationManager):
-    def reduce_context(self, agent: Agent, e: Exception | None = None, **kwargs: Any) -> None:
-        # Automatic summaries use the same model but are not retries of the turn request.
-        with exclude_model_calls():
-            super().reduce_context(agent, e, **kwargs)
-
-
-def _make_conversation_manager() -> SummarizingConversationManager:
-    return _TurnConversationManager(preserve_recent_messages=10)
+def _make_conversation_manager() -> YearWindowConversationManager:
+    return YearWindowConversationManager()
 
 
 def agent_factory() -> Any:
