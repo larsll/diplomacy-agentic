@@ -55,6 +55,7 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 game_id=game_id,
                 power=power,
                 model_id=event.get("modelId"),
+                provider=event.get("provider"),
                 messages=messages,
                 timeout_s=timeout_s,
                 model_invocations=model_invocations,
@@ -140,6 +141,7 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 game_id=game_id,
                 power=power,
                 model_id=event.get("modelId"),
+                provider=event.get("provider"),
                 timeout_s=timeout_s,
                 tool_calls=tool_calls,
                 tool_results=_uniform_success_results(
@@ -171,6 +173,7 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 game_state,
                 harness_arn=event["harnessArn"],
                 model_id=event.get("modelId"),
+                provider=event.get("provider"),
                 timeout_s=timeout_s,
                 tool_calls=tool_calls,
                 submit_orders_tool_id=submit_orders_call["id"],

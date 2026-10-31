@@ -3,6 +3,7 @@ import { App, Tags } from "aws-cdk-lib";
 import { AwsSolutionsChecks } from "cdk-nag";
 
 import { AiDiplomacyStage } from "../lib/application-stage";
+import { parseExternalProvidersContext } from "../lib/external-providers";
 
 const app = new App();
 const env = {
@@ -25,8 +26,15 @@ const retain = app.node.tryGetContext("retain") === "true";
 // The SPA is served from `diplomacy-\u003cnamespace\u003e.\u003cwebDomainName\u003e` via a CloudFront alias
 // and Route 53 A/AAAA records; `HostedZone.fromLookup` resolves (and verifies) the zone.
 const webDomainName = app.node.tryGetContext("webDomainName") as string | undefined;
+// Optional: opt-in external model providers whose API keys already live in Secrets Manager, e.g.
+//   -c externalProviders='{"ollama-cloud":{"secretArn":"arn:aws:secretsmanager:<region>:<account>:secret:<name>-<suffix>"}}'
+// Each binding takes only `secretArn` (complete ARN) and optional `kmsKeyArn`; key values are never
+// accepted here and are fetched by the runtime role from Secrets Manager at invocation time.
+const externalProviders = parseExternalProvidersContext(
+  app.node.tryGetContext("externalProviders"),
+);
 
-new AiDiplomacyStage(app, namespace, { env, namespace, retain, webDomainName });
+new AiDiplomacyStage(app, namespace, { env, namespace, retain, webDomainName, externalProviders });
 
 // Lets IAM policies scope access by aws:ResourceTag for resources whose CDK-generated
 // name doesn't include the stack name (e.g. Step Functions state machines).

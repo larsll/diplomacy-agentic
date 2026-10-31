@@ -18,6 +18,9 @@ export interface ApiStackProps extends StageStackProps {
   readonly framesTable: dynamodb.ITable;
   readonly gamesTable: dynamodb.ITable;
   readonly gameStateMachine: sfn.IStateMachine;
+  // Provider names only (never ARNs or secrets); the API reports/validates them for /config and
+  // POST /games.
+  readonly enabledExternalProviders?: readonly string[];
   readonly webOriginUrl: string;
 }
 
@@ -46,6 +49,7 @@ export class ApiStack extends StageStack {
       exclude: REPO_CODE_ASSET_EXCLUDES,
     });
     const allowedOrigins = [props.webOriginUrl, "http://localhost:5173"];
+    const enabledExternalProviders = [...(props.enabledExternalProviders ?? [])].sort().join(",");
     const pythonFunction = (
       name: string,
       handler: string,
@@ -79,6 +83,7 @@ export class ApiStack extends StageStack {
     );
     createGame.addEnvironment("GAMES_TABLE_NAME", props.gamesTable.tableName);
     createGame.addEnvironment("STATE_MACHINE_ARN", props.gameStateMachine.stateMachineArn);
+    createGame.addEnvironment("ENABLED_EXTERNAL_PROVIDERS", enabledExternalProviders);
     props.defaultGameConfigParameter.grantRead(createGame);
     props.gamesTable.grantWriteData(createGame);
     props.gameStateMachine.grantStartExecution(createGame);
@@ -89,6 +94,7 @@ export class ApiStack extends StageStack {
       props.defaultGameConfigParameter.parameterName,
     );
     props.defaultGameConfigParameter.grantRead(getConfig);
+    getConfig.addEnvironment("ENABLED_EXTERNAL_PROVIDERS", enabledExternalProviders);
 
     const listGames = pythonFunction("ListGames", "api.list_games.lambda_handler");
     listGames.addEnvironment("GAMES_TABLE_NAME", props.gamesTable.tableName);

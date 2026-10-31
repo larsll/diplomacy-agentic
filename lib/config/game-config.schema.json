@@ -20,5 +20,5 @@
     "budget": {"type": "object", "additionalProperties": false, "required": ["maxSpendUsd"], "properties": {"maxSpendUsd": {"type": "number", "exclusiveMinimum": 0}}},
     "promptVersion": {"type": "string", "minLength": 1}
   },
-  "$defs": {"power": {"type": "object", "additionalProperties": false, "required": ["provider", "modelId", "promptOverride"], "properties": {"provider": {"enum": ["bedrock-runtime", "bedrock-mantle"]}, "modelId": {"type": "string", "minLength": 1}, "promptOverride": {"type": ["string", "null"]}}}}
+  "$defs": {"power": {"type": "object", "additionalProperties": false, "required": ["provider", "modelId", "promptOverride"], "properties": {"provider": {"enum": ["bedrock-runtime", "bedrock-mantle", "ollama-cloud", "huggingface"]}, "modelId": {"type": "string", "minLength": 1}, "promptOverride": {"type": ["string", "null"]}}}}
 }

@@ -73,6 +73,56 @@ All `aws` calls in these scripts and in manual inspection should pass `--no-cli-
 does not exist) — deploys are manual, human-triggered `make deploy`/`make deploy.web` runs against
 a chosen `namespace`. See [deferred-work.md](deferred-work.md).
 
+## External model providers
+
+`ollama-cloud` and `huggingface` are optional and **off by default**. When a power uses one,
+prompts, game state, and private press are sent to that provider outside AWS, so enabling it is an
+explicit operator decision per deployment. Subscription-billed models are not limited by the game's
+USD budget; do not catalog one until a token/quota allowance exists (tracked as follow-up work).
+
+**Provision the key** (never put it in the repo, CDK context, environment variables, or chat):
+
+```bash
+aws secretsmanager create-secret --no-cli-pager --name ai-diplomacy/<stage>/ollama-cloud \
+  --secret-string '{"apiKey":"<paste key>"}'   # or --secret-string file://… from a secure prompt
+```
+
+Use a dedicated key with the provider's spending limit set where it offers one. Optionally encrypt
+the secret with a customer-managed KMS key.
+
+**Enable the provider** by importing the secret by ARN (a reference only) in CDK context, then
+deploy:
+
+```bash
+cd cdk && npx cdk deploy -c namespace=<you> \
+  -c externalProviders='{"ollama-cloud":{"secretArn":"arn:aws:secretsmanager:<region>:<account>:secret:<name>-<suffix>"}}'
+```
+
+A binding may add `"kmsKeyArn"`. Any other property (such as an `apiKey`) is rejected at synth.
+Only the Runtime role receives `secretsmanager:GetSecretValue` (and `kms:Decrypt` through Secrets
+Manager) on that exact secret; the API and developer roles do not.
+
+**Rotate or revoke:** `aws secretsmanager put-secret-value --no-cli-pager --secret-id … --secret-string …`.
+Runtimes pick the new value within five minutes (immediately after a provider 401/403) without
+restarting sessions or losing conversations. Revoking the key at the provider, or deleting the
+secret, degrades affected turns as `PROVIDER_AUTH_FAILED` / `PROVIDER_NOT_CONFIGURED`. To audit
+access, search CloudTrail for `GetSecretValue` on the secret.
+
+**Roll back:** redeploy without the `externalProviders` context. The provider is disabled
+(new games using it are rejected; the SPA greys it out) and the Runtime role loses access to the
+secret. Delete the secret and revoke the provider key separately.
+
+**Add a catalog entry** only after it passes live conformance:
+
+```bash
+PYTHONPATH=lib python -m scripts.check_model_catalog --stage <you> --models ollama-cloud/<modelId>
+```
+
+The check makes two real forced-tool-use calls and verifies usage is reported for the exact
+`(provider, modelId)`. Record the result in the PR that adds the entry. Hugging Face IDs must be
+pinned (`org/model:backend`); prefer `apiFormat: "responses"` and justify any `chat_completions`
+entry with `responsesIncompatibility` and `conformanceEvidence`.
+
 ## Linting, formatting, type-checking
 
 **Python** (`engine/`, `lib/agents/`, `lib/api/`, `lib/config/`, `lib/orchestration/`, `scripts/`):

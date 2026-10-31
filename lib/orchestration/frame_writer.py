@@ -47,6 +47,8 @@ def _with_infra_failure_usage(
     }
     if infra_failure.get("modelId"):
         usage["modelId"] = infra_failure["modelId"]
+    if infra_failure.get("provider"):
+        usage["provider"] = infra_failure["provider"]
     return {**frame, "payload": {**payload, "tokenUsage": usage}}
 
 

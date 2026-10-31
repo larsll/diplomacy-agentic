@@ -1,0 +1,6 @@
+{
+  "bedrock-runtime": {"label": "Amazon Bedrock", "external": false},
+  "bedrock-mantle": {"label": "Amazon Bedrock Mantle", "external": false},
+  "ollama-cloud": {"label": "Ollama Cloud", "external": true, "baseUrl": "https://ollama.com/v1"},
+  "huggingface": {"label": "Hugging Face", "external": true, "baseUrl": "https://router.huggingface.co/v1"}
+}

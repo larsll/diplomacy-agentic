@@ -4,7 +4,7 @@ import SegmentedControl from "@cloudscape-design/components/segmented-control";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import Table from "@cloudscape-design/components/table";
 
-import type { Frame } from "../api";
+import type { Frame, ModelCatalogEntry, ModelRef } from "../api";
 import {
   retryRate,
   summarizeRetryStatistics,
@@ -21,16 +21,20 @@ function formatRate(group: RetryGroup): string {
 /**
  * Model call retries per logical agent request, derived from the token telemetry on outcome
  * frames. Retries are operational telemetry, separate from rules-compliance (degraded) counts.
+ * Model groups are keyed by provider and model id; `modelCatalog` lets legacy provider-less usage
+ * join its group when the model id is unambiguous.
  */
 export default function RetryStatisticsPanel({
   frames,
-  modelName = (modelId) => modelId,
+  modelCatalog = [],
+  modelName = (ref) => ref.modelId,
 }: {
   frames: Frame[];
-  modelName?: (modelId: string) => string;
+  modelCatalog?: ModelCatalogEntry[];
+  modelName?: (ref: ModelRef) => string;
 }) {
   const [grouping, setGrouping] = useState<"model" | "power">("model");
-  const statistics = summarizeRetryStatistics(frames);
+  const statistics = summarizeRetryStatistics(frames, modelCatalog);
   const items = grouping === "model" ? statistics.byModel : statistics.byPower;
   const measured = statistics.total.requests > 0;
 
@@ -62,10 +66,10 @@ export default function RetryStatisticsPanel({
             cell: (item) =>
               grouping === "power" ? (
                 <PowerBadge power={item.key} />
-              ) : item.key === UNKNOWN_MODEL ? (
+              ) : item.modelId === UNKNOWN_MODEL ? (
                 "Unknown model"
               ) : (
-                modelName(item.key)
+                modelName({ provider: item.provider, modelId: item.modelId ?? item.key })
               ),
           },
           { id: "requests", header: "Requests", cell: (item) => item.requests },

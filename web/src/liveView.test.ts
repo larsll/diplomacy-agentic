@@ -4,6 +4,8 @@ import {
   aggregateTokenUsage,
   buildSeasonSteps,
   calculateTokenUsageCost,
+  formatCostUsd,
+  tokenUsageCostForModel,
   groupByPhase,
   latestBoard,
   latestNarration,
@@ -222,6 +224,48 @@ describe("calculateTokenUsageCost", () => {
         { inputPricePer1k: 0.00105, outputPricePer1k: 0.0042 },
       ),
     ).toBeCloseTo(0.00315);
+  });
+});
+
+describe("tokenUsageCostForModel", () => {
+  const usage = {
+    modelCallCount: 1,
+    inputTokens: 1_000,
+    outputTokens: 1_000,
+    cacheReadInputTokens: 0,
+    cacheWriteInputTokens: 0,
+  };
+  const catalog = [
+    { provider: "huggingface", modelId: "shared", displayName: "HF", inputPricePer1k: 1, outputPricePer1k: 2 },
+    { provider: "ollama-cloud", modelId: "shared", displayName: "OC", billing: "subscription" as const },
+    { provider: "bedrock-runtime", modelId: "solo", displayName: "Solo", inputPricePer1k: 3, outputPricePer1k: 4 },
+  ];
+
+  it("prices colliding modelIds by their own provider", () => {
+    expect(
+      tokenUsageCostForModel(catalog, { provider: "huggingface", modelId: "shared" }, usage),
+    ).toEqual({ costUsd: 3, subscription: false });
+  });
+
+  it("returns an unknown cost for subscription billing, never zero", () => {
+    expect(
+      tokenUsageCostForModel(catalog, { provider: "ollama-cloud", modelId: "shared" }, usage),
+    ).toEqual({ costUsd: null, subscription: true });
+  });
+
+  it("prices a legacy modelId-only reference only when unambiguous", () => {
+    expect(tokenUsageCostForModel(catalog, { modelId: "solo" }, usage).costUsd).toBe(7);
+    expect(tokenUsageCostForModel(catalog, { modelId: "shared" }, usage).costUsd).toBeNull();
+    expect(tokenUsageCostForModel(catalog, undefined, usage).costUsd).toBeNull();
+  });
+});
+
+describe("formatCostUsd", () => {
+  it("renders unknown costs as n/a and known costs in USD", () => {
+    expect(formatCostUsd(null)).toBe("n/a");
+    expect(formatCostUsd(undefined)).toBe("n/a");
+    expect(formatCostUsd(0)).toBe("$0.0000");
+    expect(formatCostUsd(1.5)).toBe("$1.5000");
   });
 });
 

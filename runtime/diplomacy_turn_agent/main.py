@@ -15,8 +15,15 @@ from bedrock_agentcore.runtime import BedrockAgentCoreApp
 from bedrock_agentcore.runtime.context import RequestContext
 from botocore.exceptions import ClientError
 from call_counter import ModelCallCounter, count_model_calls, observe_model
+from credentials import ProviderAuthenticationError, ProviderConfigurationError, credentials
 from memory.session import get_memory_session_manager
-from model import api_format, inject_rules, load_model, system_prompt_content
+from model import (
+    api_format,
+    inject_rules,
+    load_model,
+    resolve_model_identity,
+    system_prompt_content,
+)
 from protocol import RuntimeRequest, parse_request, response_json
 from strands import Agent, tool
 from strands.types.exceptions import (
@@ -26,6 +33,7 @@ from strands.types.exceptions import (
 )
 from year_window import YearWindowConversationManager
 
+from config.catalog import is_external_provider
 from engine.map_render import render_static_map
 
 app = BedrockAgentCoreApp()
@@ -188,26 +196,32 @@ def _make_conversation_manager() -> YearWindowConversationManager:
 
 
 def agent_factory() -> Any:
-    cache: dict[str, tuple[str, Agent]] = {}
+    cache: dict[str, tuple[tuple[str, str], Agent]] = {}
 
-    def get_or_create_agent(session_id: str, actor_id: str, model_id: str) -> Agent:
+    def get_or_create_agent(
+        session_id: str, actor_id: str, model_id: str, provider: str | None = None
+    ) -> Agent:
         key = f"{session_id}/{actor_id}"
+        identity = resolve_model_identity(model_id, provider)
         if key not in cache:
             agent = Agent(
-                model=observe_model(load_model(model_id)),
+                model=observe_model(load_model(model_id, identity[0])),
                 session_manager=get_memory_session_manager(session_id, actor_id),
                 conversation_manager=_make_conversation_manager(),
                 system_prompt=system_prompt_content(
-                    _system_prompt(inject_rules=inject_rules(model_id)), model_id
+                    _system_prompt(inject_rules=inject_rules(model_id, identity[0])),
+                    model_id,
+                    identity[0],
                 ),
                 tools=_inline_tools(),
                 checkpointing=True,
             )
-            cache[key] = (model_id, agent)
-        bound_model_id, agent = cache[key]
-        if bound_model_id != model_id:
+            cache[key] = (identity, agent)
+        bound_identity, agent = cache[key]
+        if bound_identity != identity:
             raise ValueError(
-                f"session {key} is bound to model {bound_model_id!r}, not {model_id!r}"
+                f"session {key} is bound to model {bound_identity[0]}/{bound_identity[1]}, "
+                f"not {identity[0]}/{identity[1]}"
             )
         return agent
 
@@ -230,7 +244,9 @@ def _tool_result_message(prompt: object) -> dict[str, Any] | None:
     return message if is_tool_result else None
 
 
-def _usage_from_event(event: object, started_at: float, model_id: str) -> dict[str, Any] | None:
+def _usage_from_event(
+    event: object, started_at: float, model_id: str, provider: str | None = None
+) -> dict[str, Any] | None:
     if not isinstance(event, dict):
         return None
     metadata = event.get("metadata")
@@ -247,7 +263,7 @@ def _usage_from_event(event: object, started_at: float, model_id: str) -> dict[s
     }
     if not all(isinstance(value, int) and value >= 0 for value in fields.values()):
         return None
-    if api_format(model_id) == "converse_stream":
+    if api_format(model_id, provider) == "converse_stream":
         # Converse excludes cached tokens from inputTokens; callers expect them as a subset.
         fields["inputTokens"] += fields["cacheReadInputTokens"] + fields["cacheWriteInputTokens"]
     metrics = metadata.get("metrics", {})
@@ -259,6 +275,8 @@ def _usage_from_event(event: object, started_at: float, model_id: str) -> dict[s
     )
     fields["invocationId"] = str(uuid.uuid4())
     fields["modelId"] = model_id
+    if provider is not None:
+        fields["provider"] = provider
     return fields
 
 
@@ -266,7 +284,18 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
     text_output: list[str] = []
     model_invocations: list[dict[str, Any]] = []
     model_id = request.model_id or os.environ["DIPLOMACY_MODEL_ID"]
-    agent = get_or_create_agent(session_id, request.actor_id, model_id)
+    # A deployment-pinned model (narrator) may name its provider in the environment.
+    requested_provider = request.provider or (
+        None if request.model_id else os.environ.get("DIPLOMACY_MODEL_PROVIDER")
+    )
+    provider, _ = resolve_model_identity(model_id, requested_provider)
+    if is_external_provider(provider):
+        try:
+            # Fail before touching the conversation when the credential is unusable.
+            await asyncio.to_thread(credentials().api_key, provider)
+        except ProviderConfigurationError as error:
+            return _provider_failure_response("provider_not_configured", request, error)
+    agent = get_or_create_agent(session_id, request.actor_id, model_id, provider)
     prompt: str | list[dict[str, Any]] | None = request.prompt
     tool_result = _tool_result_message(prompt)
     awaiting_tool_result = agent.messages and _has_inline_function_call([agent.messages[-1]])
@@ -322,7 +351,7 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
                     event = item.get("event") if isinstance(item, dict) else None
                     if not isinstance(event, dict):
                         continue
-                    usage = _usage_from_event(event, started_at, model_id)
+                    usage = _usage_from_event(event, started_at, model_id, provider)
                     if usage is not None:
                         model_invocations.append(usage)
                     delta = event.get("contentBlockDelta")
@@ -360,11 +389,21 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
             stop_reason="agent_busy",
             failed_model_calls=0,
         )
+    except ProviderConfigurationError as error:
+        return _provider_failure_response(
+            "provider_not_configured", request, error, model_invocations, calls
+        )
+    except ProviderAuthenticationError as error:
+        return _provider_failure_response(
+            "provider_auth_failed", request, error, model_invocations, calls
+        )
     except Exception as error:
         if not _is_model_unavailable(error):
             raise
         logging.getLogger(__name__).warning(
-            "Model unavailable: logicalTurnId=%s error=%r", request.logical_turn_id, error
+            "Model unavailable: logicalTurnId=%s error=%s",
+            request.logical_turn_id,
+            credentials().redact(repr(error)),
         )
         return _model_unavailable_response(model_invocations, calls)
     finally:
@@ -382,6 +421,30 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
         text_output="".join(text_output),
         model_invocations=model_invocations,
         failed_model_calls=calls.failed(len(model_invocations)),
+    )
+
+
+def _provider_failure_response(
+    stop_reason: str,
+    request: RuntimeRequest,
+    error: Exception,
+    model_invocations: list[dict[str, Any]] | None = None,
+    calls: ModelCallCounter | None = None,
+) -> str:
+    invocations = model_invocations or []
+    # The exception text is fixed (never provider output), but redact defensively.
+    logging.getLogger(__name__).error(
+        "Provider failure: logicalTurnId=%s reason=%s detail=%s",
+        request.logical_turn_id,
+        stop_reason,
+        credentials().redact(str(error)),
+    )
+    return response_json(
+        tool_calls=[],
+        text_output="",
+        model_invocations=invocations,
+        stop_reason=stop_reason,
+        failed_model_calls=calls.failed(len(invocations)) if calls is not None else 0,
     )
 
 

@@ -99,6 +99,13 @@ independently jest/synth/smoke-tested.
   `UNEXPECTED_ERROR` it is infrastructure-side and not in the Scoreboard's compliance counts. The
   Runtime enforces the per-call deadline with a hard cancel, so an abandoned call releases the
   Agent shortly after the deadline even when the provider stream is silent.
+- **External provider credential failures** (`ollama-cloud`, `huggingface`): the Runtime returns
+  `stopReason: "provider_not_configured"` (secret missing, empty, malformed, or unreadable) or
+  `"provider_auth_failed"` (the provider rejected the key after one refresh). The bridge raises
+  `ProviderConfigurationError` / `ProviderAuthenticationError` and the safety net writes a
+  `DEGRADED_EVENT` with `PROVIDER_NOT_CONFIGURED` / `PROVIDER_AUTH_FAILED`. Neither is retried and
+  neither falls back to another model or provider. Provider 429, 5xx, and dropped streams are
+  `model_unavailable` and follow the throttling retry.
 
 ## Narrator agent
 

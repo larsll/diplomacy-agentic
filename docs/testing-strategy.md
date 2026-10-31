@@ -38,6 +38,11 @@ suite.
 - A small job sending one fixed prompt to every model in `model-catalog.json`, asserting the tool
   call still parses. Catches a provider silently changing tool-call format — a canary, not a
   deployment gate.
+- External providers (`ollama-cloud`, `huggingface`) are verified per catalog entry with
+  `scripts/check_model_catalog.py --models <provider>/<modelId>` against a deployed stage and a
+  real key; see [development.md](development.md#external-model-providers). Offline tests
+  (credentials, redirect safety, auth retry, stop-reason mapping, no-secret-leak) use mocked
+  transports and run in Levels 0–1.
 
 **UI:**
 - `web/src/components/replayMapSvg.test.ts` — Vitest visual-regression tests for Replay map

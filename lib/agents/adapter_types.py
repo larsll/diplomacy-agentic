@@ -15,3 +15,11 @@ class AgentBusyError(RuntimeError):
 
 class BedrockThrottlingError(RuntimeError):
     """Raised when Bedrock throttles an AgentCore Harness invocation."""
+
+
+class ProviderConfigurationError(RuntimeError):
+    """Raised when an external provider is disabled, unbound, or has unusable credentials."""
+
+
+class ProviderAuthenticationError(RuntimeError):
+    """Raised when an external provider rejects the credential even after one refresh."""

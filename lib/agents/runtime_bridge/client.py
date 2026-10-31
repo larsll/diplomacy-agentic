@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from typing import Any
 
@@ -21,7 +21,7 @@ _SCHEMA_VERSION = "1.0"
 
 @dataclass(frozen=True)
 class RuntimeModelInvocation:
-    """Measured usage for one Bedrock model call made inside the Runtime."""
+    """Measured usage for one model call made inside the Runtime."""
 
     invocation_id: str
     model_id: str
@@ -30,6 +30,8 @@ class RuntimeModelInvocation:
     cache_read_input_tokens: int
     cache_write_input_tokens: int
     latency_ms: int
+    # Absent on records from before provider identity existed; resolved only when unambiguous.
+    provider: str | None = None
 
 
 @dataclass(frozen=True)
@@ -61,6 +63,7 @@ def invoke_runtime_once(
     messages: list[dict[str, Any]],
     timeout_s: int,
     model_id: str | None = None,
+    provider: str | None = None,
 ) -> RuntimeInvocation:
     """Invoke the Runtime once and validate its JSON protocol response."""
     payload = {
@@ -72,6 +75,7 @@ def invoke_runtime_once(
         "actorId": _runtime_actor_id(game_id, power),
         "timeoutSeconds": timeout_s,
         **({"modelId": model_id} if model_id else {}),
+        **({"provider": provider} if provider else {}),
     }
     try:
         response = _agentcore_runtime_client(timeout_s).invoke_agent_runtime(
@@ -92,11 +96,30 @@ def invoke_runtime_once(
         raise
 
     try:
-        return _parse_runtime_response(_response_bytes(response))
+        result = _parse_runtime_response(_response_bytes(response))
     except (KeyError, TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise AgentMalformedOutputError(
             f"AgentCore Runtime returned malformed response: {error!r}"
         ) from error
+    return _bind_provider(result, provider)
+
+
+def _bind_provider(result: RuntimeInvocation, provider: str | None) -> RuntimeInvocation:
+    """Attribute usage to the requested provider; a Runtime that reports another is malformed."""
+    if provider is None:
+        return result
+    foreign = {
+        item.provider for item in result.model_invocations if item.provider not in (None, provider)
+    }
+    if foreign:
+        raise AgentMalformedOutputError("AgentCore Runtime reported usage for another provider")
+    return replace(
+        result,
+        model_invocations=[
+            item if item.provider else replace(item, provider=provider)
+            for item in result.model_invocations
+        ],
+    )
 
 
 def _response_bytes(response: Mapping[str, Any]) -> bytes:
@@ -135,7 +158,14 @@ def _parse_runtime_response(body: bytes) -> RuntimeInvocation:
     if not isinstance(invocations, list):
         raise TypeError("modelInvocations must be a list")
     stop_reason = payload.get("stopReason")
-    if stop_reason not in (None, "max_tokens", "model_unavailable", "agent_busy"):
+    if stop_reason not in (
+        None,
+        "max_tokens",
+        "model_unavailable",
+        "agent_busy",
+        "provider_not_configured",
+        "provider_auth_failed",
+    ):
         raise ValueError(f"unsupported Runtime stopReason: {stop_reason!r}")
     return RuntimeInvocation(
         tool_calls=normalized_calls,
@@ -179,6 +209,9 @@ def _parse_model_invocation(value: object) -> RuntimeModelInvocation:
     )
     if not all(isinstance(value.get(field), str) and value[field] for field in string_fields):
         raise TypeError("model invocation identifiers must be non-empty strings")
+    provider = value.get("provider")
+    if provider is not None and (not isinstance(provider, str) or not provider):
+        raise TypeError("model invocation provider must be a non-empty string")
     if not all(isinstance(value.get(field), int) and value[field] >= 0 for field in integer_fields):
         raise TypeError("model invocation measurements must be non-negative integers")
     return RuntimeModelInvocation(
@@ -189,6 +222,7 @@ def _parse_model_invocation(value: object) -> RuntimeModelInvocation:
         cache_read_input_tokens=value["cacheReadInputTokens"],
         cache_write_input_tokens=value["cacheWriteInputTokens"],
         latency_ms=value["latencyMs"],
+        provider=provider,
     )
 
 

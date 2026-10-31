@@ -8,6 +8,15 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from agents.adapter_types import ProviderConfigurationError
+from config.catalog import (
+    UnknownModelError,
+    find_entry,
+    is_external_provider,
+    load_catalog,
+    resolve_provider,
+)
+
 logger = logging.getLogger(__name__)
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
@@ -45,6 +54,28 @@ _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS = 90
 
 
 @lru_cache(maxsize=1)
-def _model_catalog_by_id() -> Mapping[str, Mapping[str, Any]]:
-    catalog = json.loads(_MODEL_CATALOG_PATH.read_text(encoding="utf-8"))
-    return {entry["modelId"]: entry for entry in catalog}
+def _catalog() -> list[dict[str, Any]]:
+    return load_catalog(_MODEL_CATALOG_PATH)
+
+
+def _model_catalog_entry(provider: str | None, model_id: str) -> Mapping[str, Any]:
+    """Catalog entry for the requested model, keyed by the ``(provider, modelId)`` pair.
+
+    Without a provider (in-flight/legacy events) the bare ID resolves only while exactly one
+    provider offers it; an ambiguous ID raises ``AmbiguousModelError``. The legacy AgentCore
+    Harness only serves Bedrock models, so an external provider is a configuration error. A model
+    missing from the catalog yields an empty entry, as before.
+    """
+    catalog = _catalog()
+    try:
+        resolved = provider or resolve_provider(catalog, model_id)
+    except UnknownModelError:
+        return {}
+    if is_external_provider(resolved):
+        raise ProviderConfigurationError(
+            "The AgentCore Harness path does not support external providers"
+        )
+    try:
+        return find_entry(catalog, resolved, model_id)
+    except UnknownModelError:
+        return {}

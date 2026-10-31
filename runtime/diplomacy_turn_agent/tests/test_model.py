@@ -13,7 +13,7 @@ def region(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _with_catalog(monkeypatch: pytest.MonkeyPatch, *entries: dict[str, Any]) -> None:
-    monkeypatch.setattr(model, "_catalog", lambda: {entry["modelId"]: entry for entry in entries})
+    monkeypatch.setattr(model, "_catalog", lambda: list(entries))
 
 
 @pytest.mark.parametrize(

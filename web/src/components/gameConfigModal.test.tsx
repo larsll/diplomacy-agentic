@@ -131,4 +131,22 @@ describe("GameConfigModal (issue #119)", () => {
     await user.click(screen.getByRole("button", { name: "Close game configuration" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("labels powers sharing a modelId with their own provider", () => {
+    const catalog: ModelCatalogEntry[] = [
+      { provider: "ollama-cloud", modelId: "gpt-oss:120b", displayName: "GPT OSS", billing: "subscription" },
+      { provider: "huggingface", modelId: "gpt-oss:120b", displayName: "GPT OSS", inputPricePer1k: 1, outputPricePer1k: 2 },
+    ];
+    const config: GameConfig = {
+      ...CONFIG,
+      powers: {
+        FRANCE: { provider: "ollama-cloud", modelId: "gpt-oss:120b", promptOverride: null },
+        ITALY: { provider: "huggingface", modelId: "gpt-oss:120b", promptOverride: null },
+      },
+    };
+    render(<GameConfigModal visible onClose={() => {}} config={config} modelCatalog={catalog} />);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("FRANCE: GPT OSS - Ollama Cloud");
+    expect(dialog).toHaveTextContent("ITALY: GPT OSS - Hugging Face");
+  });
 });

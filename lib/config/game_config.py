@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, cast
 
 from jsonschema import Draft202012Validator
+
+from config.catalog import entry_key, is_external_provider, load_catalog
 
 _CONFIG_DIR = Path(__file__).parent
 
@@ -18,12 +20,18 @@ class InvalidGameConfigError(ValueError):
 
 
 def merge_game_config(
-    override: Mapping[str, Any] | None = None, defaults: Mapping[str, Any] | None = None
+    override: Mapping[str, Any] | None = None,
+    defaults: Mapping[str, Any] | None = None,
+    enabled_providers: Collection[str] | None = None,
 ) -> dict[str, Any]:
-    """Resolve partial overrides against defaults and validate the final configuration."""
+    """Resolve partial overrides against defaults and validate the final configuration.
+
+    When `enabled_providers` is given, external providers outside it are rejected so a disabled
+    provider can never reach game persistence or start.
+    """
     default_config = defaults or _read_json("default-game-config.json")
     resolved = _deep_merge(default_config, override or {})
-    _validate(resolved)
+    _validate(resolved, enabled_providers)
     return cast(dict[str, Any], resolved)
 
 
@@ -41,14 +49,13 @@ def _deep_merge(default: Any, override: Any) -> Any:
     return deepcopy(override)
 
 
-def _validate(config: Mapping[str, Any]) -> None:
+def _validate(config: Mapping[str, Any], enabled_providers: Collection[str] | None) -> None:
     schema = _read_json("game-config.schema.json")
     errors = sorted(Draft202012Validator(schema).iter_errors(config), key=str)
     if errors:
         raise InvalidGameConfigError(errors[0].message)
 
-    catalog = _read_json("model-catalog.json")
-    available_models = {(entry["provider"], entry["modelId"]) for entry in catalog}
+    available_models = {entry_key(entry) for entry in load_catalog()}
     invalid_powers = [
         power
         for power, selection in config["powers"].items()
@@ -58,3 +65,16 @@ def _validate(config: Mapping[str, Any]) -> None:
         raise InvalidGameConfigError(
             f"Unknown provider/model selection for: {', '.join(sorted(invalid_powers))}"
         )
+    if enabled_providers is not None:
+        disabled_providers = sorted(
+            {
+                selection["provider"]
+                for selection in config["powers"].values()
+                if is_external_provider(selection["provider"])
+                and selection["provider"] not in enabled_providers
+            }
+        )
+        if disabled_providers:
+            raise InvalidGameConfigError(
+                f"Provider is not enabled for this deployment: {', '.join(disabled_providers)}"
+            )

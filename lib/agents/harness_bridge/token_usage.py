@@ -18,6 +18,7 @@ class ModelInvocationLog(list[RuntimeModelInvocation]):
         super().__init__(invocations)
         self.failed_calls: int | None = None
         self.model_id: str | None = None
+        self.provider: str | None = None
 
 
 def aggregate_token_usage(
@@ -30,6 +31,9 @@ def aggregate_token_usage(
     if not invocations and not failed_calls:
         return None
     model_id = invocations[0].model_id if invocations else getattr(invocations, "model_id", None)
+    provider = (invocations[0].provider if invocations else None) or getattr(
+        invocations, "provider", None
+    )
     return {
         "modelCallCount": len(invocations),
         "inputTokens": sum(invocation.input_tokens for invocation in invocations),
@@ -41,6 +45,7 @@ def aggregate_token_usage(
             invocation.cache_write_input_tokens for invocation in invocations
         ),
         **({"modelId": model_id} if model_id else {}),
+        **({"provider": provider} if provider else {}),
         **({"failedCallCount": failed_calls} if failed_calls is not None else {}),
     }
 

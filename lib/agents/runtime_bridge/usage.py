@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 from decimal import Decimal
 from pathlib import Path
@@ -10,6 +9,15 @@ from typing import Any
 
 import boto3
 from botocore.exceptions import ClientError
+
+from config.catalog import (
+    AmbiguousModelError,
+    UnknownModelError,
+    find_entry,
+    is_subscription_billed,
+    load_catalog,
+    resolve_provider,
+)
 
 from .client import RuntimeModelInvocation
 
@@ -22,6 +30,7 @@ def aggregate_usage(invocations: list[RuntimeModelInvocation]) -> dict[str, Any]
         {
             "invocationId": invocation.invocation_id,
             "modelId": invocation.model_id,
+            **({"provider": invocation.provider} if invocation.provider else {}),
             "inputTokens": invocation.input_tokens,
             "outputTokens": invocation.output_tokens,
             "cacheReadInputTokens": invocation.cache_read_input_tokens,
@@ -43,25 +52,47 @@ def aggregate_usage(invocations: list[RuntimeModelInvocation]) -> dict[str, Any]
     }
 
 
+def _catalog_entry(
+    catalog: list[dict[str, Any]], invocation: RuntimeModelInvocation
+) -> dict[str, Any] | None:
+    """Price by the (provider, modelId) pair; a bare legacy modelId must resolve unambiguously."""
+    try:
+        provider = invocation.provider or resolve_provider(catalog, invocation.model_id)
+        return dict(find_entry(catalog, provider, invocation.model_id))
+    except (UnknownModelError, AmbiguousModelError):
+        return None
+
+
 def compute_cost_usd(
     invocations: list[RuntimeModelInvocation],
 ) -> tuple[Decimal | None, list[str]]:
-    """Calculate measured usage cost from the versioned local model catalog."""
-    catalog = {entry["modelId"]: entry for entry in json.loads(_CATALOG_PATH.read_text())}
+    """Calculate measured usage cost from the versioned local model catalog.
+
+    Unknown cost is ``None``, never zero: unpriced models and subscription-billed models have no
+    measurable USD cost.
+    """
+    catalog = load_catalog(_CATALOG_PATH)
     total = Decimal("0")
     assumptions: list[str] = []
     for invocation in invocations:
-        entry = catalog.get(invocation.model_id)
+        entry = _catalog_entry(catalog, invocation)
+        label = (
+            f"{invocation.provider}/{invocation.model_id}"
+            if invocation.provider
+            else (invocation.model_id)
+        )
+        if is_subscription_billed(entry):
+            return None, [f"{label} is subscription-billed; its USD cost is not measured."]
         if entry is None or "inputPricePer1k" not in entry or "outputPricePer1k" not in entry:
-            return None, [f"No complete pricing is configured for {invocation.model_id}."]
+            return None, [f"No complete pricing is configured for {label}."]
         input_price = Decimal(str(entry["inputPricePer1k"]))
         output_price = Decimal(str(entry["outputPricePer1k"]))
         cache_read_price = Decimal(str(entry.get("cacheReadPricePer1k", input_price)))
         cache_write_price = Decimal(str(entry.get("cacheWritePricePer1k", input_price)))
         if "cacheReadPricePer1k" not in entry and invocation.cache_read_input_tokens:
-            assumptions.append(f"{invocation.model_id}: cache-read tokens billed at input rate.")
+            assumptions.append(f"{label}: cache-read tokens billed at input rate.")
         if "cacheWritePricePer1k" not in entry and invocation.cache_write_input_tokens:
-            assumptions.append(f"{invocation.model_id}: cache-write tokens billed at input rate.")
+            assumptions.append(f"{label}: cache-write tokens billed at input rate.")
         uncached_input_tokens = max(
             0,
             invocation.input_tokens

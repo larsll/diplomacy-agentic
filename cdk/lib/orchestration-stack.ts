@@ -24,10 +24,10 @@ const throttlingRetry = {
 
 // Telemetry for the Catch-written DEGRADED_EVENT: the Lambda raised before it could write an
 // outcome frame, so the frame writer attaches `tokenUsage` from this instead. The Narrator state
-// has no per-power `modelId`.
+// has no per-power `modelId`/`provider` (its runtime gets its provider from its own environment).
 const infraFailureTelemetry = (withModelId = true) => ({
   "errorType.$": "$.error.Error",
-  ...(withModelId ? { "modelId.$": "$.modelId" } : {}),
+  ...(withModelId ? { "modelId.$": "$.modelId", "provider.$": "$.provider" } : {}),
   retryAttempts: THROTTLING_RETRY_ATTEMPTS,
 });
 
@@ -317,8 +317,9 @@ export class OrchestrationStack extends StageStack {
       payloadResponseOnly: true,
       resultPath: sfn.JsonPath.DISCARD,
     });
-    // modelId is read from the game's own resolved config (not a value baked in at CDK synth
-    // time) so that changing a power's model only requires redeploying Agent/Data, never
+    // The model identity (provider + modelId) is read from the game's own resolved config (not a
+    // value baked in at CDK synth time) so that changing a power's model only requires
+    // redeploying Agent/Data, never
     // Orchestration too — each power name is still known at synth, so the JSONPath per entry
     // below is a static literal, not a runtime-computed key lookup.
     const computeRuntimeModels = new sfn.Pass(this, "ComputeRuntimeModels", {
@@ -327,6 +328,7 @@ export class OrchestrationStack extends StageStack {
           power,
           runtimeArn,
           "modelId.$": `$.config.powers.${power}.modelId`,
+          "provider.$": `$.config.powers.${power}.provider`,
         })),
       },
       resultPath: "$.runtimeModels",
@@ -376,6 +378,7 @@ export class OrchestrationStack extends StageStack {
         "runtimeArn.$": "$$.Map.Item.Value.runtimeArn",
         "power.$": "$$.Map.Item.Value.power",
         "modelId.$": "$$.Map.Item.Value.modelId",
+        "provider.$": "$$.Map.Item.Value.provider",
         "gameId.$": "$.gameId",
         "gameState.$": "$.gameState",
         "narration.$": "$.narration",
@@ -398,6 +401,7 @@ export class OrchestrationStack extends StageStack {
         "gameId.$": "$.gameId",
         "power.$": "$.power",
         "modelId.$": "$.modelId",
+        "provider.$": "$.provider",
         "gameState.$": "$.gameState",
         "round.$": "$.round",
         "narration.$": "$.narration",
@@ -489,6 +493,7 @@ export class OrchestrationStack extends StageStack {
         "runtimeArn.$": "$$.Map.Item.Value.runtimeArn",
         "power.$": "$$.Map.Item.Value.power",
         "modelId.$": "$$.Map.Item.Value.modelId",
+        "provider.$": "$$.Map.Item.Value.provider",
         "gameId.$": "$.gameId",
         "gameState.$": "$.gameState",
         "config.$": "$.config",
@@ -510,6 +515,7 @@ export class OrchestrationStack extends StageStack {
         "gameId.$": "$.gameId",
         "power.$": "$.power",
         "modelId.$": "$.modelId",
+        "provider.$": "$.provider",
         "gameState.$": "$.gameState",
         "config.$": "$.config",
       }),
@@ -641,6 +647,7 @@ export class OrchestrationStack extends StageStack {
         "runtimeArn.$": "$$.Map.Item.Value.runtimeArn",
         "power.$": "$$.Map.Item.Value.power",
         "modelId.$": "$$.Map.Item.Value.modelId",
+        "provider.$": "$$.Map.Item.Value.provider",
         "gameId.$": "$.gameId",
         "gameState.$": "$.gameState",
         "config.$": "$.config",
@@ -655,6 +662,7 @@ export class OrchestrationStack extends StageStack {
         "gameId.$": "$.gameId",
         "power.$": "$.power",
         "modelId.$": "$.modelId",
+        "provider.$": "$.provider",
         "gameState.$": "$.gameState",
         "config.$": "$.config",
       }),
@@ -699,6 +707,7 @@ export class OrchestrationStack extends StageStack {
         "runtimeArn.$": "$$.Map.Item.Value.runtimeArn",
         "power.$": "$$.Map.Item.Value.power",
         "modelId.$": "$$.Map.Item.Value.modelId",
+        "provider.$": "$$.Map.Item.Value.provider",
         "gameId.$": "$.gameId",
         "gameState.$": "$.gameState",
         "config.$": "$.config",
@@ -713,6 +722,7 @@ export class OrchestrationStack extends StageStack {
         "gameId.$": "$.gameId",
         "power.$": "$.power",
         "modelId.$": "$.modelId",
+        "provider.$": "$.provider",
         "gameState.$": "$.gameState",
         "config.$": "$.config",
       }),
@@ -769,6 +779,7 @@ export class OrchestrationStack extends StageStack {
         "runtimeArn.$": "$$.Map.Item.Value.runtimeArn",
         "power.$": "$$.Map.Item.Value.power",
         "modelId.$": "$$.Map.Item.Value.modelId",
+        "provider.$": "$$.Map.Item.Value.provider",
         "gameId.$": "$.gameId",
         "gameState.$": "$.gameState",
         "config.$": "$.config",
@@ -783,6 +794,7 @@ export class OrchestrationStack extends StageStack {
         "gameId.$": "$.gameId",
         "power.$": "$.power",
         "modelId.$": "$.modelId",
+        "provider.$": "$.provider",
         "gameState.$": "$.gameState",
         "config.$": "$.config",
       }),
@@ -888,6 +900,7 @@ export class OrchestrationStack extends StageStack {
         "runtimeArn.$": "$$.Map.Item.Value.runtimeArn",
         "power.$": "$$.Map.Item.Value.power",
         "modelId.$": "$$.Map.Item.Value.modelId",
+        "provider.$": "$$.Map.Item.Value.provider",
         "requiredCount.$": "$$.Map.Item.Value.requiredCount",
         "availableBuildLocations.$": "$$.Map.Item.Value.availableBuildLocations",
         "gameId.$": "$.gameId",
@@ -904,6 +917,7 @@ export class OrchestrationStack extends StageStack {
         "gameId.$": "$.gameId",
         "power.$": "$.power",
         "modelId.$": "$.modelId",
+        "provider.$": "$.provider",
         "requiredCount.$": "$.requiredCount",
         "availableBuildLocations.$": "$.availableBuildLocations",
         "gameState.$": "$.gameState",

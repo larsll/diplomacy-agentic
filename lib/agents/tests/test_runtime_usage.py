@@ -1,4 +1,6 @@
+import json
 from decimal import Decimal
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -171,3 +173,145 @@ def test_duplicate_turn_is_not_accounted_twice(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr("agents.runtime_bridge.usage.boto3.client", Mock(return_value=dynamodb))
 
     assert account_turn_cost("game-1", "turn-1", Decimal("0.123")) is False
+
+
+def _write_catalog(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, entries: list[dict[str, object]]
+) -> None:
+    path = tmp_path / "model-catalog.json"
+    path.write_text(json.dumps(entries), encoding="utf-8")
+    monkeypatch.setattr("agents.runtime_bridge.usage._CATALOG_PATH", path)
+
+
+_COLLIDING_CATALOG: list[dict[str, object]] = [
+    {
+        "provider": "bedrock-mantle",
+        "modelId": "shared",
+        "apiFormat": "responses",
+        "inputPricePer1k": 0.001,
+        "outputPricePer1k": 0.002,
+    },
+    {
+        "provider": "ollama-cloud",
+        "modelId": "shared",
+        "apiFormat": "responses",
+        "inputPricePer1k": 0.010,
+        "outputPricePer1k": 0.020,
+        "cacheReadPricePer1k": 0.005,
+    },
+    {
+        "provider": "ollama-cloud",
+        "modelId": "pro",
+        "apiFormat": "responses",
+        "billing": "subscription",
+    },
+]
+
+
+def test_colliding_model_ids_are_priced_by_their_provider(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _write_catalog(monkeypatch, tmp_path, _COLLIDING_CATALOG)
+    usage = {"model_id": "shared", "cache_read_input_tokens": 0, "cache_write_input_tokens": 0}
+
+    mantle, _ = compute_cost_usd([_invocation(provider="bedrock-mantle", **usage)])
+    ollama, _ = compute_cost_usd([_invocation(provider="ollama-cloud", **usage)])
+
+    assert mantle == Decimal("0.002")
+    assert ollama == Decimal("0.020")
+
+
+def test_cache_read_tokens_use_the_providers_cache_price(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _write_catalog(monkeypatch, tmp_path, _COLLIDING_CATALOG)
+
+    cost, assumptions = compute_cost_usd(
+        [
+            _invocation(
+                provider="ollama-cloud",
+                model_id="shared",
+                input_tokens=1000,
+                output_tokens=0,
+                cache_read_input_tokens=400,
+                cache_write_input_tokens=0,
+            )
+        ]
+    )
+
+    assert cost == Decimal("0.008")
+    assert assumptions == []
+
+
+def test_a_bare_model_id_that_collides_has_no_cost_instead_of_a_guess(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _write_catalog(monkeypatch, tmp_path, _COLLIDING_CATALOG)
+
+    cost, assumptions = compute_cost_usd([_invocation(model_id="shared")])
+
+    assert cost is None
+    assert assumptions == ["No complete pricing is configured for shared."]
+
+
+def test_legacy_provider_less_usage_resolves_an_unambiguous_model_id(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _write_catalog(monkeypatch, tmp_path, _COLLIDING_CATALOG[:1])
+
+    cost, _ = compute_cost_usd(
+        [_invocation(model_id="shared", cache_read_input_tokens=0, cache_write_input_tokens=0)]
+    )
+
+    assert cost == Decimal("0.002")
+
+
+def test_subscription_models_have_unknown_cost_not_zero(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _write_catalog(monkeypatch, tmp_path, _COLLIDING_CATALOG)
+
+    cost, assumptions = compute_cost_usd([_invocation(provider="ollama-cloud", model_id="pro")])
+
+    assert cost is None
+    assert assumptions == ["ollama-cloud/pro is subscription-billed; its USD cost is not measured."]
+
+
+def test_unpriced_provider_model_has_unknown_cost_not_zero(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _write_catalog(monkeypatch, tmp_path, _COLLIDING_CATALOG)
+
+    cost, _ = compute_cost_usd([_invocation(provider="huggingface", model_id="org/m:together")])
+
+    assert cost is None
+
+
+def test_aggregate_usage_records_the_provider_when_known() -> None:
+    usage = aggregate_usage([_invocation(provider="ollama-cloud")])
+
+    assert usage["invocations"][0]["provider"] == "ollama-cloud"
+    assert "provider" not in aggregate_usage([_invocation()])["invocations"][0]
+
+
+def test_each_invocation_is_accounted_once_by_id_across_providers(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _write_catalog(monkeypatch, tmp_path, _COLLIDING_CATALOG)
+    dynamodb = Mock()
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setattr("agents.runtime_bridge.usage.boto3.client", Mock(return_value=dynamodb))
+
+    account_invocation_costs(
+        "game-1",
+        [
+            _invocation(invocation_id="a", provider="bedrock-mantle", model_id="shared"),
+            _invocation(invocation_id="b", provider="ollama-cloud", model_id="shared"),
+        ],
+    )
+
+    sort_keys = [
+        call.kwargs["TransactItems"][0]["Put"]["Item"]["SK"]["S"]
+        for call in dynamodb.transact_write_items.call_args_list
+    ]
+    assert sort_keys == ["USAGE#invocation:a", "USAGE#invocation:b"]

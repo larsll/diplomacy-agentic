@@ -6,7 +6,8 @@
 // additional calls the request needed. Frames written before `failedCallCount` existed are
 // "unmeasured" and excluded rather than reported as zero retries.
 
-import type { Frame } from "./api";
+import type { Frame, ModelCatalogEntry } from "./api";
+import { findCatalogEntry, modelKey } from "./api";
 import { logicalTurnKey, tokenUsageActor } from "./liveView";
 
 export const UNKNOWN_MODEL = "unknown";
@@ -24,6 +25,9 @@ export interface RetryCounts {
 
 export interface RetryGroup extends RetryCounts {
   key: string;
+  /** Set on model groups; `provider` is absent for legacy usage that cannot be resolved safely. */
+  provider?: string;
+  modelId?: string;
 }
 
 export interface RetryStatistics {
@@ -36,6 +40,7 @@ export interface RetryStatistics {
 
 interface RetryObservation {
   actor: string;
+  provider?: string;
   modelId: string;
   completedCalls: number;
   failedCalls: number | null;
@@ -53,11 +58,12 @@ const emptyCounts = (): RetryCounts => ({
 function observe(frame: Frame): RetryObservation | null {
   const usage = frame.payload?.tokenUsage;
   if (!usage || typeof usage !== "object") return null;
-  const { modelCallCount, failedCallCount, modelId } = usage as Record<string, unknown>;
+  const { modelCallCount, failedCallCount, modelId, provider } = usage as Record<string, unknown>;
   if (typeof modelCallCount !== "number") return null;
   const failedCalls = typeof failedCallCount === "number" ? failedCallCount : null;
   return {
     actor: tokenUsageActor(frame, frame.payload),
+    ...(typeof provider === "string" && provider && { provider }),
     modelId: typeof modelId === "string" && modelId ? modelId : UNKNOWN_MODEL,
     completedCalls: modelCallCount,
     failedCalls,
@@ -83,10 +89,14 @@ function add(counts: RetryCounts, observation: RetryObservation & { failedCalls:
   counts.contentRetryCalls += retryCalls - technical;
 }
 
-function group(groups: Map<string, RetryGroup>, key: string): RetryGroup {
+function group(
+  groups: Map<string, RetryGroup>,
+  key: string,
+  identity: Pick<RetryGroup, "provider" | "modelId"> = {},
+): RetryGroup {
   let existing = groups.get(key);
   if (!existing) {
-    existing = { key, ...emptyCounts() };
+    existing = { key, ...identity, ...emptyCounts() };
     groups.set(key, existing);
   }
   return existing;
@@ -95,7 +105,15 @@ function group(groups: Map<string, RetryGroup>, key: string): RetryGroup {
 const byRequestsDescending = (a: RetryGroup, b: RetryGroup) =>
   b.requests - a.requests || a.key.localeCompare(b.key);
 
-export function summarizeRetryStatistics(frames: Frame[]): RetryStatistics {
+/**
+ * Model groups are keyed by provider and model id together. Legacy usage without a provider joins
+ * a provider group only when the catalog resolves its model id unambiguously; otherwise it stays
+ * in a provider-less group keyed by the bare model id.
+ */
+export function summarizeRetryStatistics(
+  frames: Frame[],
+  modelCatalog: ModelCatalogEntry[] = [],
+): RetryStatistics {
   // Later frames of the same logical turn repeat the same turn-level usage, so keep one.
   const requests = new Map<string, RetryObservation>();
   for (const frame of frames) {
@@ -114,7 +132,16 @@ export function summarizeRetryStatistics(frames: Frame[]): RetryStatistics {
     }
     const measured = { ...observation, failedCalls: observation.failedCalls };
     add(total, measured);
-    add(group(byModel, observation.modelId), measured);
+    const { modelId } = observation;
+    const provider =
+      observation.provider ??
+      (modelId === UNKNOWN_MODEL ? undefined : findCatalogEntry(modelCatalog, { modelId })?.provider);
+    add(
+      provider
+        ? group(byModel, modelKey(provider, modelId), { provider, modelId })
+        : group(byModel, modelId, { modelId }),
+      measured,
+    );
     add(group(byPower, observation.actor), measured);
   }
   return {

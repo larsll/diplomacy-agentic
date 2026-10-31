@@ -66,8 +66,11 @@ describe("agent stack catalog-wide model access", () => {
     expect(roleArns.size).toBe(1);
     for (const runtime of runtimes) {
       expect(Object.keys(runtime.Properties?.EnvironmentVariables ?? {}).sort()).toEqual([
+        "DIPLOMACY_ENABLED_EXTERNAL_PROVIDERS",
         "DIPLOMACY_MEMORY_ID",
         "DIPLOMACY_MODEL_ID",
+        "DIPLOMACY_MODEL_PROVIDER",
+        "DIPLOMACY_PROVIDER_SECRET_ARNS",
         "DIPLOMACY_ROLE",
         "DIPLOMACY_TOOL_NAMES",
       ]);

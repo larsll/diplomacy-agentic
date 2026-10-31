@@ -54,6 +54,7 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         game_id=event["gameId"],
         power=event["power"],
         model_id=event.get("modelId"),
+        provider=event.get("provider"),
         messages=[{"role": "user", "content": [{"text": _render_turn_context(event)}]}],
     )
     submit_orders = next((call for call in tool_calls if call["name"] == "submit_orders"), None)

@@ -10,6 +10,9 @@
 !lib/agents/prompts
 !lib/agents/schema
 !lib/config/model-catalog.json
+!lib/config/providers.json
+!lib/config/catalog.py
+!lib/config/__init__.py
 
 # Local caches and environments that can sit inside the allowed directories.
 **/.venv

@@ -14,7 +14,7 @@ import Divider from "@cloudscape-design/components/divider";
 import Steps from "@cloudscape-design/components/steps";
 import { useNavigate, useParams } from "react-router-dom";
 
-import type { Frame, GameDetail, ModelCatalogEntry } from "../api";
+import type { Frame, GameDetail, ModelCatalogEntry, ModelRef, ProviderStatus } from "../api";
 import {
   GAME_STATUS_INDICATOR_TYPE,
   abortGame,
@@ -22,7 +22,7 @@ import {
   getConfig,
   getFrames,
   getGame,
-  modelLabel,
+  resolveModelLabel,
 } from "../api";
 import ReplayMap from "../components/ReplayMap";
 import { isBoardPayload } from "../components/replayMapSvg";
@@ -52,18 +52,18 @@ const POLL_INTERVAL_MS = 4000;
  */
 function PowerBadgeModel({
   frames,
-  powerModelIds,
+  powerModels,
   modelCatalog,
+  providers,
 }: {
   frames: Frame[];
-  powerModelIds: Record<string, string>;
+  powerModels: Record<string, ModelRef>;
   modelCatalog: ModelCatalogEntry[];
+  providers?: ProviderStatus[];
 }) {
   const resolve = (power: string) => {
-    const modelId = powerModelIds[power];
-    if (!modelId) return undefined;
-    const entry = modelCatalog.find((c) => c.modelId === modelId);
-    return entry ? modelLabel(entry) : modelId;
+    const model = powerModels[power];
+    return model ? resolveModelLabel(modelCatalog, model, providers) : undefined;
   };
   return (
     <PowerModelProvider resolve={resolve}>
@@ -79,6 +79,7 @@ export default function Replay() {
   const canAbort = getUserRole() === "creator";
   const [game, setGame] = useState<GameDetail | null>(null);
   const [modelCatalog, setModelCatalog] = useState<ModelCatalogEntry[]>([]);
+  const [providers, setProviders] = useState<ProviderStatus[] | undefined>(undefined);
   const [frames, setFrames] = useState<Frame[]>([]);
   const [loading, setLoading] = useState(true);
   const [aborting, setAborting] = useState(false);
@@ -108,6 +109,7 @@ export default function Replay() {
       if (!cancelled) {
         setGame(detail);
         setModelCatalog(config?.modelCatalog ?? []);
+        setProviders(config?.providers);
         setFrames(allFrames);
         setLoading(false);
       }
@@ -163,13 +165,13 @@ export default function Replay() {
     () => (game ? Object.keys(game.resolvedConfig.powers).sort() : []),
     [game],
   );
-  const powerModelIds = useMemo(
+  const powerModels = useMemo(
     () =>
       game
         ? Object.fromEntries(
             Object.entries(game.resolvedConfig.powers).map(([power, selection]) => [
               power,
-              selection.modelId,
+              { provider: selection.provider, modelId: selection.modelId },
             ]),
           )
         : {},
@@ -239,8 +241,9 @@ export default function Replay() {
             onViewScoreboard={() => navigate(`/games/${gameId}/scoreboard`)}
             maxNegotiationRounds={game?.resolvedConfig?.timing?.maxNegotiationRounds}
             powers={powers}
-            powerModelIds={powerModelIds}
+            powerModels={powerModels}
             modelCatalog={modelCatalog}
+            providers={providers}
           />
         ) : (
           <CompletedGameGrid
@@ -248,8 +251,9 @@ export default function Replay() {
             selectedPhase={selectedPhase}
             onSelectPhase={setSelectedPhase}
             powers={powers}
-            powerModelIds={powerModelIds}
+            powerModels={powerModels}
             modelCatalog={modelCatalog}
+            providers={providers}
           />
         )}
       </ContentLayout>
@@ -262,6 +266,7 @@ export default function Replay() {
         onClose={() => setShowConfig(false)}
         config={game.resolvedConfig}
         modelCatalog={modelCatalog}
+        providers={providers}
       />
     </>
   );
@@ -274,8 +279,9 @@ interface LiveViewProps {
   onViewScoreboard: () => void;
   maxNegotiationRounds?: number;
   powers: string[];
-  powerModelIds: Record<string, string>;
+  powerModels: Record<string, ModelRef>;
   modelCatalog: ModelCatalogEntry[];
+  providers?: ProviderStatus[];
 }
 
 /**
@@ -291,8 +297,9 @@ function LiveView({
   onViewScoreboard,
   maxNegotiationRounds,
   powers,
-  powerModelIds,
+  powerModels,
   modelCatalog,
+  providers,
 }: LiveViewProps) {
   const { setPanel } = useSplitPanel();
 
@@ -367,8 +374,9 @@ function LiveView({
             cumulativeFrames={cumulativeFrames}
             notableEvents={notableEvents}
             powers={powers}
-            powerModelIds={powerModelIds}
+            powerModels={powerModels}
             modelCatalog={modelCatalog}
+            providers={providers}
           />
         ),
       });
@@ -376,7 +384,7 @@ function LiveView({
     return () => {
       setPanel(null);
     };
-  }, [selectedBoard, effectiveExpanded, selectedFrames, cumulativeFrames, notableEvents, powers, powerModelIds, modelCatalog, setPanel]);
+  }, [selectedBoard, effectiveExpanded, selectedFrames, cumulativeFrames, notableEvents, powers, powerModels, modelCatalog, providers, setPanel]);
 
   return (
     <SpaceBetween size="m">
@@ -486,7 +494,7 @@ function LiveView({
                       </SpaceBetween>
                     </Divider>
                     {isExpanded ? (
-                      <PowerBadgeModel frames={groupFrames} powerModelIds={powerModelIds} modelCatalog={modelCatalog} />
+                      <PowerBadgeModel frames={groupFrames} powerModels={powerModels} modelCatalog={modelCatalog} providers={providers} />
                     ) : (
                       <Box color="text-body-secondary" fontSize="body-s">
                         {group.frameCount} frame(s) — expand to view.
@@ -518,15 +526,17 @@ function CompletedGameGrid({
   selectedPhase,
   onSelectPhase,
   powers,
-  powerModelIds,
+  powerModels,
   modelCatalog,
+  providers,
 }: {
   frames: Frame[];
   selectedPhase: string | null;
   onSelectPhase: (phase: string | null) => void;
   powers: string[];
-  powerModelIds: Record<string, string>;
+  powerModels: Record<string, ModelRef>;
   modelCatalog: ModelCatalogEntry[];
+  providers?: ProviderStatus[];
 }) {
   const turns = useMemo(() => {
     const byPhase = new Map<string, TurnSummary>();
@@ -600,8 +610,9 @@ function CompletedGameGrid({
             cumulativeFrames={frames.slice(0, selectedTurn.endIndex + 1)}
             notableEvents={notableEvents}
             powers={powers}
-            powerModelIds={powerModelIds}
+            powerModels={powerModels}
             modelCatalog={modelCatalog}
+            providers={providers}
           />
         ),
       });
@@ -610,7 +621,7 @@ function CompletedGameGrid({
       setPanel(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedTurn, notableEvents, frames, powers, powerModelIds, modelCatalog]);
+  }, [selectedTurn, notableEvents, frames, powers, powerModels, modelCatalog, providers]);
 
   return (
     <Grid gridDefinition={[{ colspan: 2 }, { colspan: 6 }, { colspan: 4 }]}>
@@ -647,7 +658,7 @@ function CompletedGameGrid({
         {selectedFrames.length === 0 ? (
           <Box>Select a turn to see its frames.</Box>
         ) : (
-          <PowerBadgeModel frames={selectedFrames} powerModelIds={powerModelIds} modelCatalog={modelCatalog} />
+          <PowerBadgeModel frames={selectedFrames} powerModels={powerModels} modelCatalog={modelCatalog} providers={providers} />
         )}
         </div>
       </Container>
