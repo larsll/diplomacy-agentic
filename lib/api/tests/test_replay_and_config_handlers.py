@@ -17,6 +17,7 @@ from api.get_config import lambda_handler as get_config
 from api.get_frames import lambda_handler as get_frames
 from api.get_game import lambda_handler as get_game
 from api.list_games import lambda_handler as list_games
+from config.catalog import load_catalog
 from config.game_config import merge_game_config
 
 _STATE_MACHINE_ARN = "arn:aws:states:eu-central-1:111111111111:stateMachine:x"
@@ -780,6 +781,5 @@ def test_get_config_returns_defaults_and_catalog(monkeypatch: Any) -> None:
     body = json.loads(response["body"])
     assert body["defaultConfig"]["promptVersion"] == default_config["promptVersion"]
     assert {entry["provider"] for entry in body["modelCatalog"]} == {
-        "bedrock-runtime",
-        "bedrock-mantle",
+        entry["provider"] for entry in load_catalog()
     }

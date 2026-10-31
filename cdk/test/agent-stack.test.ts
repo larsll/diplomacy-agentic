@@ -5,6 +5,7 @@ import { App } from "aws-cdk-lib";
 import { Template } from "aws-cdk-lib/assertions";
 
 import { AiDiplomacyStage } from "../lib/application-stage";
+import { loadProviderRegistry } from "../lib/external-providers";
 
 const TEST_GAME_CONFIG_PATH = join(__dirname, "fixtures/test-game-config.json");
 const MODEL_CATALOG_PATH = join(__dirname, "..", "..", "lib", "config", "model-catalog.json");
@@ -77,8 +78,11 @@ describe("agent stack catalog-wide model access", () => {
     }
   });
 
-  test("grants invoke access to every catalog model", () => {
-    const catalog = JSON.parse(readFileSync(MODEL_CATALOG_PATH, "utf8")) as CatalogEntry[];
+  test("grants invoke access to every Bedrock catalog model", () => {
+    const registry = loadProviderRegistry();
+    const catalog = (JSON.parse(readFileSync(MODEL_CATALOG_PATH, "utf8")) as CatalogEntry[]).filter(
+      (entry) => registry[entry.provider].external !== true,
+    );
     const resources = JSON.stringify(
       statementFor(buildStage(), "bedrock:InvokeModelWithResponseStream"),
     );
