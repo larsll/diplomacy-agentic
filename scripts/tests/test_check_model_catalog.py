@@ -106,6 +106,21 @@ def test_models_are_selected_by_pair_or_bare_id(
     assert len(check_model_catalog.select_entries(_COLLIDING, selectors)) == expected
 
 
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [
+        (None, []),
+        (["a/b", "c"], ["a/b", "c"]),
+        (["a/b,c", "d"], ["a/b", "c", "d"]),
+        (["a/b, c,"], ["a/b", "c"]),
+    ],
+)
+def test_model_selectors_accept_spaces_or_commas(
+    arguments: list[str] | None, expected: list[str]
+) -> None:
+    assert check_model_catalog.split_selectors(arguments) == expected
+
+
 def test_provider_is_sent_and_usage_is_checked_against_the_pair(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

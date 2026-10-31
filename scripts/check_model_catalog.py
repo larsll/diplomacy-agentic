@@ -182,6 +182,16 @@ def check_model(
     return check
 
 
+def split_selectors(arguments: list[str] | None) -> list[str]:
+    """Flatten `--models` arguments, accepting comma-separated selectors as well."""
+    return [
+        selector.strip()
+        for argument in arguments or []
+        for selector in argument.split(",")
+        if selector.strip()
+    ]
+
+
 def select_entries(
     catalog: list[dict[str, Any]], selectors: list[str] | None
 ) -> list[dict[str, Any]]:
@@ -225,17 +235,18 @@ def main() -> None:
     parser.add_argument("--region", default="eu-central-1")
     parser.add_argument("--power", default="FRANCE", help="National Runtime to run checks on")
     parser.add_argument(
-        "--models", nargs="*", help="provider/modelId or bare modelId selectors (default: all)"
+        "--models",
+        nargs="*",
+        help="provider/modelId or bare modelId selectors, space- or comma-separated (default: all)",
     )
     parser.add_argument("--timeout", type=int, default=120, help="Per-call read timeout (s)")
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
 
+    selectors = split_selectors(args.models)
     catalog = load_catalog()
-    entries = select_entries(catalog, args.models)
-    unknown = [
-        selector for selector in args.models or [] if not select_entries(catalog, [selector])
-    ]
+    entries = select_entries(catalog, selectors)
+    unknown = [selector for selector in selectors if not select_entries(catalog, [selector])]
     if unknown:
         parser.error(f"not in the model catalog: {', '.join(sorted(unknown))}")
 
