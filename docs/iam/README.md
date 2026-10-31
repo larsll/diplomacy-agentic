@@ -99,8 +99,9 @@ echo "${TOKEN}" | cut -d. -f2 | base64 -d | jq '{aud, sub, repository_id, reposi
 
 ## External provider API keys
 
-Ollama Cloud and Hugging Face keys live in operator-created Secrets Manager secrets (value
-`{"apiKey": "..."}`) and are never in the repo, CDK context, or this role's reach: the
+Ollama Cloud and Hugging Face keys live in Secrets Manager secrets (value `{"apiKey": "..."}`;
+by default the stack creates `ai-diplomacy/<namespace>/<provider>` empty and the operator fills it
+with their own credentials) and are never in the repo, CDK context, or this role's reach: the
 AgentDeveloper role gets no `secretsmanager:GetSecretValue` on them, and only the AgentCore
 Runtime role can read the one secret bound per provider. Use a dedicated, spend-limited key per
 stage, rotate with `put-secret-value`, revoke at the provider, and audit reads via CloudTrail

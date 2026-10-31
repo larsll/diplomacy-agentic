@@ -1,15 +1,17 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { CfnResource, Stack } from "aws-cdk-lib";
+import { CfnResource, RemovalPolicy, SecretValue, Stack } from "aws-cdk-lib";
 import { DockerImageAsset, Platform } from "aws-cdk-lib/aws-ecr-assets";
 import * as iam from "aws-cdk-lib/aws-iam";
+import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 import { Construct } from "constructs";
 
 import {
   ExternalProviderBinding,
   enabledProviderNames,
   loadProviderRegistry,
+  managedSecretName,
   validateExternalProviders,
 } from "./external-providers";
 import { StageStack, StageStackProps } from "./stage-stack";
@@ -47,6 +49,12 @@ interface ModelRef {
 }
 
 const modelKey = (provider: string, modelId: string): string => `${provider}/${modelId}`;
+
+const providerConstructId = (provider: string): string =>
+  provider
+    .split("-")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join("");
 
 export class AgentStack extends StageStack {
   public readonly runtimeArns: Record<string, string> = {};
@@ -201,8 +209,21 @@ export class AgentStack extends StageStack {
     grantCatalogModelAccess(runtimeRole);
     // Only the shared runtime role may read the enabled providers' API-key secrets, and only by
     // exact ARN; the key value itself is never read at synth time or placed in the template.
+    const providerSecretArnByName: Record<string, string> = {};
     for (const provider of enabledProviders) {
-      const { secretArn, kmsKeyArn } = externalProviders[provider];
+      const { secretArn: importedArn, kmsKeyArn } = externalProviders[provider];
+      // A created secret holds an empty key until the operator stores the real one; until then the
+      // runtime treats the provider as not configured. CloudFormation never rewrites the value
+      // because the template value does not change.
+      const secretArn =
+        importedArn ??
+        new secretsmanager.Secret(this, `ProviderSecret${providerConstructId(provider)}`, {
+          secretName: managedSecretName(this.namespace, provider),
+          description: `API key for the ${providerRegistry[provider].label} model provider`,
+          secretObjectValue: { apiKey: SecretValue.unsafePlainText("") },
+          removalPolicy: this.retain ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
+        }).secretArn;
+      providerSecretArnByName[provider] = secretArn;
       runtimeRole.addToPolicy(
         new iam.PolicyStatement({
           actions: ["secretsmanager:GetSecretValue"],
@@ -260,9 +281,7 @@ export class AgentStack extends StageStack {
     );
     const runtimeRolePolicy = runtimeRole.node.findChild("DefaultPolicy").node
       .defaultChild as CfnResource;
-    const providerSecretArns = JSON.stringify(
-      Object.fromEntries(enabledProviders.map((name) => [name, externalProviders[name].secretArn])),
-    );
+    const providerSecretArns = Stack.of(this).toJsonString(providerSecretArnByName);
     const createRuntime = (
       resourceName: string,
       model: ModelRef,

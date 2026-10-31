@@ -19,8 +19,9 @@ agents' prompts and private press leave AWS when they are used.
   provider registry, catalog validation, and lookup, shared by the API, bridge, Runtime image, and
   CDK.
 - External providers are opt-in per deployment through the `externalProviders` CDK context, which
-  holds secret ARNs only. The key is an operator-managed Secrets Manager secret read by the Runtime
-  role, held in memory with a five-minute TTL, never logged, and redacted from error text.
+  holds provider names or secret ARNs, never key values. The stack creates a Secrets Manager secret
+  with an empty key for the operator to fill (or imports an existing one by ARN); the Runtime role
+  reads it, holds it in memory with a five-minute TTL, never logs it, and redacts it from errors.
 - Responses (`OpenAIResponsesModel`) is the default transport; `chat_completions` needs a
   documented incompatibility and conformance evidence. Hugging Face IDs are pinned to a backend.
 - Subscription-billed models have unknown USD cost (`None`, never zero) and are outside the USD

@@ -26,7 +26,10 @@ const retain = app.node.tryGetContext("retain") === "true";
 // The SPA is served from `diplomacy-\u003cnamespace\u003e.\u003cwebDomainName\u003e` via a CloudFront alias
 // and Route 53 A/AAAA records; `HostedZone.fromLookup` resolves (and verifies) the zone.
 const webDomainName = app.node.tryGetContext("webDomainName") as string | undefined;
-// Optional: opt-in external model providers whose API keys already live in Secrets Manager, e.g.
+// Optional: opt-in external model providers. Either a comma-separated list of names, which creates
+// a secret `ai-diplomacy/<namespace>/<provider>` holding an empty apiKey for the operator to fill:
+//   -c externalProviders=ollama-cloud
+// or a JSON object that imports existing secrets by ARN (an empty binding also creates one):
 //   -c externalProviders='{"ollama-cloud":{"secretArn":"arn:aws:secretsmanager:<region>:<account>:secret:<name>-<suffix>"}}'
 // Each binding takes only `secretArn` (complete ARN) and optional `kmsKeyArn`; key values are never
 // accepted here and are fetched by the runtime role from Secrets Manager at invocation time.

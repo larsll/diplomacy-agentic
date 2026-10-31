@@ -1,10 +1,15 @@
 import { readFileSync } from "node:fs";
 
-// ARN references only: the API key value is never read, stored, or passed through CDK. The
-// runtime role is granted read access to the secret and fetches the value itself at invocation.
+// The API key value is never read, stored, or passed through CDK. Without `secretArn` the agent
+// stack creates a secret holding an empty key for the operator to fill in; with it, an existing
+// secret is imported by ARN. The runtime role fetches the value itself at invocation.
 export interface ExternalProviderBinding {
-  readonly secretArn: string;
+  readonly secretArn?: string;
   readonly kmsKeyArn?: string;
+}
+
+export function managedSecretName(namespace: string, provider: string): string {
+  return `ai-diplomacy/${namespace}/${provider}`;
 }
 
 export interface ProviderRegistryEntry {
@@ -59,6 +64,16 @@ export function validateExternalProviders(
       );
     }
     const { secretArn, kmsKeyArn } = properties;
+    if (secretArn === undefined) {
+      if (kmsKeyArn !== undefined) {
+        throw new Error(
+          `externalProviders.${nameOf(provider)}.kmsKeyArn requires secretArn; ` +
+            "created secrets use the AWS managed key",
+        );
+      }
+      validated[provider] = {};
+      continue;
+    }
     if (typeof secretArn !== "string" || !SECRET_ARN_PATTERN.test(secretArn)) {
       throw new Error(
         `externalProviders.${nameOf(provider)}.secretArn must be a complete Secrets Manager secret ARN`,
@@ -77,21 +92,36 @@ export function validateExternalProviders(
   return validated;
 }
 
-// Accepts the CDK context value as either an object or a JSON string (what `-c key='{...}'`
-// yields). An unparseable string is rejected without echoing it.
+// Accepts the CDK context value as an object, a JSON object string (what `-c key='{...}'`
+// yields), or a comma-separated list of provider names (`-c externalProviders=ollama-cloud`),
+// each of which gets a created secret. An unparseable string is rejected without echoing it.
 export function parseExternalProvidersContext(
   contextValue: unknown,
   registry?: ProviderRegistry,
 ): Readonly<Record<string, ExternalProviderBinding>> | undefined {
-  if (contextValue === undefined || contextValue === null || contextValue === "") {
+  if (contextValue === undefined || contextValue === null) {
     return undefined;
   }
   let parsed: unknown = contextValue;
   if (typeof contextValue === "string") {
-    try {
-      parsed = JSON.parse(contextValue);
-    } catch {
-      throw new Error("Context externalProviders is not valid JSON");
+    const text = contextValue.trim();
+    if (text === "") {
+      return undefined;
+    }
+    if (text.startsWith("{")) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        throw new Error("Context externalProviders is not valid JSON");
+      }
+    } else {
+      parsed = Object.fromEntries(
+        text
+          .split(",")
+          .map((name) => name.trim())
+          .filter((name) => name !== "")
+          .map((name) => [name, {}]),
+      );
     }
   }
   return validateExternalProviders(parsed, registry);

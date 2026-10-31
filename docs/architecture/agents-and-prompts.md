@@ -142,8 +142,10 @@ The bundled catalog ships no external entries. An operator adds one only after
 `scripts/check_model_catalog.py --models <provider>/<modelId>` passes against a deployed Runtime
 with a provisioned key (live conformance needs real credentials and is not run in CI).
 
-**Credentials** are operator-managed Secrets Manager secrets (`{"apiKey": "..."}`) imported by
-ARN; the stack never creates, reads, or logs the value. Only the Runtime role may read the secret
+**Credentials** live in Secrets Manager (`{"apiKey": "..."}`). By default the agent stack creates
+`ai-diplomacy/<namespace>/<provider>` with an empty `apiKey` for the operator to fill in; an
+existing secret can instead be imported by ARN. The stack never reads, logs, or templates the real
+value. Only the Runtime role may read the secret
 (`secretsmanager:GetSecretValue` on the exact ARN, plus `kms:Decrypt` constrained to Secrets
 Manager when a customer-managed key is declared). The Runtime keeps the key in memory only, caches
 it for at most five minutes, and passes it to the OpenAI client as a per-request callable, so a

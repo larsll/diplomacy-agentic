@@ -366,8 +366,11 @@ describe("external provider validation", () => {
     );
   });
 
-  test("rejects a missing secretArn", () => {
-    expect(() => validateExternalProviders({ huggingface: {} })).toThrow(/secretArn/);
+  test("an empty binding means a created secret; kmsKeyArn requires secretArn", () => {
+    expect(validateExternalProviders({ huggingface: {} })).toEqual({ huggingface: {} });
+    expect(() => validateExternalProviders({ huggingface: { kmsKeyArn: OLLAMA_KMS_ARN } })).toThrow(
+      /kmsKeyArn requires secretArn/,
+    );
     expect(() => validateExternalProviders({ huggingface: "arn" })).toThrow(/must be an object/);
   });
 
@@ -394,12 +397,86 @@ describe("external provider validation", () => {
     },
   );
 
-  test("parses the context value as an object or a JSON string", () => {
+  test("parses the context value as an object, a JSON string, or provider names", () => {
     expect(parseExternalProvidersContext(valid)).toEqual(valid);
     expect(parseExternalProvidersContext(JSON.stringify(valid))).toEqual(valid);
     expect(parseExternalProvidersContext(undefined)).toBeUndefined();
     expect(parseExternalProvidersContext("")).toBeUndefined();
+    expect(parseExternalProvidersContext(" ")).toBeUndefined();
+    expect(parseExternalProvidersContext("ollama-cloud")).toEqual({ "ollama-cloud": {} });
+    expect(parseExternalProvidersContext(" ollama-cloud , huggingface ")).toEqual({
+      "ollama-cloud": {},
+      huggingface: {},
+    });
+    expect(() => parseExternalProvidersContext("openai")).toThrow(/is not an external provider/);
     expect(() => parseExternalProvidersContext(`{"x": "${SENTINEL}"`)).toThrow(/not valid JSON$/);
     expect(() => parseExternalProvidersContext(["ollama-cloud"])).toThrow(/must be an object/);
+  });
+});
+
+describe("a provider without secretArn gets a created secret", () => {
+  const template = (): Template =>
+    Template.fromStack(
+      buildStage({
+        externalProviders: { "ollama-cloud": {}, huggingface: { secretArn: HF_SECRET_ARN } },
+      }).applicationStacks[AGENT],
+    );
+
+  test("creates one named secret holding an empty apiKey, deleted with the sandbox stack", () => {
+    const created = template();
+
+    created.resourceCountIs("AWS::SecretsManager::Secret", 1);
+    created.hasResource("AWS::SecretsManager::Secret", {
+      Properties: {
+        Name: "ai-diplomacy/dev/ollama-cloud",
+        SecretString: JSON.stringify({ apiKey: "" }),
+      },
+      DeletionPolicy: "Delete",
+    });
+  });
+
+  test("grants the runtime read access to the created and the imported secret only", () => {
+    const created = template();
+    const [secretId] = Object.keys(created.findResources("AWS::SecretsManager::Secret"));
+
+    const resources = statementsWithAction(created, /^secretsmanager:/).map((s) => s.Resource);
+    expect(resources).toHaveLength(2);
+    expect(resources).toContainEqual({ Ref: secretId });
+    expect(resources).toContainEqual(HF_SECRET_ARN);
+    expect(statementsWithAction(created, /^kms:/)).toEqual([]);
+  });
+
+  test("passes the created secret's ARN to every runtime", () => {
+    const created = template();
+    const [secretId] = Object.keys(created.findResources("AWS::SecretsManager::Secret"));
+
+    created.allResourcesProperties("AWS::BedrockAgentCore::Runtime", {
+      EnvironmentVariables: Match.objectLike({
+        DIPLOMACY_ENABLED_EXTERNAL_PROVIDERS: "huggingface,ollama-cloud",
+        DIPLOMACY_PROVIDER_SECRET_ARNS: {
+          "Fn::Join": [
+            "",
+            [`{"huggingface":"${HF_SECRET_ARN}","ollama-cloud":"`, { Ref: secretId }, '"}'],
+          ],
+        },
+      }),
+    });
+  });
+
+  test("retained deployments keep the created secret", () => {
+    const stage = new AiDiplomacyStage(new App(), "prd", {
+      env: { account: "111111111111", region: "eu-central-1" },
+      namespace: "prd",
+      retain: true,
+      bundlePythonDependencies: false,
+      gameConfigPath: TEST_GAME_CONFIG_PATH,
+      modelCatalogPath: EXTERNAL_CATALOG_PATH,
+      externalProviders: { "ollama-cloud": {} },
+    });
+
+    Template.fromStack(stage.applicationStacks[AGENT]).hasResource("AWS::SecretsManager::Secret", {
+      Properties: { Name: "ai-diplomacy/prd/ollama-cloud" },
+      DeletionPolicy: "Retain",
+    });
   });
 });
