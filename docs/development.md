@@ -140,6 +140,12 @@ The check makes two real forced-tool-use calls and verifies usage is reported fo
 pinned (`org/model:backend`); prefer `apiFormat: "responses"` and justify any `chat_completions`
 entry with `responsesIncompatibility` and `conformanceEvidence`.
 
+For Ollama thinking models, check the supported levels and default with
+`curl -s https://ollama.com/api/show -d '{"model":"<modelId>"}'` (the `thinking` field) and set
+`additionalParams: {"reasoning": {"effort": "<level>"}}` to one of those exact names: an
+unsupported name (such as `medium` for GLM-5.3) silently falls back to the model default. GLM-5.3
+defaults to `max` and, uncapped, did not reach a tool call within the 90 s per-call deadline.
+
 ## Linting, formatting, type-checking
 
 **Python** (`engine/`, `lib/agents/`, `lib/api/`, `lib/config/`, `lib/orchestration/`, `scripts/`):
