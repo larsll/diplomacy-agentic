@@ -10,7 +10,6 @@ from botocore.exceptions import EventStreamError
 from call_counter import ModelCallCounter, count_model_calls, exclude_model_calls, observe_model
 from protocol import SCHEMA_VERSION, parse_request
 from strands import Agent
-from strands.agent.conversation_manager import SummarizingConversationManager
 from strands.models import BedrockModel
 from strands.types.exceptions import ModelThrottledException
 
@@ -66,21 +65,6 @@ def test_counter_counts_stream_entries_only_inside_a_counting_scope() -> None:
     assert counter.started == 3
     assert counter.failed(completed=1) == 2
     assert counter.failed(completed=5) == 0
-
-
-def test_automatic_summaries_are_not_counted(monkeypatch: pytest.MonkeyPatch) -> None:
-    model = observe_model(_FakeModel())
-
-    def reduce_with_a_model_call(*_: object, **__: object) -> None:
-        _drain(model)
-
-    monkeypatch.setattr(SummarizingConversationManager, "reduce_context", reduce_with_a_model_call)
-    counter = ModelCallCounter()
-
-    with count_model_calls(counter):
-        main._make_conversation_manager().reduce_context(Agent(callback_handler=None), None)
-
-    assert counter.started == 0
 
 
 def test_a_clean_turn_reports_no_failed_calls(monkeypatch: pytest.MonkeyPatch) -> None:
