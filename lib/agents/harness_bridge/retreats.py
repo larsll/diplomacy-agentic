@@ -20,6 +20,7 @@ from .messages import (
     _uniform_error_results,
     _uniform_success_results,
 )
+from .order_shape import with_order_shape_hint
 from .recovery import _recover_orders_fixed
 from .token_usage import ModelInvocationLog, add_token_usage
 from .validation import _salvage_valid_orders, _validate_retreat_orders
@@ -107,6 +108,7 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
             continue
 
         orders = submit_orders_call["input"]["orders"]
+        raw_orders = orders
         error_detail = _validate_retreat_orders(game_state, power, orders)
         if error_detail is not None:
             orders, error_detail = _recover_orders_fixed(
@@ -188,7 +190,7 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
                         "toolUseId": call["id"],
                         "status": "error",
                         "content": [
-                            {"text": error_detail}
+                            {"text": with_order_shape_hint(error_detail, "RETREATS", raw_orders)}
                             if call["id"] == submit_orders_call["id"]
                             else {
                                 "text": "Not evaluated: retreat order for this turn was rejected."

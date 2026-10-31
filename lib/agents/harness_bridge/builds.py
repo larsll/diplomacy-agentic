@@ -21,6 +21,7 @@ from .messages import (
     _uniform_error_results,
     _uniform_success_results,
 )
+from .order_shape import with_order_shape_hint
 from .recovery import _recover_build_unit_type, _recover_missing_build_type, _recover_orders_fixed
 from .token_usage import ModelInvocationLog, add_token_usage
 from .validation import _salvage_valid_orders, _validate_builds_orders
@@ -333,6 +334,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             continue
 
         orders = submit_orders_call["input"]["orders"]
+        raw_orders = orders
         orders, type_warnings = _recover_missing_build_type(power, orders)
         orders, unit_type_warnings = _recover_build_unit_type(power, orders)
         order_warnings = type_warnings + unit_type_warnings
@@ -468,7 +470,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                         "toolUseId": call["id"],
                         "status": "error",
                         "content": [
-                            {"text": error_detail}
+                            {"text": with_order_shape_hint(error_detail, "BUILDS", raw_orders)}
                             if call["id"] == submit_orders_call["id"]
                             else {"text": "Not evaluated: build order for this turn was rejected."}
                         ],

@@ -1408,6 +1408,61 @@ def test_orders_turn_handler_retries_move_with_no_recoverable_destination(
     assert tool_result["content"][0]["text"] == "PAR's MOVE order has no destination."
 
 
+def test_orders_retry_feedback_spells_out_order_fields_for_guessed_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Kimi K2.6 on Ollama (game f40003d1) guessed `order`/`unit`/`to` and got back only
+    "missing required field: type"; the retry feedback now names the expected fields."""
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {
+            "stream": _tool_use_stream(
+                "tool-1",
+                "submit_orders",
+                '{"orders":[{"location":"PAR","order":"MOVE","to":"BUR","unit":"ARMY"}]}',
+            )
+        },
+        {
+            "stream": _tool_use_stream(
+                "tool-2",
+                "submit_orders",
+                '{"orders":[{"type":"MOVE","location":"PAR","destination":"BUR"}]}',
+            )
+        },
+        {"stream": _tool_use_stream("tool-3", "submit_orders", '{"orders":[]}')},
+    ]
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    validate = Mock(side_effect=["Order is missing required field: type", None])
+    monkeypatch.setattr("agents.harness_bridge.orders._validate_orders", validate)
+    monkeypatch.setattr("agents.harness_bridge.orders.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", Mock())
+
+    result = orders_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"orderRetryLimit": 2, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    assert result["orders"] == [{"type": "MOVE", "location": "PAR", "destination": "BUR"}]
+    retry_messages = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
+    feedback = retry_messages[1]["content"][0]["toolResult"]["content"][0]["text"]
+    assert feedback.startswith(
+        "Order is missing required field: type orders[0] uses unknown field(s) 'order', 'to', "
+        "'unit' and is missing 'type'."
+    )
+    assert "'destination' (the target territory" in feedback
+    # The engine still sees the raw order; the hint changes only the text sent to the model.
+    assert validate.call_args_list[0].args[2] == [
+        {"location": "PAR", "order": "MOVE", "to": "BUR", "unit": "ARMY"}
+    ]
+
+
 def test_orders_turn_handler_degrades_with_model_text_when_no_tool_use(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

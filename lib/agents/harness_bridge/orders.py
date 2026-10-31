@@ -20,6 +20,7 @@ from .messages import (
     _uniform_error_results,
     _uniform_success_results,
 )
+from .order_shape import with_order_shape_hint
 from .recovery import _recover_move_destination, _recover_orders_fixed
 from .token_usage import ModelInvocationLog, add_token_usage
 from .validation import _salvage_valid_orders, _validate_orders
@@ -104,6 +105,7 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             continue
 
         orders = submit_orders_call["input"]["orders"]
+        raw_orders = orders
         orders, order_warnings = _recover_move_destination(power, orders)
         error_detail = _validate_orders(game_state, power, orders)
         if error_detail is not None:
@@ -201,7 +203,7 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                         "toolUseId": call["id"],
                         "status": "error",
                         "content": [
-                            {"text": error_detail}
+                            {"text": with_order_shape_hint(error_detail, "ORDERS", raw_orders)}
                             if call["id"] == submit_orders_call["id"]
                             else {
                                 "text": "Not evaluated: submit_orders for this turn was rejected."
