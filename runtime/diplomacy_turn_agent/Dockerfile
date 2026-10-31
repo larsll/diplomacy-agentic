@@ -19,7 +19,7 @@ COPY --chown=bedrock_agentcore:bedrock_agentcore runtime/diplomacy_turn_agent/ .
 COPY --chown=bedrock_agentcore:bedrock_agentcore engine/ ./engine/
 COPY --chown=bedrock_agentcore:bedrock_agentcore lib/agents/prompts/ ./prompts/
 COPY --chown=bedrock_agentcore:bedrock_agentcore lib/agents/schema/ ./schemas/
-COPY --chown=bedrock_agentcore:bedrock_agentcore lib/config/model-catalog.json ./model-catalog.json
+COPY --chown=bedrock_agentcore:bedrock_agentcore lib/config/__init__.py lib/config/catalog.py lib/config/providers.json lib/config/model-catalog.json ./config/
 RUN uv sync --frozen --no-dev \
     && uv pip install --python /app/.venv/bin/python ./engine/vendor/pydip
 

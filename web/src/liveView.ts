@@ -10,7 +10,8 @@
 // We never derive unit positions or supply centers from orders/resolutions here
 // — `pydip` remains the sole adjudication authority (see ADR 0001).
 
-import type { Frame } from "./api";
+import type { Frame, ModelCatalogEntry, ModelRef } from "./api";
+import { findCatalogEntry, hasMeteredPricing } from "./api";
 import { isBoardPayload } from "./components/replayMapSvg";
 import type { BoardPayload } from "./components/replayMapSvg";
 
@@ -91,6 +92,39 @@ export function calculateTokenUsageCost(
     usage.cacheReadInputTokens * cacheReadPrice +
     usage.cacheWriteInputTokens * cacheWritePrice
   ) / 1_000;
+}
+
+export interface TokenUsageCost {
+  /** USD cost, or null when it is unknown (model unresolved, unpriced, or subscription-billed). */
+  costUsd: number | null;
+  subscription: boolean;
+}
+
+/**
+ * Cost of token usage for one model, resolved by (provider, modelId) against the catalog.
+ * Unresolved, unpriced and subscription-billed models yield null rather than zero.
+ */
+export function tokenUsageCostForModel(
+  catalog: ModelCatalogEntry[],
+  model: ModelRef | undefined,
+  usage: TokenUsageTotals,
+): TokenUsageCost {
+  const entry = model ? findCatalogEntry(catalog, model) : undefined;
+  if (entry?.billing === "subscription") return { costUsd: null, subscription: true };
+  if (!hasMeteredPricing(entry)) return { costUsd: null, subscription: false };
+  return { costUsd: calculateTokenUsageCost(usage, entry), subscription: false };
+}
+
+/** Format a USD cost; an unknown cost is "n/a", never $0. */
+export function formatCostUsd(value: number | null | undefined): string {
+  return typeof value !== "number"
+    ? "n/a"
+    : value.toLocaleString("en-US", {
+        style: "currency",
+        currency: "USD",
+        minimumFractionDigits: 4,
+        maximumFractionDigits: 4,
+      });
 }
 
 export function tokenUsageActor(frame: Frame, payload: Record<string, unknown>): string {

@@ -73,6 +73,79 @@ All `aws` calls in these scripts and in manual inspection should pass `--no-cli-
 does not exist) — deploys are manual, human-triggered `make deploy`/`make deploy.web` runs against
 a chosen `namespace`. See [deferred-work.md](deferred-work.md).
 
+## External model providers
+
+`ollama-cloud` and `huggingface` are optional and **off by default**. When a power uses one,
+prompts, game state, and private press are sent to that provider outside AWS, so enabling it is an
+explicit operator decision per deployment. Subscription-billed models are not limited by the game's
+USD budget; until a token/quota allowance exists (follow-up work), only the provider plan's quota
+limits them.
+
+**Enable the provider** by listing it in `build.config` (or on the command line) and deploying:
+
+```bash
+# build.config
+externalProviders=ollama-cloud        # comma-separated: ollama-cloud,huggingface
+```
+
+```bash
+make deploy
+```
+
+The agent stack creates the secret `ai-diplomacy/<namespace>/<provider>` holding
+`{"apiKey":""}`. Until you fill it in, turns using the provider degrade as
+`PROVIDER_NOT_CONFIGURED`. The secret is deleted with the stack unless `retain=true`.
+
+**Store the key** in that secret (never in the repo, CDK context, environment variables, or chat).
+`read -s` keeps it out of your terminal and shell history:
+
+```bash
+read -rs KEY && aws secretsmanager put-secret-value --no-cli-pager --region eu-central-1 \
+  --secret-id ai-diplomacy/<namespace>/ollama-cloud \
+  --secret-string "$(jq -nc --arg k "$KEY" '{apiKey:$k}')"; unset KEY
+```
+
+The Secrets Manager console works as well. Use a dedicated key with the provider's spending limit
+set where it offers one. CloudFormation does not overwrite the stored value on later deploys.
+
+**Use an existing secret** instead (for example one encrypted with a customer-managed KMS key) by
+importing it by ARN through JSON context:
+
+```bash
+make deploy externalProviders='{"ollama-cloud":{"secretArn":"arn:aws:secretsmanager:<region>:<account>:secret:<name>-<suffix>","kmsKeyArn":"arn:aws:kms:…"}}'
+```
+
+`kmsKeyArn` is optional and needs `secretArn`. Any other property (such as an `apiKey`) is
+rejected at synth. Either way, only the Runtime role receives `secretsmanager:GetSecretValue` (and
+`kms:Decrypt` through Secrets Manager) on that exact secret; the API and developer roles do not.
+
+**Rotate or revoke:** `put-secret-value` again with the new key.
+Runtimes pick the new value within five minutes (immediately after a provider 401/403) without
+restarting sessions or losing conversations. Revoking the key at the provider, or deleting the
+secret, degrades affected turns as `PROVIDER_AUTH_FAILED` / `PROVIDER_NOT_CONFIGURED`. To audit
+access, search CloudTrail for `GetSecretValue` on the secret.
+
+**Roll back:** redeploy without `externalProviders`. The provider is disabled (new games using it
+are rejected; the SPA greys it out), the Runtime role loses access, and a created secret is deleted
+unless `retain=true`. Revoke the provider key separately; delete an imported secret yourself.
+
+**Add a catalog entry** only after it passes live conformance:
+
+```bash
+PYTHONPATH=lib python -m scripts.check_model_catalog --stage <you> --models ollama-cloud/<modelId>
+```
+
+The check makes two real forced-tool-use calls and verifies usage is reported for the exact
+`(provider, modelId)`. Record the result in the PR that adds the entry. Hugging Face IDs must be
+pinned (`org/model:backend`); prefer `apiFormat: "responses"` and justify any `chat_completions`
+entry with `responsesIncompatibility` and `conformanceEvidence`.
+
+For Ollama thinking models, check the supported levels and default with
+`curl -s https://ollama.com/api/show -d '{"model":"<modelId>"}'` (the `thinking` field) and set
+`additionalParams: {"reasoning": {"effort": "<level>"}}` to one of those exact names: an
+unsupported name (such as `medium` for GLM-5.3) silently falls back to the model default. GLM-5.3
+defaults to `max` and, uncapped, did not reach a tool call within the 90 s per-call deadline.
+
 ## Linting, formatting, type-checking
 
 **Python** (`engine/`, `lib/agents/`, `lib/api/`, `lib/config/`, `lib/orchestration/`, `scripts/`):

@@ -5,6 +5,11 @@ import { AgentStack } from "./agent-stack";
 import { ApiStack } from "./api-stack";
 import { DataStack } from "./data-stack";
 import { EngineStack } from "./engine-stack";
+import {
+  ExternalProviderBinding,
+  enabledProviderNames,
+  validateExternalProviders,
+} from "./external-providers";
 import { OrchestrationStack } from "./orchestration-stack";
 import { StageStack } from "./stage-stack";
 import { WebStack } from "./web-stack";
@@ -18,6 +23,8 @@ export interface AiDiplomacyStageProps extends StageProps {
   // Overridable so CDK tests can point at a fixture instead of the real deployment config.
   readonly gameConfigPath?: string;
   readonly modelCatalogPath?: string;
+  // Opt-in external model providers (ARN references to pre-created Secrets Manager secrets).
+  readonly externalProviders?: Readonly<Record<string, ExternalProviderBinding>>;
   // Optional registered domain (e.g. "example.com"); the SPA is served from
   // `diplomacy-\u003cnamespace\u003e.\u003cwebDomainName\u003e` against the existing Route 53 hosted zone.
   readonly webDomainName?: string;
@@ -31,6 +38,7 @@ export class AiDiplomacyStage extends Stage {
     // Tags applied at the App level don't cross Stage boundaries, so the
     // aws:ResourceTag/Application condition in the scoped IAM policy needs it added here.
     Tags.of(this).add("Application", "ai-diplomacy");
+    const externalProviders = validateExternalProviders(props.externalProviders);
     const dataStack = new DataStack(this, "Data", {
       env: props.env,
       stackName: `AiDiplomacy-Data-${props.namespace}`,
@@ -52,6 +60,7 @@ export class AiDiplomacyStage extends Stage {
       bundlePythonDependencies: props.bundlePythonDependencies ?? true,
       gameConfigPath: props.gameConfigPath,
       modelCatalogPath: props.modelCatalogPath,
+      externalProviders,
     });
     const orchestrationStack = new OrchestrationStack(this, "Orchestration", {
       env: props.env,
@@ -82,6 +91,7 @@ export class AiDiplomacyStage extends Stage {
       framesTable: dataStack.framesTable,
       gamesTable: dataStack.gamesTable,
       gameStateMachine: orchestrationStack.gameStateMachine,
+      enabledExternalProviders: enabledProviderNames(externalProviders),
       webOriginUrl: webStack.originUrl,
     });
     this.applicationStacks = [

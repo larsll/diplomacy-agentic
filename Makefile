@@ -21,13 +21,17 @@ export PYTHONPATH := lib
 namespace ?= dev
 retain ?=
 webDomainName ?=
+externalProviders ?=
 ifneq ($(strip $(retain)),)
 retain_arg := -c retain=$(retain)
 endif
 ifneq ($(strip $(webDomainName)),)
 web_domain_arg := -c webDomainName=$(webDomainName)
 endif
-CDK_CONTEXT := -c namespace=$(namespace) $(retain_arg) $(web_domain_arg)
+ifneq ($(strip $(externalProviders)),)
+external_providers_arg := -c externalProviders='$(strip $(externalProviders))'
+endif
+CDK_CONTEXT := -c namespace=$(namespace) $(retain_arg) $(web_domain_arg) $(external_providers_arg)
 
 ## ----------------------------------------------------------------------------
 .PHONY: help

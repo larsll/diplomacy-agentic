@@ -15,10 +15,12 @@ from agents.adapter_types import (
     AgentMalformedOutputError,
     AgentTimeoutError,
     BedrockThrottlingError,
+    ProviderAuthenticationError,
+    ProviderConfigurationError,
 )
 from agents.runtime_bridge.client import RuntimeModelInvocation, invoke_runtime_once
 
-from ._common import _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS, _log_event, _model_catalog_by_id
+from ._common import _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS, _log_event, _model_catalog_entry
 from .token_usage import ModelInvocationLog
 
 
@@ -62,6 +64,7 @@ def _invoke_once(
     timeout_s: int = _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS,
     model_invocations: list[RuntimeModelInvocation] | None = None,
     stage: str = "TURN",
+    provider: str | None = None,
 ) -> list[dict[str, Any]]:
     """Call invoke_harness once and return its tool calls, raising on infra/protocol failures."""
     if ":runtime/" in harness_arn:
@@ -74,6 +77,7 @@ def _invoke_once(
             messages=messages,
             timeout_s=timeout_s,
             model_id=model_id,
+            provider=provider,
         )
         if result.model_invocations:
             # Import locally to avoid a client <-> usage module import cycle.
@@ -96,6 +100,11 @@ def _invoke_once(
                         model_invocations.failed_calls or 0
                     ) + result.failed_model_calls
                 model_invocations.model_id = model_invocations.model_id or model_id
+                model_invocations.provider = model_invocations.provider or provider
+        if result.stop_reason == "provider_not_configured":
+            raise ProviderConfigurationError("Provider is not configured for this deployment")
+        if result.stop_reason == "provider_auth_failed":
+            raise ProviderAuthenticationError("Provider rejected the configured credentials")
         if result.stop_reason == "model_unavailable":
             raise BedrockThrottlingError("Model was temporarily unavailable inside the Runtime")
         if result.stop_reason == "agent_busy":
@@ -124,14 +133,15 @@ def _invoke_once(
         gameId=game_id,
         power=power,
         modelId=model_id,
+        provider=provider,
         actorId=invoke_kwargs["actorId"],
         runtimeSessionId=invoke_kwargs["runtimeSessionId"],
         promptText=_extract_prompt_text(messages),
         requestMessages=messages,
     )
     if model_id:
+        catalog_entry = _model_catalog_entry(provider, model_id)
         bedrock_model_config: dict[str, Any] = {"modelId": model_id}
-        catalog_entry = _model_catalog_by_id().get(model_id, {})
         # The catalog stores the exact object that belongs at bedrockModelConfig.additionalParams,
         # already shaped per model's apiFormat (nested additionalModelRequestFields for
         # Claude/converse_stream, flat reasoning for responses). Forward it with no re-wrapping.

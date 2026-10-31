@@ -4,6 +4,8 @@ from typing import Any
 
 import pytest
 
+from config.catalog import provider_registry, validate_catalog
+
 _CATALOG: list[dict[str, Any]] = json.loads(
     (Path(__file__).parents[1] / "model-catalog.json").read_text(encoding="utf-8")
 )
@@ -15,13 +17,18 @@ def _ids(entries: list[dict[str, Any]]) -> list[str]:
     return [entry["modelId"] for entry in entries]
 
 
-def test_model_ids_are_unique() -> None:
-    assert len(set(_ids(_CATALOG))) == len(_CATALOG)
+def test_model_provider_pairs_are_unique() -> None:
+    pairs = [(entry["provider"], entry["modelId"]) for entry in _CATALOG]
+    assert len(set(pairs)) == len(pairs)
+
+
+def test_bundled_catalog_is_valid() -> None:
+    validate_catalog(_CATALOG)
 
 
 @pytest.mark.parametrize("entry", _CATALOG, ids=_ids(_CATALOG))
 def test_entry_declares_a_supported_endpoint_and_api_format(entry: dict[str, Any]) -> None:
-    assert entry["provider"] in {"bedrock-runtime", "bedrock-mantle"}
+    assert entry["provider"] in provider_registry()
     assert entry.get("apiFormat", "converse_stream") in {
         "converse_stream",
         *_OPENAI_COMPATIBLE_FORMATS,

@@ -7,14 +7,15 @@ import Header from "@cloudscape-design/components/header";
 import Modal from "@cloudscape-design/components/modal";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 
-import type { GameConfig, ModelCatalogEntry } from "../api";
-import { modelLabel } from "../api";
+import type { GameConfig, ModelCatalogEntry, ProviderStatus } from "../api";
+import { findCatalogEntry, modelLabel, providerLabel } from "../api";
 
 interface GameConfigModalProps {
   visible: boolean;
   onClose: () => void;
   config: GameConfig | null;
   modelCatalog: ModelCatalogEntry[];
+  providers?: ProviderStatus[];
 }
 
 /**
@@ -32,21 +33,24 @@ export default function GameConfigModal({
   onClose,
   config,
   modelCatalog,
+  providers,
 }: GameConfigModalProps) {
   const powerRows = useMemo(() => {
     if (!config) return [];
     return Object.entries(config.powers).map(([power, selection]) => {
-      const entry = modelCatalog.find((candidate) => candidate.modelId === selection.modelId);
-      // The saved model identifier is the authoritative fallback when catalog
-      // metadata is missing (see issue #119 acceptance criteria).
+      const entry = findCatalogEntry(modelCatalog, selection);
+      // The saved model identity is the authoritative fallback when catalog metadata is
+      // missing (see issue #119 acceptance criteria); keep the provider so it stays unambiguous.
       return {
         key: power,
         power,
-        label: entry ? modelLabel(entry) : selection.modelId,
+        label: entry
+          ? modelLabel(entry, providers)
+          : `${selection.modelId} - ${providerLabel(selection.provider, providers)}`,
         promptOverride: selection.promptOverride,
       };
     });
-  }, [config, modelCatalog]);
+  }, [config, modelCatalog, providers]);
 
   return (
     <Modal

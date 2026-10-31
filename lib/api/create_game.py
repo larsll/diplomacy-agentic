@@ -7,7 +7,6 @@ import os
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
-from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
@@ -15,9 +14,14 @@ import boto3
 
 from api.authz import CREATOR, require_role
 from api.cors import cors_headers
+from config.catalog import (
+    enabled_external_providers,
+    find_entry,
+    is_subscription_billed,
+    load_catalog,
+)
 from config.game_config import InvalidGameConfigError, merge_game_config
 
-_CONFIG_DIR = Path(__file__).parent.parent / "config"
 _MOVEMENT_PHASES_ESTIMATE = 10
 _ADJUSTMENT_PHASES_ESTIMATE = 5
 
@@ -28,11 +32,15 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         return denied
     try:
         body = json.loads(event.get("body") or "{}")
-        resolved_config = merge_game_config(body, defaults=_load_default_config())
+        resolved_config = merge_game_config(
+            body, defaults=_load_default_config(), enabled_providers=enabled_external_providers()
+        )
     except (InvalidGameConfigError, json.JSONDecodeError) as error:
         return _response(event, 400, {"message": str(error)})
 
-    cost_estimate = _estimate_cost(resolved_config)
+    catalog = load_catalog()
+    cost_estimate = _estimate_cost(resolved_config, catalog)
+    unmetered_powers = _unmetered_powers(resolved_config, catalog)
     game_id = str(uuid4())
     now = datetime.now(UTC).isoformat()
     created_by = event["requestContext"]["authorizer"]["claims"]["sub"]
@@ -60,9 +68,18 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         "status": "RUNNING",
         "costEstimateUsd": cost_estimate,
     }
-    warning = _budget_warning(resolved_config["budget"]["maxSpendUsd"], cost_estimate)
-    if warning:
-        response_body["warning"] = warning
+    warnings = [
+        warning
+        for warning in (
+            _budget_warning(resolved_config["budget"]["maxSpendUsd"], cost_estimate),
+            _unmetered_warning(unmetered_powers),
+        )
+        if warning
+    ]
+    if warnings:
+        response_body["warning"] = " ".join(warnings)
+    if unmetered_powers:
+        response_body["unmeteredPowers"] = unmetered_powers
     return _response(event, 201, response_body)
 
 
@@ -91,16 +108,7 @@ def _to_dynamodb_value(value: Any) -> Any:
     return value
 
 
-def _estimate_cost(config: Mapping[str, Any]) -> dict[str, float]:
-    with (_CONFIG_DIR / "model-catalog.json").open(encoding="utf-8") as catalog_file:
-        catalog = json.load(catalog_file)
-    pricing = {
-        (entry["provider"], entry["modelId"]): (
-            entry["inputPricePer1k"],
-            entry["outputPricePer1k"],
-        )
-        for entry in catalog
-    }
+def _estimate_cost(config: Mapping[str, Any], catalog: list[dict[str, Any]]) -> dict[str, float]:
     negotiation_calls_per_power = (
         config["timing"]["maxNegotiationRounds"]
         * config["timing"]["maxMessagesPerAgentPerRound"]
@@ -108,12 +116,32 @@ def _estimate_cost(config: Mapping[str, Any]) -> dict[str, float]:
     )
     estimated_cost = 0.0
     for selection in config["powers"].values():
-        input_price, output_price = pricing[(selection["provider"], selection["modelId"])]
+        entry = find_entry(catalog, selection["provider"], selection["modelId"])
+        if is_subscription_billed(entry):
+            continue
+        input_price, output_price = entry["inputPricePer1k"], entry["outputPricePer1k"]
         negotiation_cost = negotiation_calls_per_power * (input_price * 0.5 + output_price * 0.25)
         order_cost = _MOVEMENT_PHASES_ESTIMATE * (input_price + output_price * 0.25)
         adjustment_cost = _ADJUSTMENT_PHASES_ESTIMATE * (input_price + output_price * 0.25)
         estimated_cost += negotiation_cost + order_cost + adjustment_cost
     return {"minimum": round(estimated_cost * 0.75, 2), "maximum": round(estimated_cost * 1.25, 2)}
+
+
+def _unmetered_powers(config: Mapping[str, Any], catalog: list[dict[str, Any]]) -> list[str]:
+    return sorted(
+        power
+        for power, selection in config["powers"].items()
+        if is_subscription_billed(find_entry(catalog, selection["provider"], selection["modelId"]))
+    )
+
+
+def _unmetered_warning(powers: list[str]) -> str | None:
+    if not powers:
+        return None
+    return (
+        f"{', '.join(powers)} use subscription billing: their usage is not included in the USD "
+        "estimate and is not limited by the USD budget."
+    )
 
 
 def _budget_warning(budget: float, estimate: Mapping[str, float]) -> str | None:

@@ -313,7 +313,7 @@ def test_request_model_selects_the_agent_model(
 
     agent.stream_async = no_events
 
-    def get_agent(_session: str, _actor: str, model_id: str) -> Mock:
+    def get_agent(_session: str, _actor: str, model_id: str, _provider: str | None = None) -> Mock:
         selected.append(model_id)
         return agent
 
@@ -530,7 +530,7 @@ def test_parse_request_accepts_timeout_seconds() -> None:
 
 
 def test_session_agent_is_bound_to_its_first_model(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(main, "load_model", lambda model_id: Mock(name=model_id))
+    monkeypatch.setattr(main, "load_model", lambda model_id, provider=None: Mock(name=model_id))
     monkeypatch.setattr(main, "get_memory_session_manager", lambda *_: None)
     monkeypatch.setattr(main, "Agent", lambda **_: Mock())
     monkeypatch.setenv("DIPLOMACY_ROLE", "GERMANY")
@@ -541,7 +541,7 @@ def test_session_agent_is_bound_to_its_first_model(monkeypatch: pytest.MonkeyPat
 
     assert get_agent("session", "actor", "global.openai.gpt-5.6-terra") is first
     with pytest.raises(ValueError, match="bound to model"):
-        get_agent("session", "actor", "eu.anthropic.claude-sonnet-5")
+        get_agent("session", "actor", "global.anthropic.claude-sonnet-5")
 
 
 def test_truncation_returns_usage_but_never_partial_tool_calls(

@@ -15,6 +15,7 @@ class RuntimeRequest:
     stage: str
     actor_id: str
     model_id: str | None = None
+    provider: str | None = None
     timeout_seconds: int | None = None
 
 
@@ -37,6 +38,9 @@ def parse_request(payload: object) -> RuntimeRequest:
     model_id = payload.get("modelId")
     if model_id is not None and (not isinstance(model_id, str) or not model_id):
         raise ValueError("Runtime request modelId must be a non-empty string")
+    provider = payload.get("provider")
+    if provider is not None and (not isinstance(provider, str) or not provider):
+        raise ValueError("Runtime request provider must be a non-empty string")
     timeout_seconds = payload.get("timeoutSeconds")
     if timeout_seconds is not None and (
         not isinstance(timeout_seconds, int)
@@ -51,6 +55,7 @@ def parse_request(payload: object) -> RuntimeRequest:
         stage=payload["stage"],
         actor_id=payload["actorId"],
         model_id=model_id,
+        provider=provider,
         timeout_seconds=timeout_seconds,
     )
 

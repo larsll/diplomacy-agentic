@@ -46,6 +46,7 @@ def _diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
                 game_id=game_id,
                 power=power,
                 model_id=event.get("modelId"),
+                provider=event.get("provider"),
                 messages=messages,
                 timeout_s=timeout_s,
                 model_invocations=model_invocations,

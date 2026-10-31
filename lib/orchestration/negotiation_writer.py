@@ -178,13 +178,35 @@ def _validate_send_messages(power: str, message_input: Any, remaining_budget: in
         recipient = _RECIPIENT_ALIASES.get(str(recipient_value), recipient_value)
         body = message_map.get("body")
         if recipient not in POWERS | {"PUBLIC"} or recipient == power:
-            return f"messages[{index}] has an invalid recipient: {recipient_value!r}."
+            return f"messages[{index}] has an invalid recipient: {recipient_value!r}." + (
+                _message_shape_hint(index, message_map)
+            )
         if not isinstance(body, str) or not body.strip():
-            return f"messages[{index}] must have a non-empty 'body'."
+            return f"messages[{index}] must have a non-empty 'body'." + (
+                _message_shape_hint(index, message_map)
+            )
         # Normalize the alias in place so the caller doesn't need to redo this resolution.
         message_map["to"] = recipient
         messages[index] = message_map
     return None
+
+
+def _message_shape_hint(index: int, message: Mapping[str, Any]) -> str:
+    """Spell out the message fields when the model used other field names.
+
+    Observed (Kimi K2.6 on Ollama Cloud, game f40003d1): models that do not see the nested
+    schema guess `recipient`/`content`; naming only the missing field leaves them guessing.
+    """
+    unknown = sorted(str(key) for key in message if key not in ("to", "body"))
+    if not unknown and "to" in message and "body" in message:
+        return ""
+    used = ""
+    if unknown:
+        used = f" messages[{index}] used unknown field(s) {', '.join(map(repr, unknown))}."
+    return (
+        f"{used} Each message must be an object using only 'to' (a power name or PUBLIC) and "
+        "'body' (the message text)."
+    )
 
 
 def build_pass_frame(

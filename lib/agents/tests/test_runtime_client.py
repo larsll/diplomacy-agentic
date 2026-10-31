@@ -1,5 +1,6 @@
 import io
 import json
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -211,3 +212,63 @@ def test_parses_failed_model_calls_leniently(
     )
 
     assert result.failed_model_calls == expected
+
+
+def _invoke(
+    monkeypatch: pytest.MonkeyPatch, payload: dict[str, object], **kwargs: object
+) -> tuple[Any, ...]:
+    client = Mock()
+    client.invoke_agent_runtime.return_value = _response(payload)
+    monkeypatch.setattr("agents.runtime_bridge.client.boto3.client", Mock(return_value=client))
+    result = invoke_runtime_once(
+        runtime_arn="runtime",
+        game_id="game",
+        power="AUSTRIA",
+        stage="TURN",
+        logical_turn_id="turn",
+        messages=[],
+        timeout_s=90,
+        **kwargs,  # type: ignore[arg-type]
+    )
+    return result, client
+
+
+def test_provider_is_sent_with_the_model_id_and_bound_to_reported_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, client = _invoke(
+        monkeypatch, _payload(), model_id="eu.anthropic.claude-sonnet-5", provider="bedrock-runtime"
+    )
+
+    sent = json.loads(client.invoke_agent_runtime.call_args.kwargs["payload"])
+    assert sent["provider"] == "bedrock-runtime"
+    assert result.model_invocations[0].provider == "bedrock-runtime"
+
+
+def test_provider_is_omitted_from_legacy_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, client = _invoke(monkeypatch, _payload())
+
+    assert "provider" not in json.loads(client.invoke_agent_runtime.call_args.kwargs["payload"])
+
+
+def test_runtime_reporting_a_different_provider_is_malformed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = _payload()
+    payload["modelInvocations"][0]["provider"] = "huggingface"  # type: ignore[index]
+
+    with pytest.raises(AgentMalformedOutputError, match="provider"):
+        _invoke(monkeypatch, payload, model_id="m", provider="ollama-cloud")
+
+
+@pytest.mark.parametrize("stop_reason", ["provider_not_configured", "provider_auth_failed"])
+def test_accepts_provider_failure_stop_reasons(
+    monkeypatch: pytest.MonkeyPatch, stop_reason: str
+) -> None:
+    payload = _payload()
+    payload["stopReason"] = stop_reason
+    payload["toolCalls"] = []
+
+    result, _ = _invoke(monkeypatch, payload)
+
+    assert result.stop_reason == stop_reason

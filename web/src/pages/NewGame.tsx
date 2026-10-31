@@ -16,8 +16,16 @@ import Table from "@cloudscape-design/components/table";
 import Textarea from "@cloudscape-design/components/textarea";
 import { useNavigate } from "react-router-dom";
 
-import type { GameConfig, ModelCatalogEntry, PowerSelection } from "../api";
-import { createGame, getConfig, modelLabel } from "../api";
+import type { GameConfig, ModelCatalogEntry, ProviderStatus } from "../api";
+import { createGame, getConfig, modelKey, modelLabel } from "../api";
+import {
+  buildModelOptions,
+  buildPowerOverrides,
+  disabledProviderError,
+  externalProviderNotices,
+  selectionLabel,
+  type ModelPair,
+} from "../newGameModels";
 
 const POWERS = ["AUSTRIA", "ENGLAND", "FRANCE", "GERMANY", "ITALY", "RUSSIA", "TURKEY"] as const;
 
@@ -25,10 +33,11 @@ export default function NewGame() {
   const navigate = useNavigate();
   const [defaultConfig, setDefaultConfig] = useState<GameConfig | null>(null);
   const [modelCatalog, setModelCatalog] = useState<ModelCatalogEntry[]>([]);
+  const [providers, setProviders] = useState<ProviderStatus[] | undefined>(undefined);
   const [timing, setTiming] = useState<GameConfig["timing"] | null>(null);
   const [maxSpendUsd, setMaxSpendUsd] = useState("5");
   const [promptOverrides, setPromptOverrides] = useState<Record<string, string>>({});
-  const [modelSelections, setModelSelections] = useState<Record<string, string>>({});
+  const [modelSelections, setModelSelections] = useState<Record<string, ModelPair>>({});
   const [debugTrace, setDebugTrace] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -41,9 +50,10 @@ export default function NewGame() {
 
   useEffect(() => {
     getConfig()
-      .then(({ defaultConfig, modelCatalog }) => {
+      .then(({ defaultConfig, modelCatalog, providers }) => {
         setDefaultConfig(defaultConfig);
         setModelCatalog(modelCatalog);
+        setProviders(providers);
         setTiming(defaultConfig.timing);
         setMaxSpendUsd(String(defaultConfig.budget.maxSpendUsd));
       })
@@ -51,20 +61,13 @@ export default function NewGame() {
       .finally(() => setLoading(false));
   }, []);
 
-  const modelDisplayName = useMemo(() => {
-    const catalog = new Map(modelCatalog.map((entry) => [entry.modelId, modelLabel(entry)]));
-    return (modelId: string) => catalog.get(modelId) ?? modelId;
-  }, [modelCatalog]);
+  const entryLabel = useMemo(
+    () => (entry: ModelCatalogEntry) => modelLabel(entry, providers),
+    [providers],
+  );
   const modelOptions = useMemo(
-    () =>
-      modelCatalog
-        .map((entry) => ({
-          value: entry.modelId,
-          label: modelLabel(entry),
-          description: entry.modelId,
-        }))
-        .sort((a, b) => a.label.localeCompare(b.label)),
-    [modelCatalog],
+    () => buildModelOptions(modelCatalog, providers, entryLabel),
+    [modelCatalog, providers, entryLabel],
   );
 
   if (loading) return <Spinner />;
@@ -72,29 +75,31 @@ export default function NewGame() {
     return <Alert type="error">{error ?? "Unable to load game configuration."}</Alert>;
   }
 
-  const selectedModelId = (power: string) =>
-    modelSelections[power] ?? defaultConfig.powers[power].modelId;
+  const selectedModel = (power: string): ModelPair =>
+    modelSelections[power] ?? {
+      provider: defaultConfig.powers[power].provider,
+      modelId: defaultConfig.powers[power].modelId,
+    };
+  const effectiveModels = Object.fromEntries(
+    POWERS.map((power) => [power, selectedModel(power)]),
+  );
+  const providerError = disabledProviderError(POWERS, effectiveModels, providers);
+  const externalNotices = externalProviderNotices(POWERS, effectiveModels, providers);
 
   async function handleSubmit() {
-    setSubmitting(true);
     setError(null);
+    if (providerError) {
+      setError(providerError);
+      return;
+    }
+    setSubmitting(true);
     try {
-      const powers: Record<string, Partial<PowerSelection>> = {};
-      for (const power of POWERS) {
-        const override: Partial<PowerSelection> = {};
-        const modelId = selectedModelId(power);
-        if (modelId !== defaultConfig!.powers[power].modelId) {
-          const entry = modelCatalog.find((candidate) => candidate.modelId === modelId)!;
-          override.provider = entry.provider;
-          override.modelId = modelId;
-        }
-        if (promptOverrides[power]?.trim()) {
-          override.promptOverride = promptOverrides[power].trim();
-        }
-        if (Object.keys(override).length > 0) {
-          powers[power] = override;
-        }
-      }
+      const powers = buildPowerOverrides(
+        POWERS,
+        defaultConfig!.powers,
+        modelSelections,
+        promptOverrides,
+      );
       const response = await createGame({
         timing: timing!,
         budget: { maxSpendUsd: Number(maxSpendUsd) },
@@ -134,29 +139,45 @@ export default function NewGame() {
         )}
 
         <Container header={<Header variant="h2">Powers</Header>}>
+          <SpaceBetween size="s">
+            {externalNotices.map((notice) => (
+              <Alert key={notice} type="info">
+                {notice}
+              </Alert>
+            ))}
           <Table
             columnDefinitions={[
               { id: "power", header: "Power", cell: (item) => item.power },
               {
                 id: "model",
                 header: "Model",
-                cell: (item) => (
-                  <Select
-                    selectedOption={{
-                      value: selectedModelId(item.power),
-                      label: modelDisplayName(selectedModelId(item.power)),
-                    }}
-                    options={modelOptions}
-                    onChange={({ detail }) =>
-                      setModelSelections((prev) => ({
-                        ...prev,
-                        [item.power]: detail.selectedOption.value!,
-                      }))
-                    }
-                    ariaLabel={`Model for ${item.power}`}
-                    expandToViewport
-                  />
-                ),
+                cell: (item) => {
+                  const model = selectedModel(item.power);
+                  return (
+                    <Select
+                      selectedOption={{
+                        value: modelKey(model.provider, model.modelId),
+                        label: selectionLabel(modelCatalog, model, providers, entryLabel),
+                      }}
+                      options={modelOptions}
+                      invalid={disabledProviderError([item.power], effectiveModels, providers) !== null}
+                      onChange={({ detail }) => {
+                        const entry = modelCatalog.find(
+                          (candidate) =>
+                            modelKey(candidate.provider, candidate.modelId) ===
+                            detail.selectedOption.value,
+                        );
+                        if (!entry) return;
+                        setModelSelections((prev) => ({
+                          ...prev,
+                          [item.power]: { provider: entry.provider, modelId: entry.modelId },
+                        }));
+                      }}
+                      ariaLabel={`Model for ${item.power}`}
+                      expandToViewport
+                    />
+                  );
+                },
               },
               {
                 id: "override",
@@ -175,6 +196,7 @@ export default function NewGame() {
             items={POWERS.map((power) => ({ power }))}
             variant="embedded"
           />
+          </SpaceBetween>
         </Container>
 
         <Container header={<Header variant="h2">Settings</Header>}>

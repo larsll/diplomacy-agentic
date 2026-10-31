@@ -21,6 +21,7 @@ from .messages import (
     _uniform_error_results,
     _uniform_success_results,
 )
+from .order_shape import with_order_shape_hint
 from .recovery import _recover_build_unit_type, _recover_missing_build_type, _recover_orders_fixed
 from .token_usage import ModelInvocationLog, add_token_usage
 from .validation import _salvage_valid_orders, _validate_builds_orders
@@ -116,6 +117,7 @@ def _confirm_build_forfeiture(
             game_id=game_id,
             power=power,
             model_id=event.get("modelId"),
+            provider=event.get("provider"),
             messages=messages,
             timeout_s=event["config"]["timing"]["modelCallTimeoutSeconds"],
             model_invocations=model_invocations,
@@ -138,6 +140,7 @@ def _confirm_build_forfeiture(
             game_id=game_id,
             power=power,
             model_id=event.get("modelId"),
+            provider=event.get("provider"),
             timeout_s=event["config"]["timing"]["modelCallTimeoutSeconds"],
             tool_calls=tool_calls,
             tool_results=_uniform_success_results(
@@ -154,6 +157,7 @@ def _confirm_build_forfeiture(
             game_id=game_id,
             power=power,
             model_id=event.get("modelId"),
+            provider=event.get("provider"),
             timeout_s=event["config"]["timing"]["modelCallTimeoutSeconds"],
             tool_calls=tool_calls,
             tool_results=_uniform_success_results(
@@ -184,6 +188,7 @@ def _confirm_build_forfeiture(
         event["gameState"],
         harness_arn=event["harnessArn"],
         model_id=event.get("modelId"),
+        provider=event.get("provider"),
         timeout_s=event["config"]["timing"]["modelCallTimeoutSeconds"],
         tool_calls=tool_calls,
         submit_orders_tool_id=submit_orders_call["id"],
@@ -261,6 +266,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 game_id=game_id,
                 power=power,
                 model_id=event.get("modelId"),
+                provider=event.get("provider"),
                 messages=messages,
                 timeout_s=timeout_s,
                 model_invocations=model_invocations,
@@ -328,6 +334,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             continue
 
         orders = submit_orders_call["input"]["orders"]
+        raw_orders = orders
         orders, type_warnings = _recover_missing_build_type(power, orders)
         orders, unit_type_warnings = _recover_build_unit_type(power, orders)
         order_warnings = type_warnings + unit_type_warnings
@@ -382,6 +389,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                     game_id=game_id,
                     power=power,
                     model_id=event.get("modelId"),
+                    provider=event.get("provider"),
                     timeout_s=timeout_s,
                     tool_calls=tool_calls,
                     tool_results=_uniform_success_results(
@@ -413,6 +421,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 game_state,
                 harness_arn=event["harnessArn"],
                 model_id=event.get("modelId"),
+                provider=event.get("provider"),
                 timeout_s=timeout_s,
                 tool_calls=tool_calls,
                 submit_orders_tool_id=submit_orders_call["id"],
@@ -461,7 +470,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                         "toolUseId": call["id"],
                         "status": "error",
                         "content": [
-                            {"text": error_detail}
+                            {"text": with_order_shape_hint(error_detail, "BUILDS", raw_orders)}
                             if call["id"] == submit_orders_call["id"]
                             else {"text": "Not evaluated: build order for this turn was rejected."}
                         ],

@@ -52,6 +52,7 @@ def _narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
                 game_id=game_id,
                 power="NARRATOR",
                 model_id=event.get("modelId"),
+                provider=event.get("provider"),
                 messages=messages,
                 timeout_s=timeout_s,
                 model_invocations=model_invocations,

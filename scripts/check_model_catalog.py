@@ -1,6 +1,10 @@
 """Check that every model-catalog entry works against the deployed AgentCore Runtime.
 
-Usage: PYTHONPATH=lib python -m scripts.check_model_catalog --stage dev [--models ID ...]
+Usage: PYTHONPATH=lib python -m scripts.check_model_catalog --stage dev [--models SELECTOR ...]
+
+A SELECTOR is `provider/modelId` (for example `ollama-cloud/gpt-oss:120b`) or a bare modelId, which
+selects every provider's entry with that ID. External providers must be enabled for the stage
+(`externalProviders` CDK context) with a provisioned key before their entries can pass.
 
 Each model gets its own throwaway Runtime session on one national Runtime, with the model
 selected per request (as a real game does). Each check makes two real model calls:
@@ -21,7 +25,6 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 import boto3
@@ -37,8 +40,8 @@ from agents.runtime_bridge.client import (
     _runtime_session_id,
     invoke_runtime_once,
 )
+from config.catalog import entry_key, load_catalog, provider_registry
 
-_CATALOG_PATH = Path(__file__).parents[1] / "lib" / "config" / "model-catalog.json"
 _PROMPT = (
     "This is an infrastructure configuration check, not a game turn. "
     "Call the end_negotiation tool now. Do not send messages or write any other text."
@@ -70,8 +73,10 @@ def _runtime_arn(stage: str, power: str, region: str) -> str:
     return str(matches[0])
 
 
-def _usage(model_id: str, result: RuntimeInvocation) -> dict[str, int]:
-    foreign = {item.model_id for item in result.model_invocations} - {model_id}
+def _usage(model_id: str, provider: str, result: RuntimeInvocation) -> dict[str, int]:
+    foreign = {(item.provider or provider, item.model_id) for item in result.model_invocations} - {
+        (provider, model_id)
+    }
     if foreign:
         raise ValueError(f"Runtime reported usage for other model(s): {sorted(foreign)}")
     if not result.model_invocations:
@@ -90,6 +95,8 @@ def _usage(model_id: str, result: RuntimeInvocation) -> dict[str, int]:
 
 
 def _require_tool_call(result: RuntimeInvocation, attempt: str) -> None:
+    if result.stop_reason in ("provider_not_configured", "provider_auth_failed"):
+        raise ValueError(f"{attempt}: {result.stop_reason}")
     if result.stop_reason == "max_tokens":
         raise ValueError(f"{attempt}: output token limit reached before a tool call")
     if not result.tool_calls:
@@ -127,7 +134,8 @@ def check_model(
 ) -> ModelCheck:
     model_id = entry["modelId"]
     check = ModelCheck(model_id, entry["provider"], entry.get("apiFormat", "converse_stream"))
-    game_id = f"modelcheck-{run_id}-{model_id}"
+    provider = entry["provider"]
+    game_id = f"modelcheck-{run_id}-{provider}-{model_id}".replace("/", "-")
     invoke = {
         "runtime_arn": runtime_arn,
         "game_id": game_id,
@@ -136,6 +144,7 @@ def check_model(
         "logical_turn_id": f"{game_id}:check",
         "timeout_s": timeout_s,
         "model_id": model_id,
+        "provider": provider,
     }
     started_ms = int(time.time() * 1000)
     try:
@@ -143,7 +152,7 @@ def check_model(
             **invoke, messages=[{"role": "user", "content": [{"text": _PROMPT}]}]
         )
         _require_tool_call(first, "first call")
-        check.calls.append(_usage(model_id, first))
+        check.calls.append(_usage(model_id, provider, first))
         tool_results = [
             {
                 "toolResult": {
@@ -156,7 +165,7 @@ def check_model(
         ]
         second = invoke_runtime_once(**invoke, messages=[{"role": "user", "content": tool_results}])
         _require_tool_call(second, "continuation")
-        check.calls.append(_usage(model_id, second))
+        check.calls.append(_usage(model_id, provider, second))
         check.ok = True
     except ClientError as error:
         detail = _runtime_error_detail(
@@ -171,6 +180,33 @@ def check_model(
     ) as error:
         check.error = f"{type(error).__name__}: {error}"
     return check
+
+
+def split_selectors(arguments: list[str] | None) -> list[str]:
+    """Flatten `--models` arguments, accepting comma-separated selectors as well."""
+    return [
+        selector.strip()
+        for argument in arguments or []
+        for selector in argument.split(",")
+        if selector.strip()
+    ]
+
+
+def select_entries(
+    catalog: list[dict[str, Any]], selectors: list[str] | None
+) -> list[dict[str, Any]]:
+    """Select entries by `provider/modelId` pair or by bare modelId (all providers)."""
+    if not selectors:
+        return list(catalog)
+    pairs = set()
+    bare = set()
+    for selector in selectors:
+        provider, _, model_id = selector.partition("/")
+        if model_id and provider in provider_registry():
+            pairs.add(entry_key({"provider": provider, "modelId": model_id}))
+        else:
+            bare.add(selector)
+    return [entry for entry in catalog if entry_key(entry) in pairs or entry["modelId"] in bare]
 
 
 def _format_report(checks: list[ModelCheck]) -> str:
@@ -198,14 +234,19 @@ def main() -> None:
     parser.add_argument("--stage", default="dev")
     parser.add_argument("--region", default="eu-central-1")
     parser.add_argument("--power", default="FRANCE", help="National Runtime to run checks on")
-    parser.add_argument("--models", nargs="*", help="Catalog model IDs (default: all)")
+    parser.add_argument(
+        "--models",
+        nargs="*",
+        help="provider/modelId or bare modelId selectors, space- or comma-separated (default: all)",
+    )
     parser.add_argument("--timeout", type=int, default=120, help="Per-call read timeout (s)")
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
 
-    catalog = json.loads(_CATALOG_PATH.read_text(encoding="utf-8"))
-    entries = [entry for entry in catalog if not args.models or entry["modelId"] in args.models]
-    unknown = set(args.models or []) - {entry["modelId"] for entry in entries}
+    selectors = split_selectors(args.models)
+    catalog = load_catalog()
+    entries = select_entries(catalog, selectors)
+    unknown = [selector for selector in selectors if not select_entries(catalog, [selector])]
     if unknown:
         parser.error(f"not in the model catalog: {', '.join(sorted(unknown))}")
 
@@ -227,7 +268,7 @@ def main() -> None:
             )
         )
     print(_format_report(checks))
-    failed = [check.model_id for check in checks if not check.ok]
+    failed = [check for check in checks if not check.ok]
     print(f"\n{len(checks) - len(failed)}/{len(checks)} models OK")
     sys.exit(1 if failed else 0)
 

@@ -155,6 +155,7 @@ def _add_usage(aggregate: dict[str, float | int], usage: dict[str, Any]) -> None
     for field in _TOKEN_FIELDS:
         aggregate[field] += _count(usage, field)
     model_id = usage.get("modelId")
+    provider = usage.get("provider")
     cost = None
     if isinstance(model_id, str):
         # Cost is linear in tokens, so one pseudo-invocation of the turn's totals prices the turn.
@@ -163,6 +164,7 @@ def _add_usage(aggregate: dict[str, float | int], usage: dict[str, Any]) -> None
                 RuntimeModelInvocation(
                     invocation_id="",
                     model_id=model_id,
+                    provider=provider if isinstance(provider, str) and provider else None,
                     input_tokens=_count(usage, "inputTokens"),
                     output_tokens=_count(usage, "outputTokens"),
                     cache_read_input_tokens=_count(usage, "cacheReadInputTokens"),

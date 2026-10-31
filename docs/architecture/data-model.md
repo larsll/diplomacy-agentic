@@ -31,7 +31,8 @@
 
 Validation rules (JSON Schema, `lib/config/game-config.schema.json`):
 - `powers` must cover exactly the 7 standard powers. Each `(provider, modelId)` must match an
-  entry in `lib/config/model-catalog.json` (`provider` is `bedrock-runtime` or `bedrock-mantle`).
+  entry in `lib/config/model-catalog.json` (`provider` is `bedrock-runtime`, `bedrock-mantle`,
+  `ollama-cloud`, or `huggingface`; the last two must also be enabled for the deployment).
   Per-game overrides may select any catalog model; the stage default configuration only supplies
   the defaults.
 - `maxNegotiationRounds` ∈ [1, 10], `maxMessagesPerAgentPerRound` ∈ [1, 10], `orderRetryLimit` ∈
@@ -93,9 +94,11 @@ Example payloads:
 // instead of inferring it from the absence of further messages.
 
 // DEGRADED_EVENT
-{ "power": "FRANCE", "reason": "ILLEGAL_ORDER" | "MALFORMED_OUTPUT" | "TIMEOUT" | "UNEXPECTED_ERROR" | "AGENT_BUSY", "fallback": "HOLD", "stage": "NEGOTIATION" | "ORDERS" | "NARRATION" | "DIARY" | "RETREATS" | "BUILDS", "detail": "..." }
+{ "power": "FRANCE", "reason": "ILLEGAL_ORDER" | "MALFORMED_OUTPUT" | "TIMEOUT" | "UNEXPECTED_ERROR" | "AGENT_BUSY" | "PROVIDER_NOT_CONFIGURED" | "PROVIDER_AUTH_FAILED", "fallback": "HOLD", "stage": "NEGOTIATION" | "ORDERS" | "NARRATION" | "DIARY" | "RETREATS" | "BUILDS", "detail": "..." }
 // `UNEXPECTED_ERROR` (an uncaught harness exception) and `AGENT_BUSY` (the Runtime's Agent was
-// still held by an earlier call) are infrastructure-side reasons, not model-quality ones.
+// still held by an earlier call) are infrastructure-side reasons, not model-quality ones. So are
+// `PROVIDER_NOT_CONFIGURED` and `PROVIDER_AUTH_FAILED` (an external provider's secret is missing
+// or unusable, or the provider rejected the key); their `detail` is fixed text with no key value.
 // `stage` identifies which state-machine phase produced the failure, so the Replay UI can route
 // the event to the tab it belongs with instead of always showing it under adjudication.
 // `fallback` is `HOLD` (orders), `DISBAND` (retreats/builds), or `SKIP` (negotiation/narration/
@@ -132,7 +135,9 @@ Example payloads:
 // logical agent request, and its tokenUsage aggregates every model call of that request,
 // including correction re-asks. It adds no frame and no write.
 { "modelCallCount": 2, "inputTokens": 0, "outputTokens": 0, "cacheReadInputTokens": 0,
-  "cacheWriteInputTokens": 0, "modelId": "...", "failedCallCount": 1 }
+  "cacheWriteInputTokens": 0, "provider": "bedrock-runtime", "modelId": "...", "failedCallCount": 1 }
+// `provider` and `modelId` together identify the model (a `modelId` can repeat across providers);
+// `provider` is absent in frames written before provider identity existed.
 // `modelCallCount` is completed calls (those that reported usage). `failedCallCount` is calls the
 // Runtime started that never completed (timeout, throttling, provider error); it is omitted when
 // unmeasured (frames from before it existed, or an older Runtime). Additional calls for a request
@@ -156,8 +161,10 @@ Example payloads:
 Frame numbering is monotonic per game (a DynamoDB atomic counter item). Replay UI queries `Frames`
 by `PK=GAME#<id>` sorted by `SK`, paginated — message-by-message playback for free.
 
-**`ModelPricing`** — a static mapping `modelId` → `{ inputPer1k, outputPer1k }` in USD (bundled
-JSON, `lib/config/model-catalog.json`), used for spend tracking.
+**`ModelPricing`** — a static mapping `(provider, modelId)` → `{ inputPer1k, outputPer1k }` in USD
+(bundled JSON, `lib/config/model-catalog.json`), used for spend tracking. A model with no complete
+price, or `billing: "subscription"`, has an unknown cost: the cost is `None` rather than zero, no
+spend is recorded for it, and its usage is not limited by the game's USD budget.
 
 **Billing mode: On-Demand for both tables** — the frame-sequence counter is a single hot item
 during concurrent per-round writes (7 agents writing `MESSAGE` frames in the same round), and

@@ -95,17 +95,28 @@ authoritative and use `scripts/inspect_agentcore_memory.py` for read-only diagno
 
 **Model catalog** (`lib/config/model-catalog.json`) is hardcoded — `{provider, modelId,
 displayName, inputPricePer1k, outputPricePer1k}` plus optional `apiFormat`, `additionalParams`,
-`maxTokens`, `injectRules`, and cache prices — feeding per-game model selection, Runtime model
-construction, IAM, and spend tracking. No live `ListFoundationModels` calls, to avoid mid-demo
-surprises from an unavailable model.
+`maxTokens`, `injectRules`, `billing`, and cache prices — feeding per-game model selection,
+Runtime model construction, IAM, and spend tracking. No live `ListFoundationModels` calls, to
+avoid mid-demo surprises from an unavailable model. `lib/config/providers.json` is the provider
+registry (label, `external` flag, and the fixed `baseUrl` of each external provider);
+`lib/config/catalog.py` is the one module that validates the catalog and resolves entries.
 
-**`provider` is the Bedrock endpoint that serves the model**, set explicitly per entry:
+**A model is identified by the `(provider, modelId)` pair.** `modelId` alone may repeat across
+providers, so the pair is the key everywhere: config validation, Runtime requests
+(`provider` is an additive optional field next to `modelId`), usage records, pricing, IAM, and the
+SPA. A record that carries only a `modelId` (a game started before provider identity existed)
+resolves only while exactly one catalog entry has that ID; otherwise it is an error rather than a
+guess.
+
+**`provider` selects the endpoint that serves the model**, set explicitly per entry:
 
 | `provider` | `apiFormat` | Strands model | Endpoint |
 | --- | --- | --- | --- |
 | `bedrock-runtime` | absent / `converse_stream` | `BedrockModel` | `bedrock-runtime` Converse |
 | `bedrock-runtime` | `responses` / `chat_completions` | `OpenAIResponsesModel` / `OpenAIModel` | `https://bedrock-runtime.{region}.amazonaws.com/openai/v1` |
 | `bedrock-mantle` | `responses` / `chat_completions` | `OpenAIResponsesModel` / `OpenAIModel` | `bedrock-mantle` (via Strands `bedrock_mantle_config`) |
+| `ollama-cloud` | `responses` (`chat_completions` only by documented exception) | `OpenAIResponsesModel` | `baseUrl` from `providers.json` |
+| `huggingface` | `responses` (`chat_completions` only by documented exception) | `OpenAIResponsesModel` | `baseUrl` from `providers.json` |
 
 Mantle serves only in-Region model IDs; cross-region inference profiles (`global.`, `us.`, `eu.`,
 …) must use `bedrock-runtime`. For example, `global.openai.gpt-5.6-terra` uses `bedrock-runtime`
@@ -113,10 +124,45 @@ Mantle serves only in-Region model IDs; cross-region inference profiles (`global
 combinations. The bedrock-runtime OpenAI-compatible path mints a short-lived Bedrock bearer token
 per request, because Runtime agents are cached per session and outlive one token.
 
-**The Runtime builds its model from the catalog.** The image bundles `model-catalog.json`. Each
-Runtime request carries the game's `modelId` (from the resolved `GameConfig`). The Runtime binds
-the session's agent to that model on first use and rejects a different model for the same
-session. `DIPLOMACY_MODEL_ID` is only the deployed default, used when a request has no `modelId`
+**External providers (`ollama-cloud`, `huggingface`) are opt-in and send data outside AWS.** They
+are disabled unless the operator supplies the `externalProviders` CDK context (see
+[development.md](../development.md#external-model-providers)). A disabled provider's models are
+shown disabled in the SPA and rejected by the create-game API before anything is persisted.
+Catalog validation additionally requires:
+
+- external entries declare an OpenAI `apiFormat`; `chat_completions` needs both
+  `responsesIncompatibility` and `conformanceEvidence` explaining why Responses cannot be used;
+- `billing` is `metered` (default; `inputPricePer1k` and `outputPricePer1k` required) or
+  `subscription` (no prices; USD cost is reported as unknown, never as zero, the game's USD budget
+  does not limit it, and the create-game response warns about it);
+- Hugging Face model IDs are pinned to one backend as `org/model:backend`; `fastest`, `cheapest`,
+  `preferred`, and `auto` routing is rejected because it can change provider between calls.
+
+The bundled catalog ships no external entries. An operator adds one only after
+`scripts/check_model_catalog.py --models <provider>/<modelId>` passes against a deployed Runtime
+with a provisioned key (live conformance needs real credentials and is not run in CI).
+
+**Credentials** live in Secrets Manager (`{"apiKey": "..."}`). By default the agent stack creates
+`ai-diplomacy/<namespace>/<provider>` with an empty `apiKey` for the operator to fill in; an
+existing secret can instead be imported by ARN. The stack never reads, logs, or templates the real
+value. Only the Runtime role may read the secret
+(`secretsmanager:GetSecretValue` on the exact ARN, plus `kms:Decrypt` constrained to Secrets
+Manager when a customer-managed key is declared). The Runtime keeps the key in memory only, caches
+it for at most five minutes, and passes it to the OpenAI client as a per-request callable, so a
+rotated or revoked key takes effect without restarting a session or losing its conversation. A
+401/403 refreshes the key once and retries before any output; a second rejection stops the turn
+with `provider_auth_failed`. A missing, empty, or unreadable secret stops it with
+`provider_not_configured`. Both degrade the turn (`PROVIDER_AUTH_FAILED` /
+`PROVIDER_NOT_CONFIGURED`) and never fall back to another provider or model. Error text is fixed
+and the key is redacted from logs; SDK clients retry nothing (`max_retries=0`) so throttling
+(429), 5xx, and dropped streams surface as `model_unavailable` and use the existing Step
+Functions retry.
+
+**The Runtime builds its model from the catalog.** The image bundles `model-catalog.json` and the
+`config` catalog module. Each Runtime request carries the game's `provider` and `modelId` (from
+the resolved `GameConfig`). The Runtime binds the session's agent to that pair on first use and
+rejects a different pair for the same session. `DIPLOMACY_MODEL_ID` and
+`DIPLOMACY_MODEL_PROVIDER` are only the deployed default, used when a request has no `modelId`
 (e.g. the Narrator).
 
 Optional catalog `maxTokens` is a Converse output limit applied to `BedrockModel.max_tokens`.

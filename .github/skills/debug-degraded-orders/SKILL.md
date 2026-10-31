@@ -42,6 +42,12 @@ description: 'Root-cause a degraded turn (DEGRADED_EVENT frame, "X degraded (ILL
     submitting non-adjacent multi-hop moves as single-turn MOVEs) even with correct
     `IllegalOrderError` feedback — this is a model-quality issue, not a code bug; don't add a
     recovery heuristic for it.
+  - `kimi-k2.6` (ollama-cloud): sees flat/top-level schemas but not nested array-item fields,
+    so it guesses order/message keys (`order`, `unit`, `from`, `to`; `content`, `recipient`)
+    and keeps guessing differently each retry. Degrades look like `no unit at 'None'` or
+    `messages[0] must have a non-empty 'body'`. Fix (game `f40003d1`): rejection feedback now
+    appends the full expected field list (`harness_bridge/order_shape.py`,
+    `negotiation_writer._message_shape_hint`) rather than adding per-alias recovery.
 - **`reason: UNEXPECTED_ERROR` with VALID orders already accepted = post-acceptance harness
   error, NOT a bad model output.** Signature: `Orders accepted` / `Build orders accepted`
   (or a valid `ORDER_SUBMITTED` frame) appears, then a *second* `Invoking harness`, then
@@ -109,6 +115,13 @@ description: 'Root-cause a degraded turn (DEGRADED_EVENT frame, "X degraded (ILL
    Then print the full `message` for the `"name": "submit_orders"` (or relevant tool) events to
    see the exact `input` JSON the model produced across all retry attempts — this is where
    key-corruption bugs are visible directly (compare the `input.orders` shape across attempts).
+
+   If the turn Lambda logs at WARNING (only the `Degrading …` line appears), get the raw calls
+   elsewhere: `PYTHONPATH=lib python -m scripts.report_game --stage dev --game-id <id>` for the
+   degrade details, `PYTHONPATH=lib python -m scripts.inspect_agentcore_memory <id>` for every
+   `toolUse` input and `toolResult` feedback per power (JSON under `powers.<POWER>.events`), and
+   the Runtime log group `/aws/bedrock-agentcore/runtimes/Diplomacy<Stage><POWER>-*-DEFAULT`
+   for the model's own text between attempts.
 
 5. **Decide if it's a code bug or a model-quality issue.**
    - Corrupted/garbled key name holding an otherwise-valid value → code bug, add a generic

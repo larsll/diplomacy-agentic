@@ -1,42 +1,65 @@
-"""Model construction for a deployed Runtime resource, driven by the bundled model catalog."""
+"""Model construction for a deployed Runtime resource, driven by the bundled model catalog.
 
-import json
+Models are identified by the ``(provider, modelId)`` pair. A bare ``modelId`` (requests from
+before provider identity existed) resolves only while exactly one catalog entry has that ID.
+"""
+
+import asyncio
+import logging
 import os
+from collections.abc import AsyncIterator
 from functools import cache
-from pathlib import Path
 from typing import Any
 
+import openai
 from aws_bedrock_token_generator import provide_token
+from credentials import ProviderAuthenticationError, credentials
 from strands.models import BedrockModel, CacheConfig, OpenAIModel, OpenAIResponsesModel
 from strands.types.content import SystemContentBlock
 
-_BUNDLED_CATALOG = Path(__file__).parent / "model-catalog.json"
-_CATALOG = (
-    _BUNDLED_CATALOG
-    if _BUNDLED_CATALOG.exists()
-    else Path(__file__).parents[2] / "lib" / "config" / "model-catalog.json"
+from config.catalog import (
+    AmbiguousModelError,
+    Catalog,
+    UnknownModelError,
+    find_entry,
+    is_external_provider,
+    load_catalog,
+    provider_registry,
+    resolve_provider,
+    validate_catalog,
 )
+
+# SDK debug logging can capture request headers; keep it off for the provider clients.
+for _noisy_logger in ("openai", "httpx", "httpcore"):
+    logging.getLogger(_noisy_logger).setLevel(logging.WARNING)
 
 
 @cache
-def _catalog() -> dict[str, dict[str, Any]]:
-    entries = json.loads(_CATALOG.read_text(encoding="utf-8"))
-    return {entry["modelId"]: entry for entry in entries}
+def _catalog() -> Catalog:
+    return load_catalog()
 
 
-def model_entry(model_id: str) -> dict[str, Any]:
-    entry = _catalog().get(model_id)
-    if entry is None:
-        raise ValueError(f"model {model_id!r} is not in the model catalog")
-    return entry
+def model_entry(model_id: str, provider: str | None = None) -> dict[str, Any]:
+    catalog = _catalog()
+    try:
+        resolved = provider or resolve_provider(catalog, model_id)
+        return dict(find_entry(catalog, resolved, model_id))
+    except (UnknownModelError, AmbiguousModelError) as error:
+        raise ValueError(str(error)) from error
 
 
-def api_format(model_id: str) -> str:
-    return str(model_entry(model_id).get("apiFormat", "converse_stream"))
+def resolve_model_identity(model_id: str, provider: str | None = None) -> tuple[str, str]:
+    """Return the full ``(provider, modelId)`` identity, rejecting unknown or ambiguous IDs."""
+    entry = model_entry(model_id, provider)
+    return entry["provider"], entry["modelId"]
 
 
-def inject_rules(model_id: str) -> bool:
-    return bool(model_entry(model_id).get("injectRules", True))
+def api_format(model_id: str, provider: str | None = None) -> str:
+    return str(model_entry(model_id, provider).get("apiFormat", "converse_stream"))
+
+
+def inject_rules(model_id: str, provider: str | None = None) -> bool:
+    return bool(model_entry(model_id, provider).get("injectRules", True))
 
 
 def _bedrock_cache_config(model_id: str) -> CacheConfig | None:
@@ -47,10 +70,12 @@ def _bedrock_cache_config(model_id: str) -> CacheConfig | None:
     return CacheConfig(strategy="auto", tools_ttl=True)
 
 
-def system_prompt_content(prompt: str, model_id: str) -> str | list[SystemContentBlock]:
+def system_prompt_content(
+    prompt: str, model_id: str, provider: str | None = None
+) -> str | list[SystemContentBlock]:
     # Nova rejects cache points on tools and next to toolResult blocks, so Strands' automatic
     # message caching would break order retries; cache only the static system prompt instead.
-    if api_format(model_id) == "converse_stream" and "amazon.nova" in model_id.lower():
+    if api_format(model_id, provider) == "converse_stream" and "amazon.nova" in model_id.lower():
         return [{"text": prompt}, {"cachePoint": {"type": "default"}}]
     return prompt
 
@@ -73,10 +98,49 @@ def _bedrock_runtime_openai_client_args(region: str | None) -> dict[str, Any]:
     }
 
 
-def load_model(model_id: str) -> Any:
-    entry = model_entry(model_id)
+def _external_client_args(provider: str) -> dict[str, Any]:
+    store = credentials()
+
+    async def api_key() -> str:
+        # Resolved per request so a rotated key reaches already-cached agents.
+        return await asyncio.to_thread(store.api_key, provider)
+
+    return {
+        "base_url": provider_registry()[provider]["baseUrl"],
+        "api_key": api_key,
+        # Every failure stays visible; throttling is retried by Step Functions.
+        "max_retries": 0,
+    }
+
+
+def _with_auth_retry(model: Any, provider: str) -> Any:
+    """Refresh the credential once when the provider rejects it before any output is produced."""
+    stream = model.stream
+    store = credentials()
+
+    async def authenticated_stream(*args: Any, **kwargs: Any) -> AsyncIterator[Any]:
+        for attempt in (1, 2):
+            started = False
+            try:
+                async for event in stream(*args, **kwargs):
+                    started = True
+                    yield event
+                return
+            except (openai.AuthenticationError, openai.PermissionDeniedError):
+                store.invalidate(provider)
+                if started or attempt == 2:
+                    raise ProviderAuthenticationError(
+                        f"Provider {provider} rejected the credential"
+                    ) from None
+
+    model.stream = authenticated_stream
+    return model
+
+
+def load_model(model_id: str, provider: str | None = None) -> Any:
+    entry = model_entry(model_id, provider)
     provider = entry["provider"]
-    request_format = api_format(model_id)
+    request_format = api_format(model_id, provider)
     additional_params = entry.get("additionalParams", {})
 
     if request_format == "converse_stream":
@@ -108,4 +172,15 @@ def load_model(model_id: str) -> Any:
             params=additional_params,
             client_args=_bedrock_runtime_openai_client_args(_region()),
         )
+    if is_external_provider(provider):
+        try:
+            validate_catalog([entry])
+        except Exception as error:
+            raise ValueError(str(error)) from error
+        loaded = model_class(
+            model_id=model_id,
+            params=additional_params,
+            client_args=_external_client_args(provider),
+        )
+        return _with_auth_retry(loaded, provider)
     raise ValueError(f"unsupported model provider: {provider}")

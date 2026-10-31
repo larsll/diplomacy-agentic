@@ -80,3 +80,76 @@ def test_runtime_500_reports_the_container_error(monkeypatch: pytest.MonkeyPatch
 
     assert not check.ok
     assert check.error == "NotFoundError: The model does not exist"
+
+
+_COLLIDING = [
+    {"provider": "bedrock-mantle", "modelId": "shared"},
+    {"provider": "ollama-cloud", "modelId": "shared"},
+    {"provider": "huggingface", "modelId": "org/model:together"},
+]
+
+
+@pytest.mark.parametrize(
+    ("selectors", "expected"),
+    [
+        (None, 3),
+        (["shared"], 2),
+        (["ollama-cloud/shared"], 1),
+        (["huggingface/org/model:together"], 1),
+        (["org/model:together"], 1),
+        (["ollama-cloud/missing"], 0),
+    ],
+)
+def test_models_are_selected_by_pair_or_bare_id(
+    selectors: list[str] | None, expected: int
+) -> None:
+    assert len(check_model_catalog.select_entries(_COLLIDING, selectors)) == expected
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [
+        (None, []),
+        (["a/b", "c"], ["a/b", "c"]),
+        (["a/b,c", "d"], ["a/b", "c", "d"]),
+        (["a/b, c,"], ["a/b", "c"]),
+    ],
+)
+def test_model_selectors_accept_spaces_or_commas(
+    arguments: list[str] | None, expected: list[str]
+) -> None:
+    assert check_model_catalog.split_selectors(arguments) == expected
+
+
+def test_provider_is_sent_and_usage_is_checked_against_the_pair(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry = {"provider": "ollama-cloud", "modelId": "shared", "apiFormat": "responses"}
+    invoke = Mock(
+        side_effect=[
+            RuntimeInvocation(
+                [{"id": "t1", "name": "end_negotiation", "input": {}}],
+                "",
+                [RuntimeModelInvocation("i1", "shared", 10, 1, 0, 0, 5, provider="bedrock-mantle")],
+            )
+        ]
+    )
+    monkeypatch.setattr(check_model_catalog, "invoke_runtime_once", invoke)
+
+    check = check_model(
+        entry, runtime_arn="arn", power="FRANCE", run_id="run", region="r", timeout_s=60
+    )
+
+    assert invoke.call_args.kwargs["provider"] == "ollama-cloud"
+    assert not check.ok and "other model" in (check.error or "")
+
+
+@pytest.mark.parametrize("stop_reason", ["provider_not_configured", "provider_auth_failed"])
+def test_provider_failures_fail_the_check_with_the_stop_reason(
+    monkeypatch: pytest.MonkeyPatch, stop_reason: str
+) -> None:
+    result = RuntimeInvocation([], "", [], stop_reason=stop_reason)
+
+    check = _check(monkeypatch, result)
+
+    assert not check.ok and stop_reason in (check.error or "")

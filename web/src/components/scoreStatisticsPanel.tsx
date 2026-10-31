@@ -6,10 +6,11 @@ import SpaceBetween from "@cloudscape-design/components/space-between";
 import Table from "@cloudscape-design/components/table";
 import Tabs from "@cloudscape-design/components/tabs";
 
-import type { Frame, ModelCatalogEntry } from "../api";
+import type { Frame, ModelCatalogEntry, ModelRef, ProviderStatus } from "../api";
 import {
   aggregateTokenUsage,
-  calculateTokenUsageCost,
+  formatCostUsd,
+  tokenUsageCostForModel,
 } from "../liveView";
 import {
   summarizeOrderStatistics,
@@ -18,9 +19,11 @@ import {
 import type { BoardPayload } from "./replayMapSvg";
 import { PowerBadge, PowerModelProvider } from "./powerBadge";
 import RetryStatisticsPanel from "./retryStatisticsPanel";
-import { modelLabel } from "../api";
+import { resolveModelLabel } from "../api";
 
 export const NARRATOR_MODEL_ID = "openai.gpt-oss-120b";
+export const NARRATOR_PROVIDER = "bedrock-mantle";
+const NARRATOR_MODEL: ModelRef = { provider: NARRATOR_PROVIDER, modelId: NARRATOR_MODEL_ID };
 
 export interface NotableEvent {
   phase: string;
@@ -44,8 +47,9 @@ export default function ScoreStatisticsPanel({
   cumulativeFrames,
   notableEvents,
   powers,
-  powerModelIds,
+  powerModels,
   modelCatalog,
+  providers,
 }: {
   board: BoardPayload;
   selectedPhase: string;
@@ -53,16 +57,15 @@ export default function ScoreStatisticsPanel({
   cumulativeFrames: Frame[];
   notableEvents: NotableEvent[];
   powers: string[];
-  powerModelIds: Record<string, string>;
+  powerModels: Record<string, ModelRef>;
   modelCatalog: ModelCatalogEntry[];
+  providers?: ProviderStatus[];
 }) {
-  // Resolve each power to its model label (or undefined if the catalog doesn't
-  // know about the model) so badges inside this panel can surface the model.
+  // Resolve each power to its model label (or undefined if the power has no
+  // model) so badges inside this panel can surface the model.
   const resolvePowerLabel = (power: string) => {
-    const modelId = powerModelIds[power];
-    if (!modelId) return undefined;
-    const entry = modelCatalog.find((c) => c.modelId === modelId);
-    return entry ? modelLabel(entry) : modelId;
+    const model = powerModels[power];
+    return model ? resolveModelLabel(modelCatalog, model, providers) : undefined;
   };
   return (
     <PowerModelProvider resolve={resolvePowerLabel}>
@@ -101,7 +104,7 @@ export default function ScoreStatisticsPanel({
                 frames={cumulativeFrames}
                 selectedPhase={selectedPhase}
                 powers={powers}
-                powerModelIds={powerModelIds}
+                powerModels={powerModels}
                 modelCatalog={modelCatalog}
               />
             ),
@@ -112,10 +115,8 @@ export default function ScoreStatisticsPanel({
             content: (
               <RetryStatisticsPanel
                 frames={cumulativeFrames}
-                modelName={(modelId) => {
-                  const entry = modelCatalog.find((c) => c.modelId === modelId);
-                  return entry ? modelLabel(entry) : modelId;
-                }}
+                modelCatalog={modelCatalog}
+                modelName={(ref) => resolveModelLabel(modelCatalog, ref, providers)}
               />
             ),
           },
@@ -304,59 +305,49 @@ function formatAverageInputPerCall(inputTokens: number, modelCallCount: number):
     : formatTokenCount(Math.round(inputTokens / modelCallCount));
 }
 
-function formatCost(value: number | null): string {
-  return value === null
-    ? "-"
-    : value.toLocaleString("en-US", {
-        style: "currency",
-        currency: "USD",
-        minimumFractionDigits: 4,
-        maximumFractionDigits: 4,
-      });
-}
-
 function TokenUsagePanel({
   frames,
   selectedPhase,
   powers,
-  powerModelIds,
+  powerModels,
   modelCatalog,
 }: {
   frames: Frame[];
   selectedPhase: string;
   powers: string[];
-  powerModelIds: Record<string, string>;
+  powerModels: Record<string, ModelRef>;
   modelCatalog: ModelCatalogEntry[];
 }) {
   const [scope, setScope] = useState<"thisTurn" | "accumulated">("thisTurn");
   const usageLabel = scope === "thisTurn" ? "This phase" : "Up to this phase";
   const rows = aggregateTokenUsage(frames, selectedPhase, powers);
-  const pricingByModel = new Map(modelCatalog.map((entry) => [entry.modelId, entry]));
-  const costForActor = (
-    actor: string,
-    usage: (typeof rows)[number][typeof scope],
-  ): number | null => {
-    const modelId = actor === "NARRATOR" ? NARRATOR_MODEL_ID : powerModelIds[actor];
-    const pricing = modelId ? pricingByModel.get(modelId) : undefined;
-    return pricing ? calculateTokenUsageCost(usage, pricing) : null;
-  };
+  const costForActor = (actor: string, usage: (typeof rows)[number][typeof scope]) =>
+    tokenUsageCostForModel(
+      modelCatalog,
+      actor === "NARRATOR" ? NARRATOR_MODEL : powerModels[actor],
+      usage,
+    );
   const totalCost = (costs: Array<number | null>): number | null =>
     costs.every((cost) => cost !== null)
       ? costs.reduce((total, cost) => total + (cost ?? 0), 0)
       : null;
+  const actorRows = rows.filter((candidate) => candidate.actor !== "TOTAL");
   const costRows = rows.map((row) => {
     if (row.actor !== "TOTAL") {
-      return {
-        ...row,
-        cost: costForActor(row.actor, row[scope]),
-      };
+      return { ...row, cost: costForActor(row.actor, row[scope]).costUsd };
     }
-    const actorRows = rows.filter((candidate) => candidate.actor !== "TOTAL");
     return {
       ...row,
-      cost: totalCost(actorRows.map((candidate) => costForActor(candidate.actor, candidate[scope]))),
+      cost: totalCost(
+        actorRows.map((candidate) => costForActor(candidate.actor, candidate[scope]).costUsd),
+      ),
     };
   });
+  const hasSubscriptionUsage = actorRows.some(
+    (row) =>
+      row.accumulated.modelCallCount > 0 &&
+      costForActor(row.actor, row.accumulated).subscription,
+  );
   const hasUsage = rows.some(
     (row) => row.accumulated.inputTokens + row.accumulated.outputTokens > 0,
   );
@@ -397,7 +388,7 @@ function TokenUsagePanel({
           {
             id: "cost",
             header: `Cost ${usageLabel.toLowerCase()}`,
-            cell: (item) => formatCost(item.cost),
+            cell: (item) => formatCostUsd(item.cost),
           },
           {
             id: "input",
@@ -433,6 +424,12 @@ function TokenUsagePanel({
         trackBy="actor"
         variant="embedded"
       />
+      {hasSubscriptionUsage && (
+        <Box color="text-body-secondary" variant="small">
+          n/a: subscription-billed models have no per-token USD cost, so it is not covered by the
+          USD budget.
+        </Box>
+      )}
     </SpaceBetween>
   );
 }

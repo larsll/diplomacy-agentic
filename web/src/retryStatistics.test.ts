@@ -5,10 +5,12 @@ import { retryRate, summarizeRetryStatistics, UNKNOWN_MODEL } from "./retryStati
 
 let sequence = 0;
 
+type Usage = { calls: number; failed?: number; modelId?: string; provider?: string };
+
 function frame(
   type: string,
   payload: Record<string, unknown>,
-  usage?: { calls: number; failed?: number; modelId?: string },
+  usage?: Usage,
 ): Frame {
   sequence += 1;
   return {
@@ -27,13 +29,14 @@ function frame(
           cacheWriteInputTokens: 0,
           ...(usage.failed !== undefined && { failedCallCount: usage.failed }),
           ...(usage.modelId && { modelId: usage.modelId }),
+          ...(usage.provider && { provider: usage.provider }),
         },
       }),
     },
   };
 }
 
-const orders = (power: string, usage: { calls: number; failed?: number; modelId?: string }) =>
+const orders = (power: string, usage: Usage) =>
   frame("ORDER_SUBMITTED", { power }, usage);
 
 describe("summarizeRetryStatistics", () => {
@@ -202,5 +205,48 @@ describe("summarizeRetryStatistics", () => {
     ]);
 
     expect(stats.byPower[0]).toMatchObject({ key: "NARRATOR", retryCalls: 1 });
+  });
+
+  it("groups by provider and model so a shared modelId stays separate", () => {
+    const stats = summarizeRetryStatistics([
+      orders("FRANCE", { calls: 2, failed: 0, modelId: "gpt-oss:120b", provider: "ollama-cloud" }),
+      orders("ITALY", { calls: 1, failed: 0, modelId: "gpt-oss:120b", provider: "huggingface" }),
+      orders("GERMANY", { calls: 1, failed: 0, modelId: "gpt-oss:120b", provider: "huggingface" }),
+    ]);
+
+    expect(
+      stats.byModel.map(({ key, provider, modelId, requests, retryCalls }) => [
+        key,
+        provider,
+        modelId,
+        requests,
+        retryCalls,
+      ]),
+    ).toEqual([
+      ["huggingface::gpt-oss:120b", "huggingface", "gpt-oss:120b", 2, 0],
+      ["ollama-cloud::gpt-oss:120b", "ollama-cloud", "gpt-oss:120b", 1, 1],
+    ]);
+  });
+
+  it("joins legacy usage to a provider group only when the catalog is unambiguous", () => {
+    const catalog = [
+      { provider: "bedrock-runtime", modelId: "unique", displayName: "U" },
+      { provider: "ollama-cloud", modelId: "shared", displayName: "S1" },
+      { provider: "huggingface", modelId: "shared", displayName: "S2" },
+    ];
+    const stats = summarizeRetryStatistics(
+      [
+        orders("FRANCE", { calls: 1, failed: 0, modelId: "unique" }),
+        orders("ITALY", { calls: 1, failed: 0, modelId: "shared" }),
+        orders("GERMANY", { calls: 1, failed: 0, modelId: "unique", provider: "bedrock-runtime" }),
+      ],
+      catalog,
+    );
+
+    expect(stats.byModel.map(({ key, requests }) => [key, requests])).toEqual([
+      ["bedrock-runtime::unique", 2],
+      ["shared", 1],
+    ]);
+    expect(stats.byModel[1].provider).toBeUndefined();
   });
 });

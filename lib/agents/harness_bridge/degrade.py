@@ -5,7 +5,13 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from agents.adapter_types import AgentBusyError, AgentTimeoutError, BedrockThrottlingError
+from agents.adapter_types import (
+    AgentBusyError,
+    AgentTimeoutError,
+    BedrockThrottlingError,
+    ProviderAuthenticationError,
+    ProviderConfigurationError,
+)
 from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
 
@@ -31,10 +37,12 @@ def _safety_net(
     Lambda failure, which conflates a real timeout with, e.g., a stray ``KeyError`` (issue #32).
     This closes that gap at the source: ``BedrockThrottlingError`` and ``AgentTimeoutError`` are
     re-raised untouched (preserving the SFN ``addRetry`` on throttling and the handler's own
-    TIMEOUT degrade), while any other unexpected exception is logged and degraded with a distinct
+    TIMEOUT degrade). Any other unexpected exception is logged and degraded with a distinct
     ``UNEXPECTED_ERROR`` reason so it is never again mislabelled as a timeout. ``AgentBusyError``
     (the Runtime agent still held by an abandoned call) degrades immediately as ``AGENT_BUSY``:
-    it is neither a timeout nor throttling, and retrying it only adds load.
+    it is neither a timeout nor throttling, and retrying it only adds load. Provider
+    configuration and authentication failures degrade as ``PROVIDER_NOT_CONFIGURED`` and
+    ``PROVIDER_AUTH_FAILED``; retrying cannot fix them and no other provider is ever substituted.
 
     ``narrator_turn_handler`` has no ``power`` (it runs once per season, not per power) and its
     degrade helper takes ``previousSummary`` instead - set ``requires_power=False`` to call
@@ -57,6 +65,12 @@ def _safety_net(
             if isinstance(error, AgentBusyError):
                 reason, detail = "AGENT_BUSY", str(error)
                 level, message = logging.WARNING, "Runtime agent busy, degrading turn to fallback"
+            elif isinstance(error, ProviderConfigurationError):
+                reason, detail = "PROVIDER_NOT_CONFIGURED", str(error)
+                level, message = logging.ERROR, "Provider not configured, degrading turn"
+            elif isinstance(error, ProviderAuthenticationError):
+                reason, detail = "PROVIDER_AUTH_FAILED", str(error)
+                level, message = logging.ERROR, "Provider rejected credential, degrading turn"
             else:
                 reason, detail = "UNEXPECTED_ERROR", f"Unexpected error: {error!r}"
                 level, message = logging.ERROR, "Unexpected error degrading turn to fallback"

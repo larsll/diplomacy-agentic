@@ -355,6 +355,7 @@ describe.each(["dev", "prod"] as const)("%s agent infrastructure", (namespace) =
       EnvironmentVariables: {
         DIPLOMACY_MEMORY_ID: Match.anyValue(),
         DIPLOMACY_MODEL_ID: "openai.gpt-oss-120b",
+        DIPLOMACY_MODEL_PROVIDER: "bedrock-mantle",
         DIPLOMACY_ROLE: "NARRATOR",
         DIPLOMACY_TOOL_NAMES: "narrate",
       },
@@ -461,6 +462,9 @@ describe.each(["dev", "prod"] as const)("%s game initialization workflow", (name
       });
       expect(name === "WriteNarratorInfraFailure" ? undefined : "$.modelId").toBe(
         telemetry?.["modelId.$"],
+      );
+      expect(name === "WriteNarratorInfraFailure" ? undefined : "$.provider").toBe(
+        telemetry?.["provider.$"],
       );
     }
   });

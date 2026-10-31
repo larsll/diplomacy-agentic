@@ -18,3 +18,10 @@ webDomainName=
 
 # Set to `true` to retain resources on destroy.
 retain=
+
+# Comma-separated external model providers to enable (ollama-cloud,
+# huggingface). Each gets a Secrets Manager secret
+# `ai-diplomacy/<namespace>/<provider>` holding {"apiKey": ""}; put the real
+# key there after deploying (see docs/development.md). Prompts and game state
+# are sent outside AWS for powers using these providers. Leave empty to disable.
+externalProviders=

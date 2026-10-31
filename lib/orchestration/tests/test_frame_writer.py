@@ -148,6 +148,23 @@ def test_infra_failure_after_exhausted_throttling_retries_counts_every_attempt()
     assert frame["payload"]["reason"] == "TIMEOUT"
 
 
+def test_infra_failure_usage_carries_the_provider_with_the_model() -> None:
+    frame = _with_infra_failure_usage(
+        _catch_frame(),
+        {
+            "infraFailure": {
+                "errorType": "BedrockThrottlingError",
+                "modelId": "shared-model",
+                "provider": "ollama-cloud",
+                "retryAttempts": 0,
+            }
+        },
+    )
+
+    usage = frame["payload"]["tokenUsage"]
+    assert (usage["provider"], usage["modelId"]) == ("ollama-cloud", "shared-model")
+
+
 def test_infra_failure_of_another_kind_counts_one_failed_attempt_without_model() -> None:
     frame = _with_infra_failure_usage(
         _catch_frame(),

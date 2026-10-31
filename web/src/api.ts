@@ -34,19 +34,99 @@ export interface ModelCatalogEntry {
   provider: string;
   modelId: string;
   displayName: string;
-  inputPricePer1k: number;
-  outputPricePer1k: number;
+  /** Absent means metered. Subscription entries carry no price fields. */
+  billing?: "metered" | "subscription";
+  inputPricePer1k?: number;
+  outputPricePer1k?: number;
   cacheReadPricePer1k?: number;
   cacheWritePricePer1k?: number;
 }
 
-const PROVIDER_LABELS: Record<string, string> = {
+/** Non-sensitive provider status from `GET /config`. */
+export interface ProviderStatus {
+  provider: string;
+  label: string;
+  external: boolean;
+  enabled: boolean;
+}
+
+export interface ConfigResponse {
+  defaultConfig: GameConfig;
+  modelCatalog: ModelCatalogEntry[];
+  /** Absent on older APIs: every catalog provider is then treated as enabled. */
+  providers?: ProviderStatus[];
+}
+
+/** A model identity. `provider` is absent only on legacy records that stored `modelId` alone. */
+export interface ModelRef {
+  provider?: string;
+  modelId: string;
+}
+
+const FALLBACK_PROVIDER_LABELS: Record<string, string> = {
   "bedrock-runtime": "Bedrock Runtime",
   "bedrock-mantle": "Bedrock Mantle",
+  "ollama-cloud": "Ollama Cloud",
+  huggingface: "Hugging Face",
 };
 
-export function modelLabel(entry: Pick<ModelCatalogEntry, "displayName" | "provider">): string {
-  return `${entry.displayName} - ${PROVIDER_LABELS[entry.provider] ?? entry.provider}`;
+export function providerLabel(provider: string, providers?: ProviderStatus[]): string {
+  return (
+    providers?.find((candidate) => candidate.provider === provider)?.label ??
+    FALLBACK_PROVIDER_LABELS[provider] ??
+    provider
+  );
+}
+
+/** A model's identity is the (provider, modelId) pair; a modelId alone may repeat across providers. */
+export function modelKey(provider: string, modelId: string): string {
+  return `${provider}::${modelId}`;
+}
+
+/**
+ * Resolve a model reference against the catalog. With a provider the match is exact on the pair.
+ * Legacy records carry only `modelId`; they resolve only when exactly one entry has that id.
+ */
+export function findCatalogEntry(
+  catalog: ModelCatalogEntry[],
+  ref: ModelRef,
+): ModelCatalogEntry | undefined {
+  if (ref.provider) {
+    return catalog.find(
+      (entry) => entry.provider === ref.provider && entry.modelId === ref.modelId,
+    );
+  }
+  const matches = catalog.filter((entry) => entry.modelId === ref.modelId);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+export function modelLabel(
+  entry: Pick<ModelCatalogEntry, "displayName" | "provider">,
+  providers?: ProviderStatus[],
+): string {
+  return `${entry.displayName} - ${providerLabel(entry.provider, providers)}`;
+}
+
+/** Catalog label for a model reference, or the raw model id when it cannot be resolved safely. */
+export function resolveModelLabel(
+  catalog: ModelCatalogEntry[],
+  ref: ModelRef,
+  providers?: ProviderStatus[],
+): string {
+  const entry = findCatalogEntry(catalog, ref);
+  return entry ? modelLabel(entry, providers) : ref.modelId;
+}
+
+/** Whether the entry is billed per token with known prices (the only case a USD cost can be computed). */
+export function hasMeteredPricing(
+  entry: ModelCatalogEntry | undefined,
+): entry is ModelCatalogEntry & { inputPricePer1k: number; outputPricePer1k: number } {
+  return (
+    entry !== undefined &&
+    entry.billing !== "subscription" &&
+    typeof entry.inputPricePer1k === "number" &&
+    typeof entry.outputPricePer1k === "number"
+  );
 }
 
 export interface GameStats {
@@ -123,7 +203,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T;
 }
 
-export function getConfig(): Promise<{ defaultConfig: GameConfig; modelCatalog: ModelCatalogEntry[] }> {
+export function getConfig(): Promise<ConfigResponse> {
   return request("/config");
 }
 
