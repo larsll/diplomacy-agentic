@@ -354,8 +354,8 @@ describe.each(["dev", "prod"] as const)("%s agent infrastructure", (namespace) =
       AgentRuntimeName: Match.stringLikeRegexp("NARRATOR$"),
       EnvironmentVariables: {
         DIPLOMACY_MEMORY_ID: Match.anyValue(),
-        DIPLOMACY_MODEL_ID: "openai.gpt-oss-120b",
-        DIPLOMACY_MODEL_PROVIDER: "bedrock-mantle",
+        DIPLOMACY_MODEL_ID: "global.anthropic.claude-haiku-5-5",
+        DIPLOMACY_MODEL_PROVIDER: "bedrock-runtime",
         DIPLOMACY_ROLE: "NARRATOR",
         DIPLOMACY_TOOL_NAMES: "narrate",
       },

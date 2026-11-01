@@ -193,8 +193,8 @@ describe("model identity is the {provider, modelId} pair", () => {
     const narrator = environments.find((environment) => environment.DIPLOMACY_ROLE === "NARRATOR");
 
     expect(narrator).toMatchObject({
-      DIPLOMACY_MODEL_ID: "openai.gpt-oss-120b",
-      DIPLOMACY_MODEL_PROVIDER: "bedrock-mantle",
+      DIPLOMACY_MODEL_ID: "global.anthropic.claude-haiku-5-5",
+      DIPLOMACY_MODEL_PROVIDER: "bedrock-runtime",
     });
     for (const environment of environments) {
       expect(environment.DIPLOMACY_MODEL_PROVIDER).toMatch(/^bedrock-(runtime|mantle)$/);

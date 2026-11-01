@@ -21,8 +21,8 @@ import { PowerBadge, PowerModelProvider } from "./powerBadge";
 import RetryStatisticsPanel from "./retryStatisticsPanel";
 import { resolveModelLabel } from "../api";
 
-export const NARRATOR_MODEL_ID = "openai.gpt-oss-120b";
-export const NARRATOR_PROVIDER = "bedrock-mantle";
+export const NARRATOR_MODEL_ID = "global.anthropic.claude-haiku-5-5";
+export const NARRATOR_PROVIDER = "bedrock-runtime";
 const NARRATOR_MODEL: ModelRef = { provider: NARRATOR_PROVIDER, modelId: NARRATOR_MODEL_ID };
 
 export interface NotableEvent {

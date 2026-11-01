@@ -1,5 +1,6 @@
 [
   { "provider": "bedrock-runtime", "modelId": "global.anthropic.claude-sonnet-5" },
+  { "provider": "bedrock-runtime", "modelId": "global.anthropic.claude-haiku-5-5" },
   { "provider": "bedrock-runtime", "modelId": "nvidia.nemotron-super-3-120b" },
   { "provider": "bedrock-mantle", "modelId": "openai.gpt-oss-120b" },
   { "provider": "ollama-cloud", "modelId": "gpt-oss:120b" },
