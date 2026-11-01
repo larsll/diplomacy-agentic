@@ -18,7 +18,7 @@ import { StageStack, StageStackProps } from "./stage-stack";
 
 const POWERS = ["AUSTRIA", "ENGLAND", "FRANCE", "GERMANY", "ITALY", "RUSSIA", "TURKEY"];
 const POWER_TOOLS = "submit_orders,send_messages,end_negotiation,diary_entry";
-const NARRATOR_MODEL_ID = "openai.gpt-oss-120b";
+const NARRATOR_MODEL_ID = "global.anthropic.claude-haiku-5-5";
 
 export interface AgentStackProps extends StageStackProps {
   readonly bundlePythonDependencies?: boolean;
