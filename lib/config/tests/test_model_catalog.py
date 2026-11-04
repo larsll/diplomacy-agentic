@@ -26,6 +26,22 @@ def test_bundled_catalog_is_valid() -> None:
     validate_catalog(_CATALOG)
 
 
+def test_mistral_large_4_uses_ollama_responses_and_published_prices() -> None:
+    entries = [
+        entry
+        for entry in _CATALOG
+        if (entry["provider"], entry["modelId"]) == ("ollama-cloud", "mistral-large-4")
+    ]
+    assert len(entries) == 1
+    entry = entries[0]
+    assert entry["displayName"] == "Mistral Large 4"
+    assert entry["apiFormat"] == "responses"
+    assert entry["inputPricePer1k"] == 0.0007
+    assert entry["outputPricePer1k"] == 0.0021
+    assert entry["cacheReadPricePer1k"] == 0.00007
+    assert entry["cacheWritePricePer1k"] == entry["inputPricePer1k"]
+
+
 @pytest.mark.parametrize("entry", _CATALOG, ids=_ids(_CATALOG))
 def test_entry_declares_a_supported_endpoint_and_api_format(entry: dict[str, Any]) -> None:
     assert entry["provider"] in provider_registry()

@@ -138,9 +138,14 @@ Catalog validation additionally requires:
 - Hugging Face model IDs are pinned to one backend as `org/model:backend`; `fastest`, `cheapest`,
   `preferred`, and `auto` routing is rejected because it can change provider between calls.
 
-The bundled catalog ships no external entries. An operator adds one only after
-`scripts/check_model_catalog.py --models <provider>/<modelId>` passes against a deployed Runtime
-with a provisioned key (live conformance needs real credentials and is not run in CI).
+The bundled catalog includes curated Ollama Cloud entries, including Mistral Large 4
+(`ollama-cloud/mistral-large-4`, Responses transport). Its token prices follow
+[Ollama's published pricing](https://ollama.com/pricing): $0.70 input, $0.07 cached input, and
+$2.10 output per million tokens; cache writes use the regular input rate.
+New entries need live conformance before use in games:
+`PYTHONPATH=lib python -m scripts.check_model_catalog --stage <stage> --models <provider>/<modelId>`
+against a deployed Runtime with a provisioned key (real credentials are required; not run in CI).
+Mistral's live conformance and latency checks remain pending.
 
 **Credentials** live in Secrets Manager (`{"apiKey": "..."}`). By default the agent stack creates
 `ai-diplomacy/<namespace>/<provider>` with an empty `apiKey` for the operator to fill in; an
