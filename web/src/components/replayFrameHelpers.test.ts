@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { formatOrder } from "./replayFrameHelpers";
+import type { Frame } from "../api";
+import { formatOrder, tabForFrame } from "./replayFrameHelpers";
 
 describe("formatOrder", () => {
   it("renders well-formed movement and support orders as before", () => {
@@ -40,5 +41,18 @@ describe("formatOrder", () => {
 
   it("still avoids 'undefined' when a location is missing", () => {
     expect(formatOrder({ type: "HOLD", destination: "Paris" })).not.toContain("undefined");
+  });
+});
+
+describe("tabForFrame", () => {
+  const frame = (type: string): Frame =>
+    ({ type, phase: "1901-SPRING-MOVEMENT", payload: {} }) as unknown as Frame;
+
+  it("keeps model-attempt telemetry out of every tab", () => {
+    expect(tabForFrame(frame("MODEL_ATTEMPT"))).toBeNull();
+  });
+
+  it("still routes unknown frame types to adjudication", () => {
+    expect(tabForFrame(frame("RESOLUTION"))).toBe("cleanup");
   });
 });
