@@ -651,7 +651,7 @@ function CompletedGameGrid({
   }, [selectedTurn, notableEvents, frames, powers, powerModels, modelCatalog, providers]);
 
   return (
-    <Grid gridDefinition={[{ colspan: 2 }, { colspan: 6 }, { colspan: 4 }]}>
+    <Grid gridDefinition={[{ colspan: 2 }, { colspan: 5 }, { colspan: 5 }]}>
       <Container header={<Header variant="h2">Turns</Header>} fitHeight={true}>
         {turns.length === 0 ? (
           <Box textAlign="center">No frames yet.</Box>
