@@ -9,7 +9,6 @@ import Grid from "@cloudscape-design/components/grid";
 import Header from "@cloudscape-design/components/header";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
-import Table from "@cloudscape-design/components/table";
 import Divider from "@cloudscape-design/components/divider";
 import Steps from "@cloudscape-design/components/steps";
 import { useNavigate, useParams } from "react-router-dom";
@@ -31,6 +30,7 @@ import ScoreStatisticsPanel, {
   type NotableEvent,
 } from "../components/scoreStatisticsPanel";
 import { FrameTabs } from "../components/replayParts";
+import TurnNavigator from "../components/turnNavigator";
 import GameConfigModal from "../components/gameConfigModal";
 import { PowerModelProvider } from "../components/powerBadge";
 import {
@@ -284,6 +284,7 @@ export default function Replay() {
             powerModels={powerModels}
             modelCatalog={modelCatalog}
             providers={providers}
+            loading={framesLoading}
           />
         )}
       </ContentLayout>
@@ -541,12 +542,18 @@ function LiveView({
   );
 }
 
+const FAILED_FRAME_TYPES: ReadonlySet<string> = new Set([
+  "ABORTED",
+  "GAME_ABORTED",
+  "BUDGET_STOPPED",
+]);
+
 interface TurnSummary {
   phase: string;
-  frameCount: number;
   degraded: number;
   eliminated: boolean;
   gameEnd: boolean;
+  failed: boolean;
   endIndex: number;
   board?: BoardPayload;
 }
@@ -559,10 +566,12 @@ function CompletedGameGrid({
   powerModels,
   modelCatalog,
   providers,
+  loading,
 }: {
   frames: Frame[];
   selectedPhase: string | null;
   onSelectPhase: (phase: string | null) => void;
+  loading: boolean;
   powers: string[];
   powerModels: Record<string, ModelRef>;
   modelCatalog: ModelCatalogEntry[];
@@ -574,17 +583,17 @@ function CompletedGameGrid({
       const existing = byPhase.get(frame.phase);
       const turn: TurnSummary = existing ?? {
         phase: frame.phase,
-        frameCount: 0,
         degraded: 0,
         eliminated: false,
         gameEnd: false,
+        failed: false,
         endIndex: index,
       };
-      turn.frameCount += 1;
       turn.endIndex = index;
       if (frame.type === "DEGRADED_EVENT") turn.degraded += 1;
       if (frame.type === "ELIMINATION") turn.eliminated = true;
       if (frame.type === "GAME_END") turn.gameEnd = true;
+      if (FAILED_FRAME_TYPES.has(frame.type)) turn.failed = true;
       if (frame.type === "BOARD_STATE" && isBoardPayload(frame.payload))
         turn.board = frame.payload;
       byPhase.set(frame.phase, turn);
@@ -654,27 +663,18 @@ function CompletedGameGrid({
   }, [selectedTurn, notableEvents, frames, powers, powerModels, modelCatalog, providers]);
 
   return (
-    <Grid gridDefinition={[{ colspan: 2 }, { colspan: 6 }, { colspan: 4 }]}>
+    <Grid gridDefinition={[{ colspan: 2 }, { colspan: 5 }, { colspan: 5 }]}>
       <Container header={<Header variant="h2">Turns</Header>} fitHeight={true}>
-        <Table
-          columnDefinitions={[
-            { id: "phase", header: "Phase", cell: (item) => item.phase },
-            {
-              id: "frameCount",
-              header: "Frames",
-              cell: (item) => item.frameCount,
-            },
-          ]}
-          items={turns}
-          trackBy="phase"
-          selectionType="single"
-          selectedItems={selectedTurn ? [selectedTurn] : []}
-          onSelectionChange={({ detail }) =>
-            onSelectPhase(detail.selectedItems[0]?.phase ?? null)
-          }
-          variant="embedded"
-          empty={<Box textAlign="center">No frames yet.</Box>}
-        />
+        {turns.length === 0 ? (
+          <Box textAlign="center">No frames yet.</Box>
+        ) : (
+          <TurnNavigator
+            turns={turns}
+            selectedPhase={effectivePhase}
+            onSelectPhase={onSelectPhase}
+            loading={loading}
+          />
+        )}
       </Container>
 
       <Container header={<Header variant="h2">Map</Header>} fitHeight={true}>
