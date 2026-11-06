@@ -513,6 +513,94 @@ def test_get_frames_returns_frames_in_order(monkeypatch: Any) -> None:
 
 
 @mock_aws
+def test_get_game_caches_spend_breakdown_for_finished_games(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    games = _games_table(dynamodb)
+    frames = _frames_table(dynamodb)
+    games.put_item(
+        Item={
+            "PK": "GAME#abc",
+            "SK": "META",
+            "status": "COMPLETED",
+            "resolvedConfig": {"map": "standard"},
+            "totalSpendUsd": Decimal("0.3"),
+            "createdAt": "2026-01-01T00:00:00+00:00",
+            "createdBy": "user-1",
+        }
+    )
+    frames.put_item(
+        Item={
+            "PK": "GAME#abc",
+            "SK": "FRAME#00001",
+            "type": "ORDER_SUBMITTED",
+            "phase": "1901-SPRING-MOVEMENT",
+            "timestamp": "2026-01-01T00:00:00+00:00",
+            "payload": {"power": "FRANCE", "tokenUsage": _token_usage()},
+        }
+    )
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
+    event = {
+        "pathParameters": {"gameId": "abc"},
+        "requestContext": {"authorizer": {"claims": _creator_claims()}},
+    }
+
+    first = json.loads(get_game(event, None)["body"])["spendBreakdown"]
+    assert first["total"]["inputTokens"] == 1000
+    assert "spendBreakdownJson" in games.get_item(Key={"PK": "GAME#abc", "SK": "META"})["Item"]
+
+    # Served from the cache: the frames are no longer needed to answer.
+    frames.delete_item(Key={"PK": "GAME#abc", "SK": "FRAME#00001"})
+    second = json.loads(get_game(event, None)["body"])["spendBreakdown"]
+    assert second == first
+    assert isinstance(second["total"]["invocations"], int)
+
+
+@mock_aws
+def test_get_game_does_not_cache_spend_breakdown_while_running(monkeypatch: Any) -> None:
+    _spend_breakdown_for(monkeypatch, [])
+    games = boto3.resource("dynamodb", region_name="eu-central-1").Table("games")
+    assert "spendBreakdownJson" not in games.get_item(Key={"PK": "GAME#abc", "SK": "META"})["Item"]
+
+
+@mock_aws
+def test_get_frames_caps_page_size_and_returns_cursor(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    table = _frames_table(dynamodb)
+    for sequence in range(1, 6):
+        table.put_item(
+            Item={
+                "PK": "GAME#abc",
+                "SK": f"FRAME#{sequence:05d}",
+                "type": "BOARD_STATE",
+                "phase": "S1901M",
+                "timestamp": "2026-01-01T00:00:00+00:00",
+                "payload": {},
+            }
+        )
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+
+    def call(params: dict[str, str]) -> dict[str, Any]:
+        response = get_frames(
+            {
+                "pathParameters": {"gameId": "abc"},
+                "queryStringParameters": params,
+                "requestContext": {"authorizer": {"claims": _viewer_claims()}},
+            },
+            None,
+        )
+        body: dict[str, Any] = json.loads(response["body"])
+        return body
+
+    page = call({"limit": "2"})
+    assert [frame["sequence"] for frame in page["frames"]] == ["00001", "00002"]
+    assert "nextCursor" in page
+    assert len(call({"limit": "not-a-number"})["frames"]) == 5
+    assert len(call({"limit": "0"})["frames"]) == 1
+
+
+@mock_aws
 def test_abort_game_stops_execution_and_writes_frame(monkeypatch: Any) -> None:
     dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
     games_table = _games_table(dynamodb)

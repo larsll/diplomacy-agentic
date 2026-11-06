@@ -1,4 +1,4 @@
-import { CfnOutput, Duration, RemovalPolicy } from "aws-cdk-lib";
+import { CfnOutput, Duration, RemovalPolicy, Size } from "aws-cdk-lib";
 import * as apigateway from "aws-cdk-lib/aws-apigateway";
 import * as cognito from "aws-cdk-lib/aws-cognito";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
@@ -11,6 +11,10 @@ import { Construct } from "constructs";
 import { join } from "node:path";
 
 import { REPO_CODE_ASSET_EXCLUDES, StageStack, StageStackProps } from "./stage-stack";
+
+// Lambda CPU scales with memory; the replay readers deserialize hundreds of DynamoDB items per call
+// and are CPU-bound at the 128 MB default.
+const REPLAY_READ_MEMORY_MB = 1024;
 
 export interface ApiStackProps extends StageStackProps {
   readonly bundlePythonDependencies?: boolean;
@@ -54,6 +58,7 @@ export class ApiStack extends StageStack {
       name: string,
       handler: string,
       tracing: lambda.Tracing = lambda.Tracing.PASS_THROUGH,
+      memorySize?: number,
     ): lambda.Function =>
       new lambda.Function(this, name, {
         runtime: lambda.Runtime.PYTHON_3_14,
@@ -61,6 +66,7 @@ export class ApiStack extends StageStack {
         code: codeAsset,
         layers: [validationDependencies],
         timeout: Duration.seconds(30),
+        memorySize,
         tracing,
         // Lambda-proxy integration responses bypass API Gateway's CORS config entirely, so each
         // handler echoes its own Access-Control-Allow-Origin via lib/api/cors.py using this list.
@@ -104,7 +110,12 @@ export class ApiStack extends StageStack {
     props.framesTable.grantReadData(listGames);
     props.gameStateMachine.grantRead(listGames);
 
-    const getGame = pythonFunction("GetGame", "api.get_game.lambda_handler");
+    const getGame = pythonFunction(
+      "GetGame",
+      "api.get_game.lambda_handler",
+      lambda.Tracing.PASS_THROUGH,
+      REPLAY_READ_MEMORY_MB,
+    );
     getGame.addEnvironment("GAMES_TABLE_NAME", props.gamesTable.tableName);
     getGame.addEnvironment("FRAMES_TABLE_NAME", props.framesTable.tableName);
     getGame.addEnvironment("STATE_MACHINE_ARN", props.gameStateMachine.stateMachineArn);
@@ -112,7 +123,12 @@ export class ApiStack extends StageStack {
     props.framesTable.grantReadData(getGame);
     props.gameStateMachine.grantRead(getGame);
 
-    const getFrames = pythonFunction("GetFrames", "api.get_frames.lambda_handler");
+    const getFrames = pythonFunction(
+      "GetFrames",
+      "api.get_frames.lambda_handler",
+      lambda.Tracing.PASS_THROUGH,
+      REPLAY_READ_MEMORY_MB,
+    );
     getFrames.addEnvironment("FRAMES_TABLE_NAME", props.framesTable.tableName);
     props.framesTable.grantReadData(getFrames);
 
@@ -180,6 +196,8 @@ export class ApiStack extends StageStack {
     this.api = new apigateway.RestApi(this, "RestApi", {
       restApiName: `ai-diplomacy-${props.namespace}`,
       deployOptions: { stageName: props.namespace, tracingEnabled: true },
+      // Replay pages are large, repetitive JSON (about 5x smaller gzipped).
+      minCompressionSize: Size.bytes(1024),
       defaultCorsPreflightOptions: {
         allowOrigins: allowedOrigins,
         allowMethods: apigateway.Cors.ALL_METHODS,

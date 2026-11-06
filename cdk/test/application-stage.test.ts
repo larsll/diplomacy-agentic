@@ -111,6 +111,13 @@ describe.each(["dev", "prod"] as const)("%s game creation infrastructure", (name
     apiTemplate.resourceCountIs("AWS::XRay::SamplingRule", 0);
     apiTemplate.resourceCountIs("AWS::Cognito::UserPool", 1);
     apiTemplate.resourceCountIs("AWS::ApiGateway::RestApi", 1);
+    apiTemplate.hasResourceProperties("AWS::ApiGateway::RestApi", { MinimumCompressionSize: 1024 });
+    for (const handler of ["api.get_game.lambda_handler", "api.get_frames.lambda_handler"]) {
+      apiTemplate.hasResourceProperties("AWS::Lambda::Function", {
+        Handler: handler,
+        MemorySize: 1024,
+      });
+    }
   });
 
   test("provisions exactly the two application groups (issue 118)", () => {
