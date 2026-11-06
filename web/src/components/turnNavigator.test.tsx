@@ -1,0 +1,67 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import TurnNavigator from "./turnNavigator";
+import { groupTurnsByYear, turnLabel, type NavigatorTurn } from "./turnNavigatorHelpers";
+
+function turn(phase: string, overrides: Partial<NavigatorTurn> = {}): NavigatorTurn {
+  return { phase, degraded: 0, eliminated: false, gameEnd: false, ...overrides };
+}
+
+const TURNS = [
+  turn("1901-SPRING-MOVEMENT"),
+  turn("1901-FALL-MOVEMENT", { degraded: 2 }),
+  turn("1901-WINTER-ADJUSTMENT"),
+  turn("1902-SPRING-MOVEMENT"),
+  turn("1902-FALL-RETREAT", { gameEnd: true }),
+];
+
+describe("turn grouping", () => {
+  it("groups consecutive turns by year in play order", () => {
+    const groups = groupTurnsByYear(TURNS);
+    expect(groups.map((group) => [group.label, group.turns.length])).toEqual([
+      ["1901", 3],
+      ["1902", 2],
+    ]);
+  });
+
+  it("drops the year from the label and falls back to the raw phase", () => {
+    expect(turnLabel("1901-FALL-MOVEMENT")).toBe("Fall — Orders");
+    expect(turnLabel("1901-WINTER-ADJUSTMENT")).toBe("Winter — Adjustments");
+    expect(turnLabel("SETUP")).toBe("SETUP");
+  });
+});
+
+describe("TurnNavigator", () => {
+  afterEach(cleanup);
+
+  it("opens only the selected turn's year and summarizes notable events on collapsed years", () => {
+    render(<TurnNavigator turns={TURNS} selectedPhase="1902-FALL-RETREAT" onSelectPhase={vi.fn()} />);
+    expect(screen.getByText("Fall — Retreats")).toBeInTheDocument();
+    expect(screen.queryByText("Winter — Adjustments")).not.toBeInTheDocument();
+    expect(screen.getByText("2 degraded")).toBeInTheDocument();
+  });
+
+  it("selects a turn and steps with the previous/next buttons", async () => {
+    const user = userEvent.setup();
+    const onSelectPhase = vi.fn();
+    render(<TurnNavigator turns={TURNS} selectedPhase="1902-SPRING-MOVEMENT" onSelectPhase={onSelectPhase} />);
+
+    await user.click(screen.getByText("Fall — Retreats"));
+    expect(onSelectPhase).toHaveBeenLastCalledWith("1902-FALL-RETREAT");
+    await user.click(screen.getByRole("button", { name: "Previous turn" }));
+    expect(onSelectPhase).toHaveBeenLastCalledWith("1901-WINTER-ADJUSTMENT");
+    await user.click(screen.getByRole("button", { name: "Next turn" }));
+    expect(onSelectPhase).toHaveBeenLastCalledWith("1902-FALL-RETREAT");
+  });
+
+  it("disables stepping past the first and last turn", () => {
+    const { rerender } = render(
+      <TurnNavigator turns={TURNS} selectedPhase="1901-SPRING-MOVEMENT" onSelectPhase={vi.fn()} />,
+    );
+    expect(screen.getByRole("button", { name: "Previous turn" })).toBeDisabled();
+    rerender(<TurnNavigator turns={TURNS} selectedPhase="1902-FALL-RETREAT" onSelectPhase={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Next turn" })).toBeDisabled();
+  });
+});
