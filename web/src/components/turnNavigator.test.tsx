@@ -56,6 +56,32 @@ describe("TurnNavigator", () => {
     expect(onSelectPhase).toHaveBeenLastCalledWith("1902-FALL-RETREAT");
   });
 
+  it("shows the degraded summary beside a collapsed year and can expand and collapse all years", async () => {
+    const user = userEvent.setup();
+    render(<TurnNavigator turns={TURNS} selectedPhase="1902-SPRING-MOVEMENT" onSelectPhase={vi.fn()} />);
+    expect(screen.queryByText("Winter — Adjustments")).not.toBeInTheDocument();
+    expect(screen.getAllByText("2 degraded")).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "Expand all years" }));
+    expect(screen.getByText("Winter — Adjustments")).toBeInTheDocument();
+    // The count now sits on the 1901 fall turn instead of on the year.
+    expect(screen.getAllByText("2 degraded")).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "Collapse all years" }));
+    expect(screen.queryByText("Winter — Adjustments")).not.toBeInTheDocument();
+    expect(screen.getAllByText("2 degraded")).toHaveLength(1);
+  });
+
+  it("jumps to the first turn of the chosen year", async () => {
+    const user = userEvent.setup();
+    const onSelectPhase = vi.fn();
+    render(<TurnNavigator turns={TURNS} selectedPhase="1902-SPRING-MOVEMENT" onSelectPhase={onSelectPhase} />);
+
+    await user.click(screen.getByRole("button", { name: /Jump to year/ }));
+    await user.click(screen.getByRole("option", { name: "1901" }));
+    expect(onSelectPhase).toHaveBeenCalledWith("1901-SPRING-MOVEMENT");
+  });
+
   it("disables stepping past the first and last turn", () => {
     const { rerender } = render(
       <TurnNavigator turns={TURNS} selectedPhase="1901-SPRING-MOVEMENT" onSelectPhase={vi.fn()} />,

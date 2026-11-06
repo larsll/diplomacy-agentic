@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Badge from "@cloudscape-design/components/badge";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
+import Select from "@cloudscape-design/components/select";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import TreeView from "@cloudscape-design/components/tree-view";
 
@@ -70,6 +71,16 @@ export default function TurnNavigator({
     <SpaceBetween size="xs">
       <SpaceBetween direction="horizontal" size="xs">
         <Button
+          iconName="treeview-expand"
+          ariaLabel="Expand all years"
+          onClick={() => setExpanded(new Set(groups.map((group) => group.id)))}
+        />
+        <Button
+          iconName="treeview-collapse"
+          ariaLabel="Collapse all years"
+          onClick={() => setExpanded(new Set())}
+        />
+        <Button
           iconName="angle-up"
           ariaLabel="Previous turn"
           disabled={index <= 0}
@@ -82,6 +93,16 @@ export default function TurnNavigator({
           onClick={() => onSelectPhase(turns[index + 1].phase)}
         />
       </SpaceBetween>
+      <Select
+        ariaLabel="Jump to year"
+        placeholder="Jump to year"
+        options={groups.map((group) => ({ label: group.label, value: group.label }))}
+        selectedOption={selectedYear ? { label: selectedYear, value: selectedYear } : null}
+        onChange={({ detail }) => {
+          const group = groups.find((candidate) => candidate.label === detail.selectedOption.value);
+          if (group) onSelectPhase(group.turns[0].phase);
+        }}
+      />
       <div ref={scrollRef} style={{ maxHeight: "70vh", overflowY: "auto" }}>
         <TreeView<TreeNode>
           ariaLabel="Turns by year"
@@ -102,9 +123,11 @@ export default function TurnNavigator({
           renderItem={(node) => {
             if (node.kind === "year") {
               return {
-                content: <Box fontWeight="bold">{node.label}</Box>,
-                secondaryContent: expanded.has(node.id) ? undefined : (
-                  <Markers {...summarizeYear(node.turns)} />
+                content: (
+                  <SpaceBetween direction="horizontal" size="xs">
+                    <Box fontWeight="bold">{node.label}</Box>
+                    {expanded.has(node.id) ? null : <Markers {...summarizeYear(node.turns)} />}
+                  </SpaceBetween>
                 ),
               };
             }
