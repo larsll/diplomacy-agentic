@@ -118,10 +118,6 @@ Three pages:
    `DEGRADED_EVENT` frame rendered as a visible badge/alert tied to the offending power, an Abort
    button while a game is `RUNNING`. Completed-game board states render both a structured per-phase
    supply-center table and an SVG map of unit positions and supply-center ownership.
-   - **Turns navigator** (completed games): turns are grouped into collapsible years in a
-     height-capped, scrolling list with previous/next buttons. The selected turn's year stays open
-     and the selected turn is scrolled into view; degraded, elimination and game-end markers show
-     per turn and are summarized on collapsed years.
    - **Game configuration modal** (issue #119): a "Game configuration" button in the page header —
      available to both `GameCreators` and `GameViewers`, since it only reads the already-fetched
      `GET /games/{id}` detail (`resolvedConfig`) and never calls a creation endpoint — opens a

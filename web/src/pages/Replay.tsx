@@ -9,6 +9,7 @@ import Grid from "@cloudscape-design/components/grid";
 import Header from "@cloudscape-design/components/header";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
+import Table from "@cloudscape-design/components/table";
 import Divider from "@cloudscape-design/components/divider";
 import Steps from "@cloudscape-design/components/steps";
 import { useNavigate, useParams } from "react-router-dom";
@@ -30,7 +31,6 @@ import ScoreStatisticsPanel, {
   type NotableEvent,
 } from "../components/scoreStatisticsPanel";
 import { FrameTabs } from "../components/replayParts";
-import TurnNavigator from "../components/turnNavigator";
 import GameConfigModal from "../components/gameConfigModal";
 import { PowerModelProvider } from "../components/powerBadge";
 import {
@@ -543,6 +543,7 @@ function LiveView({
 
 interface TurnSummary {
   phase: string;
+  frameCount: number;
   degraded: number;
   eliminated: boolean;
   gameEnd: boolean;
@@ -573,11 +574,13 @@ function CompletedGameGrid({
       const existing = byPhase.get(frame.phase);
       const turn: TurnSummary = existing ?? {
         phase: frame.phase,
+        frameCount: 0,
         degraded: 0,
         eliminated: false,
         gameEnd: false,
         endIndex: index,
       };
+      turn.frameCount += 1;
       turn.endIndex = index;
       if (frame.type === "DEGRADED_EVENT") turn.degraded += 1;
       if (frame.type === "ELIMINATION") turn.eliminated = true;
@@ -653,15 +656,25 @@ function CompletedGameGrid({
   return (
     <Grid gridDefinition={[{ colspan: 2 }, { colspan: 6 }, { colspan: 4 }]}>
       <Container header={<Header variant="h2">Turns</Header>} fitHeight={true}>
-        {turns.length === 0 ? (
-          <Box textAlign="center">No frames yet.</Box>
-        ) : (
-          <TurnNavigator
-            turns={turns}
-            selectedPhase={effectivePhase}
-            onSelectPhase={onSelectPhase}
-          />
-        )}
+        <Table
+          columnDefinitions={[
+            { id: "phase", header: "Phase", cell: (item) => item.phase },
+            {
+              id: "frameCount",
+              header: "Frames",
+              cell: (item) => item.frameCount,
+            },
+          ]}
+          items={turns}
+          trackBy="phase"
+          selectionType="single"
+          selectedItems={selectedTurn ? [selectedTurn] : []}
+          onSelectionChange={({ detail }) =>
+            onSelectPhase(detail.selectedItems[0]?.phase ?? null)
+          }
+          variant="embedded"
+          empty={<Box textAlign="center">No frames yet.</Box>}
+        />
       </Container>
 
       <Container header={<Header variant="h2">Map</Header>} fitHeight={true}>
