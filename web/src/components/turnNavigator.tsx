@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Badge from "@cloudscape-design/components/badge";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
+import Icon from "@cloudscape-design/components/icon";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import TreeView from "@cloudscape-design/components/tree-view";
 
@@ -137,19 +138,28 @@ export default function TurnNavigator({
             }
             const selected = node.turn.phase === selectedPhase;
             return {
+              // Fills the icon slot every tree row reserves, so turns sit next to the connector line.
+              icon: (
+                <Icon
+                  name={selected ? "status-in-progress" : "status-not-started"}
+                  variant={selected ? "link" : "subtle"}
+                />
+              ),
               content: (
                 <span data-selected={selected} aria-current={selected ? "true" : undefined}>
-                  <Button
-                    variant="inline-link"
-                    onClick={() => onSelectPhase(node.turn.phase)}
-                  >
-                    <Box fontWeight={selected ? "bold" : "normal"} color={selected ? "text-status-info" : "inherit"}>
-                      {turnLabel(node.turn.phase)}
-                    </Box>
-                  </Button>
+                  <SpaceBetween direction="horizontal" size="xs">
+                    <Button variant="inline-link" onClick={() => onSelectPhase(node.turn.phase)}>
+                      <Box
+                        fontWeight={selected ? "bold" : "normal"}
+                        color={selected ? "text-status-info" : "inherit"}
+                      >
+                        {turnLabel(node.turn.phase)}
+                      </Box>
+                    </Button>
+                    <Markers {...node.turn} />
+                  </SpaceBetween>
                 </span>
               ),
-              secondaryContent: <Markers {...node.turn} />,
             };
           }}
         />
