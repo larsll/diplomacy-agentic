@@ -542,11 +542,18 @@ function LiveView({
   );
 }
 
+const FAILED_FRAME_TYPES: ReadonlySet<string> = new Set([
+  "ABORTED",
+  "GAME_ABORTED",
+  "BUDGET_STOPPED",
+]);
+
 interface TurnSummary {
   phase: string;
   degraded: number;
   eliminated: boolean;
   gameEnd: boolean;
+  failed: boolean;
   endIndex: number;
   board?: BoardPayload;
 }
@@ -579,12 +586,14 @@ function CompletedGameGrid({
         degraded: 0,
         eliminated: false,
         gameEnd: false,
+        failed: false,
         endIndex: index,
       };
       turn.endIndex = index;
       if (frame.type === "DEGRADED_EVENT") turn.degraded += 1;
       if (frame.type === "ELIMINATION") turn.eliminated = true;
       if (frame.type === "GAME_END") turn.gameEnd = true;
+      if (FAILED_FRAME_TYPES.has(frame.type)) turn.failed = true;
       if (frame.type === "BOARD_STATE" && isBoardPayload(frame.payload))
         turn.board = frame.payload;
       byPhase.set(frame.phase, turn);

@@ -6,13 +6,13 @@ import TurnNavigator from "./turnNavigator";
 import { groupTurnsByYear, turnLabel, type NavigatorTurn } from "./turnNavigatorHelpers";
 
 function turn(phase: string, overrides: Partial<NavigatorTurn> = {}): NavigatorTurn {
-  return { phase, degraded: 0, eliminated: false, gameEnd: false, ...overrides };
+  return { phase, degraded: 0, eliminated: false, gameEnd: false, failed: false, ...overrides };
 }
 
 const TURNS = [
   turn("1901-SPRING-MOVEMENT"),
   turn("1901-FALL-MOVEMENT", { degraded: 2 }),
-  turn("1901-WINTER-ADJUSTMENT"),
+  turn("1901-WINTER-ADJUSTMENT", { failed: true }),
   turn("1902-SPRING-MOVEMENT"),
   turn("1902-FALL-RETREAT", { gameEnd: true }),
 ];
@@ -92,22 +92,23 @@ describe("TurnNavigator", () => {
     expect(screen.getByRole("button", { name: "Next turn" })).toBeDisabled();
   });
 
-  it("marks turns as succeeded, failed when degraded, and in progress while frames still load", () => {
+  it("marks turns as succeeded, warned when degraded, failed when aborted, and in progress while frames still load", () => {
     const count = (container: HTMLElement, variant: string) =>
       container.querySelectorAll(`[class*="variant-${variant}"]`).length;
     const { container, rerender } = render(
       <TurnNavigator turns={TURNS} selectedPhase="1901-SPRING-MOVEMENT" onSelectPhase={vi.fn()} />,
     );
-    expect(count(container, "success")).toBe(2);
+    expect(count(container, "success")).toBe(1);
+    expect(count(container, "warning")).toBe(1);
     expect(count(container, "error")).toBe(1);
     rerender(
       <TurnNavigator turns={TURNS} selectedPhase="1902-SPRING-MOVEMENT" onSelectPhase={vi.fn()} />,
     );
-    expect(count(container, "success")).toBe(4);
+    expect(count(container, "success")).toBe(3);
     rerender(
       <TurnNavigator turns={TURNS} selectedPhase="1902-SPRING-MOVEMENT" onSelectPhase={vi.fn()} loading />,
     );
-    expect(count(container, "success")).toBe(3);
+    expect(count(container, "success")).toBe(2);
     expect(count(container, "link")).toBe(1);
   });
 });

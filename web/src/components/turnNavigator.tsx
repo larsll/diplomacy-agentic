@@ -14,7 +14,7 @@ import {
   type TreeNode,
 } from "./turnNavigatorHelpers";
 
-function Markers({ degraded, eliminated, gameEnd }: Omit<NavigatorTurn, "phase">) {
+function Markers({ degraded, eliminated, gameEnd }: Omit<NavigatorTurn, "phase" | "failed">) {
   if (degraded === 0 && !eliminated && !gameEnd) return null;
   return (
     <SpaceBetween direction="horizontal" size="xxs">
@@ -31,11 +31,12 @@ function Markers({ degraded, eliminated, gameEnd }: Omit<NavigatorTurn, "phase">
 
 function TurnStatusIcon({ turn, inProgress }: { turn: NavigatorTurn; inProgress: boolean }) {
   if (inProgress) return <Icon name="status-in-progress" variant="link" />;
-  if (turn.degraded > 0) return <Icon name="status-negative" variant="error" />;
+  if (turn.failed) return <Icon name="status-negative" variant="error" />;
+  if (turn.degraded > 0) return <Icon name="status-warning" variant="warning" />;
   return <Icon name="status-positive" variant="success" />;
 }
 
-function summarizeYear(turns: NavigatorTurn[]): Omit<NavigatorTurn, "phase"> {
+function summarizeYear(turns: NavigatorTurn[]): Omit<NavigatorTurn, "phase" | "failed"> {
   return {
     degraded: turns.reduce((sum, turn) => sum + turn.degraded, 0),
     eliminated: turns.some((turn) => turn.eliminated),

@@ -5,6 +5,8 @@ export interface NavigatorTurn {
   degraded: number;
   eliminated: boolean;
   gameEnd: boolean;
+  /** The game was stopped or aborted in this phase. */
+  failed: boolean;
 }
 
 export interface YearGroup {
