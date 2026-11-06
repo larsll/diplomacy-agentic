@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Badge from "@cloudscape-design/components/badge";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
-import Select from "@cloudscape-design/components/select";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import TreeView from "@cloudscape-design/components/tree-view";
 
@@ -93,16 +92,6 @@ export default function TurnNavigator({
           onClick={() => onSelectPhase(turns[index + 1].phase)}
         />
       </SpaceBetween>
-      <Select
-        ariaLabel="Jump to year"
-        placeholder="Jump to year"
-        options={groups.map((group) => ({ label: group.label, value: group.label }))}
-        selectedOption={selectedYear ? { label: selectedYear, value: selectedYear } : null}
-        onChange={({ detail }) => {
-          const group = groups.find((candidate) => candidate.label === detail.selectedOption.value);
-          if (group) onSelectPhase(group.turns[0].phase);
-        }}
-      />
       <div ref={scrollRef} style={{ maxHeight: "70vh", overflowY: "auto" }}>
         <TreeView<TreeNode>
           ariaLabel="Turns by year"
@@ -125,7 +114,17 @@ export default function TurnNavigator({
               return {
                 content: (
                   <SpaceBetween direction="horizontal" size="xs">
-                    <Box fontWeight="bold">{node.label}</Box>
+                    <Button
+                      variant="inline-link"
+                      onClick={() => {
+                        setExpanded(new Set([...expanded, node.id]));
+                        onSelectPhase(node.turns[0].phase);
+                      }}
+                    >
+                      <Box fontWeight="bold" color="inherit">
+                        {node.label}
+                      </Box>
+                    </Button>
                     {expanded.has(node.id) ? null : <Markers {...summarizeYear(node.turns)} />}
                   </SpaceBetween>
                 ),

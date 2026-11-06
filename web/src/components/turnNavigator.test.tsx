@@ -72,14 +72,15 @@ describe("TurnNavigator", () => {
     expect(screen.getAllByText("2 degraded")).toHaveLength(1);
   });
 
-  it("jumps to the first turn of the chosen year", async () => {
+  it("jumps to the first turn of a year when its label is clicked, and opens it", async () => {
     const user = userEvent.setup();
     const onSelectPhase = vi.fn();
     render(<TurnNavigator turns={TURNS} selectedPhase="1902-SPRING-MOVEMENT" onSelectPhase={onSelectPhase} />);
+    expect(screen.queryByText("Winter — Adjustments")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /Jump to year/ }));
-    await user.click(screen.getByRole("option", { name: "1901" }));
+    await user.click(screen.getByText("1901"));
     expect(onSelectPhase).toHaveBeenCalledWith("1901-SPRING-MOVEMENT");
+    expect(screen.getByText("Winter — Adjustments")).toBeInTheDocument();
   });
 
   it("disables stepping past the first and last turn", () => {
