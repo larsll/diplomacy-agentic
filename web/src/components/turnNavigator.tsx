@@ -1,0 +1,132 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import Badge from "@cloudscape-design/components/badge";
+import Box from "@cloudscape-design/components/box";
+import Button from "@cloudscape-design/components/button";
+import SpaceBetween from "@cloudscape-design/components/space-between";
+import TreeView from "@cloudscape-design/components/tree-view";
+
+import {
+  groupTurnsByYear,
+  turnLabel,
+  yearOf,
+  type NavigatorTurn,
+  type TreeNode,
+} from "./turnNavigatorHelpers";
+
+function Markers({ degraded, eliminated, gameEnd }: Omit<NavigatorTurn, "phase">) {
+  if (degraded === 0 && !eliminated && !gameEnd) return null;
+  return (
+    <SpaceBetween direction="horizontal" size="xxs">
+      {degraded > 0 ? <Badge color="red">{`${degraded} degraded`}</Badge> : null}
+      {eliminated ? <Badge color="grey">Elimination</Badge> : null}
+      {gameEnd ? <Badge color="blue">Game end</Badge> : null}
+    </SpaceBetween>
+  );
+}
+
+function summarizeYear(turns: NavigatorTurn[]): Omit<NavigatorTurn, "phase"> {
+  return {
+    degraded: turns.reduce((sum, turn) => sum + turn.degraded, 0),
+    eliminated: turns.some((turn) => turn.eliminated),
+    gameEnd: turns.some((turn) => turn.gameEnd),
+  };
+}
+
+/**
+ * Compact, scrollable list of a game's turns grouped into collapsible years, with previous/next
+ * controls. The selected turn's year is kept open and the selected turn is scrolled into view.
+ */
+export default function TurnNavigator({
+  turns,
+  selectedPhase,
+  onSelectPhase,
+}: {
+  turns: NavigatorTurn[];
+  selectedPhase: string | null;
+  onSelectPhase: (phase: string) => void;
+}) {
+  const groups = useMemo(() => groupTurnsByYear(turns), [turns]);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [lastSelectedYear, setLastSelectedYear] = useState<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  // Open the selected turn's year whenever the selection moves into a different one, without
+  // overriding years the viewer has opened or closed since.
+  const selectedYear = yearOf(selectedPhase);
+  if (selectedYear !== lastSelectedYear) {
+    setLastSelectedYear(selectedYear);
+    if (selectedYear !== null) setExpanded(new Set([...expanded, `year:${selectedYear}`]));
+  }
+
+  useEffect(() => {
+    scrollRef.current
+      ?.querySelector('[data-selected="true"]')
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [selectedPhase]);
+
+  const index = turns.findIndex((turn) => turn.phase === selectedPhase);
+
+  return (
+    <SpaceBetween size="xs">
+      <SpaceBetween direction="horizontal" size="xs">
+        <Button
+          iconName="angle-up"
+          ariaLabel="Previous turn"
+          disabled={index <= 0}
+          onClick={() => onSelectPhase(turns[index - 1].phase)}
+        />
+        <Button
+          iconName="angle-down"
+          ariaLabel="Next turn"
+          disabled={index < 0 || index >= turns.length - 1}
+          onClick={() => onSelectPhase(turns[index + 1].phase)}
+        />
+      </SpaceBetween>
+      <div ref={scrollRef} style={{ maxHeight: "70vh", overflowY: "auto" }}>
+        <TreeView<TreeNode>
+          ariaLabel="Turns by year"
+          items={groups}
+          expandedItems={[...expanded]}
+          onItemToggle={({ detail }) => {
+            const next = new Set(expanded);
+            if (detail.expanded) next.add(detail.id);
+            else next.delete(detail.id);
+            setExpanded(next);
+          }}
+          getItemId={(node) => node.id}
+          getItemChildren={(node) =>
+            node.kind === "year"
+              ? node.turns.map((turn) => ({ kind: "turn", id: turn.phase, turn }))
+              : undefined
+          }
+          renderItem={(node) => {
+            if (node.kind === "year") {
+              return {
+                content: <Box fontWeight="bold">{node.label}</Box>,
+                secondaryContent: expanded.has(node.id) ? undefined : (
+                  <Markers {...summarizeYear(node.turns)} />
+                ),
+              };
+            }
+            const selected = node.turn.phase === selectedPhase;
+            return {
+              content: (
+                <span data-selected={selected} aria-current={selected ? "true" : undefined}>
+                  <Button
+                    variant="inline-link"
+                    onClick={() => onSelectPhase(node.turn.phase)}
+                  >
+                    <Box fontWeight={selected ? "bold" : "normal"} color={selected ? "text-status-info" : "inherit"}>
+                      {turnLabel(node.turn.phase)}
+                    </Box>
+                  </Button>
+                </span>
+              ),
+              secondaryContent: <Markers {...node.turn} />,
+            };
+          }}
+        />
+      </div>
+    </SpaceBetween>
+  );
+}
