@@ -133,6 +133,40 @@ describe("live replay", () => {
     expect(getFrames).toHaveBeenCalledTimes(1);
   });
 
+  it("shows the first page while later pages load, then resumes polling", async () => {
+    const board = frame(1, SPRING, "BOARD_STATE", BOARD);
+    const diary = frame(2, SPRING, "DIARY_ENTRY", { power: "FRANCE", summary: "Second page diary" });
+    let resolveSecond!: (page: { frames: Frame[] }) => void;
+    vi.mocked(getFrames)
+      .mockResolvedValueOnce({ frames: [board], nextCursor: "next" })
+      .mockReturnValueOnce(new Promise((done) => { resolveSecond = done; }));
+    await act(async () => {
+      render(
+        <MemoryRouter initialEntries={["/games/live-test"]}>
+          <SplitPanelProvider>
+            <Routes>
+              <Route path="/games/:gameId" element={<Replay />} />
+            </Routes>
+          </SplitPanelProvider>
+        </MemoryRouter>,
+      );
+    });
+
+    expect(getFrames).toHaveBeenCalledTimes(2);
+    expect(getFrames).toHaveBeenLastCalledWith("live-test", "next");
+    expect(document.body.textContent).toContain("Loading frames (1 so far)");
+
+    // No live poll while the initial load is still in flight.
+    await act(async () => { await vi.advanceTimersByTimeAsync(12000); });
+    expect(getFrames).toHaveBeenCalledTimes(2);
+
+    vi.mocked(getFrames).mockResolvedValue({ frames: [] });
+    await act(async () => { resolveSecond({ frames: [diary] }); });
+    expect(document.body.textContent).not.toContain("Loading frames");
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(getFrames).toHaveBeenCalledTimes(3);
+  });
+
   it("waits for a slow poll before requesting more frames", async () => {
     const board = frame(1, SPRING, "BOARD_STATE", BOARD);
     const diary = frame(2, SPRING, "DIARY_ENTRY", {

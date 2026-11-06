@@ -17,7 +17,8 @@
 - `GET /games/{gameId}/frames?cursor=...&limit=...`: paginated frame reader, used by the replay
   viewer. `limit` defaults to and is capped at 1000 frames (DynamoDB also stops a page at 1 MB), so
   a typical game loads in a few requests. The Replay page requests frames concurrently with the
-  game detail. The Lambdas behind this and `GET /games/{gameId}` run at 1024 MB (they are CPU-bound
+  game detail and renders after the first page, appending later pages as they arrive (live polling
+  starts once loading finishes). The Lambdas behind this and `GET /games/{gameId}` run at 1024 MB (they are CPU-bound
   on DynamoDB deserialization) and the REST API compresses responses over 1 KB.
 - `GET /games`: list games (for a game history view).
 - `POST /games/{gameId}/abort`: calls `StopExecution` on the game's state machine execution;

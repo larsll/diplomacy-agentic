@@ -81,7 +81,8 @@ export default function Replay() {
   const [modelCatalog, setModelCatalog] = useState<ModelCatalogEntry[]>([]);
   const [providers, setProviders] = useState<ProviderStatus[] | undefined>(undefined);
   const [frames, setFrames] = useState<Frame[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [firstPageLoaded, setFirstPageLoaded] = useState(false);
+  const [framesLoading, setFramesLoading] = useState(true);
   const [aborting, setAborting] = useState(false);
   const [liveEnabled, setLiveEnabled] = useState(true);
   const [pollError, setPollError] = useState<string | null>(null);
@@ -97,32 +98,42 @@ export default function Replay() {
 
   useEffect(() => {
     let cancelled = false;
-    async function load() {
-      // Frames are paged sequentially, so start them alongside the (slower) game detail request.
-      const fetchAllFrames = async () => {
-        const collected: Frame[] = [];
-        let cursor: string | undefined;
+    // The page renders as soon as the game detail and the first page of frames are in; later
+    // pages are appended as they arrive, so a long game starts showing before it has fully loaded.
+    async function loadDetail() {
+      const [detail, config] = await Promise.all([getGame(gameId), getConfig().catch(() => null)]);
+      if (cancelled) return;
+      setGame(detail);
+      setModelCatalog(config?.modelCatalog ?? []);
+      setProviders(config?.providers);
+    }
+    async function loadFrames() {
+      const collected: Frame[] = [];
+      let cursor: string | undefined;
+      try {
         do {
           const page = await getFrames(gameId, cursor);
+          if (cancelled) return;
           collected.push(...page.frames);
           cursor = page.nextCursor;
+          setFrames([...collected]);
+          setFirstPageLoaded(true);
         } while (cursor && collected.length < 5000);
-        return collected;
-      };
-      const [detail, config, allFrames] = await Promise.all([
-        getGame(gameId),
-        getConfig().catch(() => null),
-        fetchAllFrames(),
-      ]);
-      if (!cancelled) {
-        setGame(detail);
-        setModelCatalog(config?.modelCatalog ?? []);
-        setProviders(config?.providers);
-        setFrames(allFrames);
-        setLoading(false);
+      } catch (error) {
+        // A failed later page leaves what has loaded on screen; live polling resumes from the
+        // last loaded frame once loading stops.
+        if (!cancelled) {
+          setPollError(error instanceof Error ? error.message : "Unable to load the game.");
+        }
       }
+      if (!cancelled) setFramesLoading(false);
     }
-    load();
+    loadDetail().catch((error) => {
+      if (!cancelled) {
+        setPollError(error instanceof Error ? error.message : "Unable to load the game.");
+      }
+    });
+    loadFrames();
     return () => {
       cancelled = true;
     };
@@ -131,7 +142,7 @@ export default function Replay() {
   // Live mode: poll for frames written since the last one seen, and for the game's own status
   // (so the view can drop out of live mode as soon as the game finishes).
   useEffect(() => {
-    if (!game || game.status !== "RUNNING" || !liveEnabled) return;
+    if (!game || game.status !== "RUNNING" || !liveEnabled || framesLoading) return;
     let cancelled = false;
     let inFlight = false;
     const interval = window.setInterval(async () => {
@@ -167,7 +178,7 @@ export default function Replay() {
     };
     // Only status (not the whole `game` object) should restart the poll loop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gameId, game?.status, liveEnabled]);
+  }, [gameId, game?.status, liveEnabled, framesLoading]);
 
   const powers = useMemo(
     () => (game ? Object.keys(game.resolvedConfig.powers).sort() : []),
@@ -186,7 +197,13 @@ export default function Replay() {
     [game],
   );
 
-  if (loading || !game) return <Box padding="l">Loading…</Box>;
+  if (!firstPageLoaded || !game) {
+    return (
+      <Box padding="l">
+        {pollError ? <Alert type="error">{pollError}</Alert> : "Loading…"}
+      </Box>
+    );
+  }
 
   const isRunning = game.status === "RUNNING";
 
@@ -241,6 +258,11 @@ export default function Replay() {
         }
       >
         {pollError ? <Alert type="error">{pollError}</Alert> : null}
+        {framesLoading ? (
+          <StatusIndicator type="loading">
+            Loading frames ({frames.length} so far)…
+          </StatusIndicator>
+        ) : null}
         {isRunning ? (
           <LiveView
             frames={frames}
