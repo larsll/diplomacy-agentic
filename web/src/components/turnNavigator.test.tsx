@@ -91,4 +91,23 @@ describe("TurnNavigator", () => {
     rerender(<TurnNavigator turns={TURNS} selectedPhase="1902-FALL-RETREAT" onSelectPhase={vi.fn()} />);
     expect(screen.getByRole("button", { name: "Next turn" })).toBeDisabled();
   });
+
+  it("marks turns as succeeded, failed when degraded, and in progress while frames still load", () => {
+    const count = (container: HTMLElement, variant: string) =>
+      container.querySelectorAll(`[class*="variant-${variant}"]`).length;
+    const { container, rerender } = render(
+      <TurnNavigator turns={TURNS} selectedPhase="1901-SPRING-MOVEMENT" onSelectPhase={vi.fn()} />,
+    );
+    expect(count(container, "success")).toBe(2);
+    expect(count(container, "error")).toBe(1);
+    rerender(
+      <TurnNavigator turns={TURNS} selectedPhase="1902-SPRING-MOVEMENT" onSelectPhase={vi.fn()} />,
+    );
+    expect(count(container, "success")).toBe(4);
+    rerender(
+      <TurnNavigator turns={TURNS} selectedPhase="1902-SPRING-MOVEMENT" onSelectPhase={vi.fn()} loading />,
+    );
+    expect(count(container, "success")).toBe(3);
+    expect(count(container, "link")).toBe(1);
+  });
 });

@@ -29,6 +29,12 @@ function Markers({ degraded, eliminated, gameEnd }: Omit<NavigatorTurn, "phase">
   );
 }
 
+function TurnStatusIcon({ turn, inProgress }: { turn: NavigatorTurn; inProgress: boolean }) {
+  if (inProgress) return <Icon name="status-in-progress" variant="link" />;
+  if (turn.degraded > 0) return <Icon name="status-negative" variant="error" />;
+  return <Icon name="status-positive" variant="success" />;
+}
+
 function summarizeYear(turns: NavigatorTurn[]): Omit<NavigatorTurn, "phase"> {
   return {
     degraded: turns.reduce((sum, turn) => sum + turn.degraded, 0),
@@ -45,10 +51,13 @@ export default function TurnNavigator({
   turns,
   selectedPhase,
   onSelectPhase,
+  loading = false,
 }: {
   turns: NavigatorTurn[];
   selectedPhase: string | null;
   onSelectPhase: (phase: string) => void;
+  /** More frames are still arriving, so the last turn may not be complete yet. */
+  loading?: boolean;
 }) {
   const groups = useMemo(() => groupTurnsByYear(turns), [turns]);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -69,6 +78,7 @@ export default function TurnNavigator({
       ?.scrollIntoView?.({ block: "nearest" });
   }, [selectedPhase]);
 
+  const lastTurn = turns[turns.length - 1];
   const index = turns.findIndex((turn) => turn.phase === selectedPhase);
 
   return (
@@ -138,13 +148,7 @@ export default function TurnNavigator({
             }
             const selected = node.turn.phase === selectedPhase;
             return {
-              // Fills the icon slot every tree row reserves, so turns sit next to the connector line.
-              icon: (
-                <Icon
-                  name={selected ? "status-in-progress" : "status-not-started"}
-                  variant={selected ? "link" : "subtle"}
-                />
-              ),
+              icon: <TurnStatusIcon turn={node.turn} inProgress={loading && node.turn === lastTurn} />,
               content: (
                 <span data-selected={selected} aria-current={selected ? "true" : undefined}>
                   <SpaceBetween direction="horizontal" size="xs">

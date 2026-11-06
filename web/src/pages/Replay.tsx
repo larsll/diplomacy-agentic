@@ -284,6 +284,7 @@ export default function Replay() {
             powerModels={powerModels}
             modelCatalog={modelCatalog}
             providers={providers}
+            loading={framesLoading}
           />
         )}
       </ContentLayout>
@@ -558,10 +559,12 @@ function CompletedGameGrid({
   powerModels,
   modelCatalog,
   providers,
+  loading,
 }: {
   frames: Frame[];
   selectedPhase: string | null;
   onSelectPhase: (phase: string | null) => void;
+  loading: boolean;
   powers: string[];
   powerModels: Record<string, ModelRef>;
   modelCatalog: ModelCatalogEntry[];
@@ -660,6 +663,7 @@ function CompletedGameGrid({
             turns={turns}
             selectedPhase={effectivePhase}
             onSelectPhase={onSelectPhase}
+            loading={loading}
           />
         )}
       </Container>
