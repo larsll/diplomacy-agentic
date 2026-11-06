@@ -21,5 +21,6 @@
   {"provider": "bedrock-runtime", "modelId": "global.openai.gpt-6-luna", "displayName": "OpenAI GPT-6 Luna", "inputPricePer1k": 0.0001, "outputPricePer1k": 0.0005, "cacheReadPricePer1k": 0.00001, "cacheWritePricePer1k": 0.000125, "apiFormat": "responses", "additionalParams": {"reasoning": {"effort": "medium"}}},
   {"provider": "ollama-cloud", "modelId": "glm-5.3", "displayName": "Z.AI GLM-5.3", "inputPricePer1k": 0.0014, "outputPricePer1k": 0.0044, "cacheReadPricePer1k": 0.00026, "cacheWritePricePer1k": 0.0014, "apiFormat": "responses", "additionalParams": {"reasoning": {"effort": "high"}}},
   {"provider": "ollama-cloud", "modelId": "deepseek-v4.1-flash", "displayName": "DeepSeek V4.1 Flash", "inputPricePer1k": 0.0003, "outputPricePer1k": 0.0012, "cacheReadPricePer1k": 0.000006, "cacheWritePricePer1k": 0.0003, "apiFormat": "responses"},
-  {"provider": "ollama-cloud", "modelId": "kimi-k2.6", "displayName": "Moonshot Kimi K2.6", "inputPricePer1k": 0.00095, "outputPricePer1k": 0.004, "cacheReadPricePer1k": 0.00016, "cacheWritePricePer1k": 0.00095, "apiFormat": "responses"}
+  {"provider": "ollama-cloud", "modelId": "kimi-k2.6", "displayName": "Moonshot Kimi K2.6", "inputPricePer1k": 0.00095, "outputPricePer1k": 0.004, "cacheReadPricePer1k": 0.00016, "cacheWritePricePer1k": 0.00095, "apiFormat": "responses"},
+  {"provider": "ollama-cloud", "modelId": "mistral-large-4", "displayName": "Mistral Large 4", "inputPricePer1k": 0.0007, "outputPricePer1k": 0.0021, "cacheReadPricePer1k": 0.00007, "cacheWritePricePer1k": 0.0007, "apiFormat": "responses"}
 ]

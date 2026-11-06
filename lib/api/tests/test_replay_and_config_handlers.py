@@ -783,3 +783,10 @@ def test_get_config_returns_defaults_and_catalog(monkeypatch: Any) -> None:
     assert {entry["provider"] for entry in body["modelCatalog"]} == {
         entry["provider"] for entry in load_catalog()
     }
+    assert body["modelCatalog"] == load_catalog()
+    assert any(
+        entry["provider"] == "ollama-cloud"
+        and entry["modelId"] == "mistral-large-4"
+        and entry["displayName"] == "Mistral Large 4"
+        for entry in body["modelCatalog"]
+    )
