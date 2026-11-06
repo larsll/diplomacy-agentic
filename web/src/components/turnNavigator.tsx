@@ -95,6 +95,7 @@ export default function TurnNavigator({
       <div ref={scrollRef} style={{ maxHeight: "70vh", overflowY: "auto" }}>
         <TreeView<TreeNode>
           ariaLabel="Turns by year"
+          connectorLines="vertical"
           items={groups}
           expandedItems={[...expanded]}
           onItemToggle={({ detail }) => {
