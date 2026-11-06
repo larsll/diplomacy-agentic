@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import boto3
 from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
 
 from agents.runtime_bridge.client import RuntimeModelInvocation
 from agents.runtime_bridge.usage import compute_cost_usd
@@ -16,6 +18,13 @@ from api.authz import CREATOR, VIEWER, require_role
 from api.cors import cors_headers
 from api.step_functions import reconcile_status
 from orchestration.game_finalizer import finalize_game
+
+logger = logging.getLogger(__name__)
+
+# Statuses after which a game writes no more frames, so its spend breakdown can be cached. HUNG is
+# excluded because a hung execution may still produce frames.
+_CACHEABLE_STATUSES = {"COMPLETED", "FAILED", "ABORTED", "BUDGET_STOPPED"}
+_CACHE_ATTRIBUTE = "spendBreakdownJson"
 
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -54,11 +63,37 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             "status": status,
             "resolvedConfig": item["resolvedConfig"],
             "totalSpendUsd": float(item["totalSpendUsd"]),
-            "spendBreakdown": _spend_breakdown(game_id),
+            "spendBreakdown": _cached_spend_breakdown(table, game_id, status, item),
             "createdAt": item["createdAt"],
             "createdBy": item["createdBy"],
         },
     )
+
+
+def _cached_spend_breakdown(
+    table: Any, game_id: str, status: str, item: dict[str, Any]
+) -> dict[str, Any]:
+    """Return the spend breakdown, caching it on the META item once the game is final.
+
+    Computing it reads every frame of the game, so a finished game stores the result (as JSON, to
+    keep integer counts exact) on first read and serves it from then on. Running games recompute.
+    """
+    cached = item.get(_CACHE_ATTRIBUTE)
+    if status in _CACHEABLE_STATUSES and isinstance(cached, str):
+        return cast(dict[str, Any], json.loads(cached))
+    breakdown = _spend_breakdown(game_id)
+    if status in _CACHEABLE_STATUSES:
+        try:
+            table.update_item(
+                Key={"PK": f"GAME#{game_id}", "SK": "META"},
+                UpdateExpression=f"SET {_CACHE_ATTRIBUTE} = :breakdown",
+                ConditionExpression=f"attribute_not_exists({_CACHE_ATTRIBUTE})",
+                ExpressionAttributeValues={":breakdown": json.dumps(breakdown)},
+            )
+        except ClientError:
+            # Best-effort cache: a concurrent writer or a transient error must not fail the read.
+            logger.warning("Could not cache spend breakdown for %s", game_id, exc_info=True)
+    return breakdown
 
 
 def _spend_breakdown(game_id: str) -> dict[str, Any]:

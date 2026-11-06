@@ -10,8 +10,15 @@
   Its `spendBreakdown` (`total`, `byPower`, `byPhase`) aggregates the frames' `tokenUsage` once per
   logical turn: turns, model calls, tokens and an estimated `costUsd` priced from the model
   catalog (`unpricedLogicalTurns` counts turns whose model has no complete pricing). The
-  authoritative spend is `totalSpendUsd`.
-- `GET /games/{gameId}/frames?cursor=...`: paginated frame reader, used by the replay viewer.
+  authoritative spend is `totalSpendUsd`. Computing it reads every frame, so once a game is
+  `COMPLETED`, `FAILED`, `ABORTED` or `BUDGET_STOPPED` the first read caches it on the META item
+  (`spendBreakdownJson`) and later reads skip the frames; running games recompute on each call.
+  The cached cost is therefore an estimate as of that first read.
+- `GET /games/{gameId}/frames?cursor=...&limit=...`: paginated frame reader, used by the replay
+  viewer. `limit` defaults to and is capped at 1000 frames (DynamoDB also stops a page at 1 MB), so
+  a typical game loads in a few requests. The Replay page requests frames concurrently with the
+  game detail. The Lambdas behind this and `GET /games/{gameId}` run at 1024 MB (they are CPU-bound
+  on DynamoDB deserialization) and the REST API compresses responses over 1 KB.
 - `GET /games`: list games (for a game history view).
 - `POST /games/{gameId}/abort`: calls `StopExecution` on the game's state machine execution;
   writes an `ABORTED` frame.

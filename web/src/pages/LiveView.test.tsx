@@ -127,6 +127,12 @@ describe("live replay", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
   }
 
+  it("starts loading frames without waiting for the game detail", async () => {
+    vi.mocked(getGame).mockReturnValue(new Promise(() => {}));
+    await renderView([frame(1, SPRING, "BOARD_STATE", BOARD)]);
+    expect(getFrames).toHaveBeenCalledTimes(1);
+  });
+
   it("waits for a slow poll before requesting more frames", async () => {
     const board = frame(1, SPRING, "BOARD_STATE", BOARD);
     const diary = frame(2, SPRING, "DIARY_ENTRY", {

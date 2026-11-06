@@ -98,14 +98,22 @@ export default function Replay() {
   useEffect(() => {
     let cancelled = false;
     async function load() {
-      const [detail, config] = await Promise.all([getGame(gameId), getConfig().catch(() => null)]);
-      const allFrames: Frame[] = [];
-      let cursor: string | undefined;
-      do {
-        const page = await getFrames(gameId, cursor);
-        allFrames.push(...page.frames);
-        cursor = page.nextCursor;
-      } while (cursor && allFrames.length < 5000);
+      // Frames are paged sequentially, so start them alongside the (slower) game detail request.
+      const fetchAllFrames = async () => {
+        const collected: Frame[] = [];
+        let cursor: string | undefined;
+        do {
+          const page = await getFrames(gameId, cursor);
+          collected.push(...page.frames);
+          cursor = page.nextCursor;
+        } while (cursor && collected.length < 5000);
+        return collected;
+      };
+      const [detail, config, allFrames] = await Promise.all([
+        getGame(gameId),
+        getConfig().catch(() => null),
+        fetchAllFrames(),
+      ]);
       if (!cancelled) {
         setGame(detail);
         setModelCatalog(config?.modelCatalog ?? []);
