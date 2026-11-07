@@ -9,6 +9,7 @@ from agents.adapter_types import (
     AgentMalformedOutputError,
     ProviderAuthenticationError,
     ProviderConfigurationError,
+    ProviderPolicyViolationError,
 )
 from agents.harness_bridge import (
     _common,
@@ -185,6 +186,11 @@ def test_negotiation_handler_forwards_provider(monkeypatch: pytest.MonkeyPatch) 
             ProviderAuthenticationError,
             "Provider rejected the configured credentials",
         ),
+        (
+            "provider_policy_violation",
+            ProviderPolicyViolationError,
+            "Provider rejected the request as a policy violation",
+        ),
     ],
 )
 def test_provider_stop_reasons_raise_typed_errors_after_recording_the_call(
@@ -216,6 +222,7 @@ def test_provider_stop_reasons_raise_typed_errors_after_recording_the_call(
     [
         ("provider_not_configured", "PROVIDER_NOT_CONFIGURED"),
         ("provider_auth_failed", "PROVIDER_AUTH_FAILED"),
+        ("provider_policy_violation", "PROVIDER_POLICY_VIOLATION"),
     ],
 )
 @pytest.mark.parametrize("handler", [orders_turn_handler, negotiation_turn_handler])

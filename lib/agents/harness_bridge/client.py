@@ -17,6 +17,7 @@ from agents.adapter_types import (
     BedrockThrottlingError,
     ProviderAuthenticationError,
     ProviderConfigurationError,
+    ProviderPolicyViolationError,
 )
 from agents.runtime_bridge.client import RuntimeModelInvocation, invoke_runtime_once
 
@@ -105,6 +106,10 @@ def _invoke_once(
             raise ProviderConfigurationError("Provider is not configured for this deployment")
         if result.stop_reason == "provider_auth_failed":
             raise ProviderAuthenticationError("Provider rejected the configured credentials")
+        if result.stop_reason == "provider_policy_violation":
+            raise ProviderPolicyViolationError(
+                "Provider rejected the request as a policy violation"
+            )
         if result.stop_reason == "model_unavailable":
             raise BedrockThrottlingError("Model was temporarily unavailable inside the Runtime")
         if result.stop_reason == "agent_busy":

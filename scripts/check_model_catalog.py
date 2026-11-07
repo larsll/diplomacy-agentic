@@ -95,7 +95,11 @@ def _usage(model_id: str, provider: str, result: RuntimeInvocation) -> dict[str,
 
 
 def _require_tool_call(result: RuntimeInvocation, attempt: str) -> None:
-    if result.stop_reason in ("provider_not_configured", "provider_auth_failed"):
+    if result.stop_reason in (
+        "provider_not_configured",
+        "provider_auth_failed",
+        "provider_policy_violation",
+    ):
         raise ValueError(f"{attempt}: {result.stop_reason}")
     if result.stop_reason == "max_tokens":
         raise ValueError(f"{attempt}: output token limit reached before a tool call")

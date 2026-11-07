@@ -23,3 +23,7 @@ class ProviderConfigurationError(RuntimeError):
 
 class ProviderAuthenticationError(RuntimeError):
     """Raised when an external provider rejects the credential even after one refresh."""
+
+
+class ProviderPolicyViolationError(RuntimeError):
+    """Raised when a provider rejects the request as violating its usage policy."""

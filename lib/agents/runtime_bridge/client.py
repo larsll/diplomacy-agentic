@@ -165,6 +165,7 @@ def _parse_runtime_response(body: bytes) -> RuntimeInvocation:
         "agent_busy",
         "provider_not_configured",
         "provider_auth_failed",
+        "provider_policy_violation",
     ):
         raise ValueError(f"unsupported Runtime stopReason: {stop_reason!r}")
     return RuntimeInvocation(
