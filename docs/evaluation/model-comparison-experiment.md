@@ -242,7 +242,8 @@ PYTHONPATH=lib python -m scripts.collect_model_comparison --stage prod \
   --game-id <game-4-id> --game-id <game-5-id> --game-id <game-6-id>
 ```
 
-It writes to `experiment-data/` (git-ignored): `raw/` holds each game's META item and frames,
+It writes to [`docs/experiment/data/`](../experiment/data) (committed; results are in
+[`docs/experiment/results.md`](../experiment/results.md)): `raw/` holds each game's META item and frames,
 `seats.csv` has one row per game and power covering metrics 1–5 above (final supply centers, rank,
 degraded events by reason, order complexity, tokens and estimated cost), `games.csv` has outcomes,
 duration, spend, and the config controls, and `sc_timeline.csv` has supply centers and units per

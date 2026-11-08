@@ -448,7 +448,7 @@ def main() -> None:
         dest="game_ids",
         help="Repeat once per game, in experiment game order (game 1 first).",
     )
-    parser.add_argument("--out-dir", type=Path, default=Path("experiment-data"))
+    parser.add_argument("--out-dir", type=Path, default=Path("docs/experiment/data"))
     parser.add_argument(
         "--unscored-model",
         action="append",
