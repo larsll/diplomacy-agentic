@@ -63,6 +63,8 @@ _UNAVAILABLE_ERROR_CODES = {
     "modelnotreadyexception",
     "internalserverexception",
 }
+_POLICY_VIOLATION_CODES = {"content_policy_violation"}
+_POLICY_VIOLATION_PHRASE = "potentially violating our usage policy"
 # Finish before the caller's own timeout so a stalled stream never outlives the request.
 _DEADLINE_MARGIN_SECONDS = 5
 # The cooperative cancel only takes effect when the stream yields an event, so a silent provider
@@ -79,6 +81,21 @@ def _is_model_unavailable(error: Exception) -> bool:
     return isinstance(
         error, openai.RateLimitError | openai.InternalServerError | openai.APIConnectionError
     )
+
+
+def _is_policy_violation(error: BaseException) -> bool:
+    """Whether OpenAI/Mantle rejected the request as violating its usage policy."""
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, openai.APIError) and (
+            str(getattr(current, "code", None)).lower() in _POLICY_VIOLATION_CODES
+            or _POLICY_VIOLATION_PHRASE in str(current).lower()
+        ):
+            return True
+        current = current.__cause__
+    return False
 
 
 def _repeats_unanswered_message(agent_messages: Any, prompt: object) -> bool:
@@ -398,6 +415,10 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
             "provider_auth_failed", request, error, model_invocations, calls
         )
     except Exception as error:
+        if _is_policy_violation(error):
+            return _provider_failure_response(
+                "provider_policy_violation", request, error, model_invocations, calls
+            )
         if not _is_model_unavailable(error):
             raise
         logging.getLogger(__name__).warning(
@@ -432,12 +453,13 @@ def _provider_failure_response(
     calls: ModelCallCounter | None = None,
 ) -> str:
     invocations = model_invocations or []
-    # The exception text is fixed (never provider output), but redact defensively.
+    # Credential errors carry fixed text; policy rejections carry the provider's own message, so
+    # log only its sanitized, truncated form (never the prompt) to tell it from an infra failure.
     logging.getLogger(__name__).error(
         "Provider failure: logicalTurnId=%s reason=%s detail=%s",
         request.logical_turn_id,
         stop_reason,
-        credentials().redact(str(error)),
+        credentials().redact(str(error))[:300],
     )
     return response_json(
         tool_calls=[],

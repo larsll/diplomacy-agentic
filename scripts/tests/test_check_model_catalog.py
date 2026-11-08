@@ -144,7 +144,10 @@ def test_provider_is_sent_and_usage_is_checked_against_the_pair(
     assert not check.ok and "other model" in (check.error or "")
 
 
-@pytest.mark.parametrize("stop_reason", ["provider_not_configured", "provider_auth_failed"])
+@pytest.mark.parametrize(
+    "stop_reason",
+    ["provider_not_configured", "provider_auth_failed", "provider_policy_violation"],
+)
 def test_provider_failures_fail_the_check_with_the_stop_reason(
     monkeypatch: pytest.MonkeyPatch, stop_reason: str
 ) -> None:

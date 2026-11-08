@@ -106,6 +106,12 @@ independently jest/synth/smoke-tested.
   `DEGRADED_EVENT` with `PROVIDER_NOT_CONFIGURED` / `PROVIDER_AUTH_FAILED`. Neither is retried and
   neither falls back to another model or provider. Provider 429, 5xx, and dropped streams are
   `model_unavailable` and follow the throttling retry.
+- **Provider policy rejections** (OpenAI/Mantle "flagged as potentially violating our usage
+  policy", surfaced as an `openai.APIError`): the Runtime returns `stopReason:
+  "provider_policy_violation"`, the bridge raises `ProviderPolicyViolationError`, and the safety
+  net writes a `DEGRADED_EVENT` with `PROVIDER_POLICY_VIOLATION` and the stage's normal fallback.
+  It is not retried (the same prompt is rejected again) and, being provider-side, is not in the
+  Scoreboard's compliance counts. The Runtime logs the sanitized, truncated provider message.
 
 ## Narrator agent
 

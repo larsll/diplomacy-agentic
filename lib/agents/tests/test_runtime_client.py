@@ -261,7 +261,10 @@ def test_runtime_reporting_a_different_provider_is_malformed(
         _invoke(monkeypatch, payload, model_id="m", provider="ollama-cloud")
 
 
-@pytest.mark.parametrize("stop_reason", ["provider_not_configured", "provider_auth_failed"])
+@pytest.mark.parametrize(
+    "stop_reason",
+    ["provider_not_configured", "provider_auth_failed", "provider_policy_violation"],
+)
 def test_accepts_provider_failure_stop_reasons(
     monkeypatch: pytest.MonkeyPatch, stop_reason: str
 ) -> None:

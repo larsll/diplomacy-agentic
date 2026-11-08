@@ -405,6 +405,47 @@ def test_transient_provider_failures_degrade_as_model_unavailable(
     assert _run(_payload())["stopReason"] == "model_unavailable"
 
 
+_POLICY_MESSAGE = (
+    "Your request was flagged as potentially violating our usage policy. "
+    "Please try again with a different prompt."
+)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        openai.APIError(_POLICY_MESSAGE, httpx.Request("POST", "https://example.test"), body=None),
+        openai.APIError(
+            "rejected",
+            httpx.Request("POST", "https://example.test"),
+            body={"code": "content_policy_violation"},
+        ),
+        openai.BadRequestError(_POLICY_MESSAGE, response=_response(400), body=None),
+    ],
+)
+def test_policy_rejections_degrade_as_provider_policy_violation(
+    monkeypatch: pytest.MonkeyPatch, external_turn: Mock, error: Exception
+) -> None:
+    monkeypatch.setattr(main, "get_or_create_agent", lambda *_: _agent(error=error))
+
+    result = _run(_payload())
+
+    assert result["stopReason"] == "provider_policy_violation"
+    assert result["toolCalls"] == []
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        openai.APIError("stream failed", httpx.Request("POST", "https://example.test"), body=None),
+        openai.BadRequestError("invalid schema", response=_response(400), body=None),
+        RuntimeError(_POLICY_MESSAGE),
+    ],
+)
+def test_other_provider_errors_are_not_policy_violations(error: Exception) -> None:
+    assert not main._is_policy_violation(error)
+
+
 def test_usage_carries_the_provider_and_sentinel_never_reaches_logs_or_response(
     monkeypatch: pytest.MonkeyPatch, external_turn: Mock, caplog: pytest.LogCaptureFixture
 ) -> None:

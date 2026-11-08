@@ -11,6 +11,7 @@ from agents.adapter_types import (
     BedrockThrottlingError,
     ProviderAuthenticationError,
     ProviderConfigurationError,
+    ProviderPolicyViolationError,
 )
 from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
@@ -42,7 +43,9 @@ def _safety_net(
     (the Runtime agent still held by an abandoned call) degrades immediately as ``AGENT_BUSY``:
     it is neither a timeout nor throttling, and retrying it only adds load. Provider
     configuration and authentication failures degrade as ``PROVIDER_NOT_CONFIGURED`` and
-    ``PROVIDER_AUTH_FAILED``; retrying cannot fix them and no other provider is ever substituted.
+    ``PROVIDER_AUTH_FAILED``; retrying cannot fix them and no other provider is ever substituted. A
+    provider usage-policy rejection degrades as ``PROVIDER_POLICY_VIOLATION`` with the stage's
+    normal fallback.
 
     ``narrator_turn_handler`` has no ``power`` (it runs once per season, not per power) and its
     degrade helper takes ``previousSummary`` instead - set ``requires_power=False`` to call
@@ -71,6 +74,9 @@ def _safety_net(
             elif isinstance(error, ProviderAuthenticationError):
                 reason, detail = "PROVIDER_AUTH_FAILED", str(error)
                 level, message = logging.ERROR, "Provider rejected credential, degrading turn"
+            elif isinstance(error, ProviderPolicyViolationError):
+                reason, detail = "PROVIDER_POLICY_VIOLATION", str(error)
+                level, message = logging.WARNING, "Provider policy rejection, degrading turn"
             else:
                 reason, detail = "UNEXPECTED_ERROR", f"Unexpected error: {error!r}"
                 level, message = logging.ERROR, "Unexpected error degrading turn to fallback"

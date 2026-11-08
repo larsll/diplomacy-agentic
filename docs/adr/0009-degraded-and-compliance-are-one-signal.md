@@ -12,7 +12,8 @@ on-time, well-formed action, and a fallback was applied.
 
 Every such event is written as one `DEGRADED_EVENT` frame with a `reason` code
 (`ILLEGAL_ORDER` | `MALFORMED_OUTPUT` | `TIMEOUT`, plus the infrastructure-side `UNEXPECTED_ERROR`,
-`AGENT_BUSY`, `PROVIDER_NOT_CONFIGURED`, and `PROVIDER_AUTH_FAILED`), a `fallback` (`HOLD`/`SKIP`), and a `stage`
+`AGENT_BUSY`, `PROVIDER_NOT_CONFIGURED`, `PROVIDER_AUTH_FAILED`, and
+`PROVIDER_POLICY_VIOLATION`), a `fallback` (`HOLD`/`SKIP`), and a `stage`
 identifying which phase produced it. The Scoreboard's compliance metric is a count of these frames
 broken out by reason — not a separately maintained "compliance score." Throttling retries (transient,
 infrastructure-side — see [../architecture/orchestration.md](../architecture/orchestration.md)) are
