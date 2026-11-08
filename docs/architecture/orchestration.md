@@ -19,6 +19,7 @@ StartGame (init board via pydip, write initial BOARD_STATE frame)
           → Choice: all powers signaled ready OR round == maxNegotiationRounds → exit loop;
             otherwise increment the round and deliver newly received messages
       → OrdersPhase: Map over 7 powers (concurrent):
+          → load each power's private inbox and public press from the final negotiation round
           → invoke AgentCore Harness (submit_orders, forced tool-use)
           → Validate order against the engine
           → Choice: valid → accept | invalid → retry (up to $.timing.orderRetryLimit) →

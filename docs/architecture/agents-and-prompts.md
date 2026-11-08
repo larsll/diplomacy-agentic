@@ -21,7 +21,9 @@ deliberately for a run, or to patch a model-specific quirk.
 prior public press, `render_dynamic_state()` output. Step Functions retrieves the calling power's
 private inbox plus public press from authoritative game records and injects that scoped context
 into each Harness turn; agents never read DynamoDB directly. It goes in the user turn, not the
-system prompt, so the system prompt stays cacheable.
+system prompt, so the system prompt stays cacheable. The orders prompt also receives the private
+inbox and public press from the final negotiation round, so messages sent in that round can inform
+the submitted orders even when negotiation ends early or has only one round.
 
 **Structured output — enforced, not requested.** See
 [../adr/0003-forced-tool-use.md](../adr/0003-forced-tool-use.md). Every turn configures the
@@ -78,11 +80,12 @@ candidates through pydip, writes `DIARY_ENTRY` frames verbatim
 (advisory, never authoritative), and writes replay frames plus a `NEGOTIATION_READY` frame whenever
 a power signals readiness.
 
-**Message access.** Before every negotiation turn, Step Functions invokes a read-only context
-Lambda that queries replay frames for the calling power's private inbox plus public press. The
-Harness receives those messages as scoped turn context rather than calling a read tool itself.
-Later rounds tell the model that earlier readiness signals have not caused order execution and it
-should reconsider after reading new messages. A read-only `get_inbox` tool is deferred until
+**Message access.** Before every negotiation turn, the agent receives the preceding round's
+messages from a query of replay frames for the calling power's private inbox plus public press. In
+the orders phase, the same scoped query retrieves only messages from the final negotiation round.
+The Harness receives these messages as turn context rather than calling a read tool itself. Later
+negotiation rounds tell the model that earlier readiness signals have not caused order execution
+and it should reconsider after reading new messages. A read-only `get_inbox` tool is deferred until
 AgentCore Gateway is introduced (see [../deferred-work.md](../deferred-work.md)); it would have to
 derive the requesting power from the Harness actor identity server-side.
 

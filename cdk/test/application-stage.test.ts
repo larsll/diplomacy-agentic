@@ -11,6 +11,7 @@ const STACK_NAMES = ["Data", "Engine", "Agent", "Orchestration", "Api", "Web"];
 const TEST_GAME_CONFIG_PATH = join(__dirname, "fixtures/test-game-config.json");
 
 interface StateMachineState {
+  ItemSelector?: Record<string, unknown>;
   Parameters?: Record<string, unknown>;
   ResultPath?: string;
   Next?: string;
@@ -626,6 +627,25 @@ describe.each(["dev", "prod"] as const)("%s game initialization workflow", (name
     expect(budgetStopActions).toEqual(
       expect.arrayContaining(["dynamodb:Query", "dynamodb:BatchWriteItem", "dynamodb:GetItem"]),
     );
+    const ordersTurnPolicy = Object.values(
+      orchestrationTemplate.findResources("AWS::IAM::Policy") as Record<
+        string,
+        {
+          Properties: {
+            Roles?: { Ref?: string }[];
+            PolicyDocument: { Statement: { Action: string | string[] }[] };
+          };
+        }
+      >,
+    ).find((policy) =>
+      policy.Properties.Roles?.some((role) => role.Ref?.startsWith("OrdersTurnServiceRole")),
+    );
+    const ordersTurnActions = (ordersTurnPolicy?.Properties.PolicyDocument.Statement ?? []).flatMap(
+      (statement) => statement.Action,
+    );
+    expect(ordersTurnActions).toEqual(
+      expect.arrayContaining(["dynamodb:Query", "dynamodb:BatchWriteItem"]),
+    );
     orchestrationTemplate.hasResourceProperties("AWS::StepFunctions::StateMachine", {
       LoggingConfiguration: {
         Level: "ALL",
@@ -686,6 +706,12 @@ describe.each(["dev", "prod"] as const)("%s game initialization workflow", (name
     // Eliminated powers leave $.runtimes, so the negotiation gate must tolerate absent slots.
     const negotiationGate = JSON.stringify(states.EvaluateNegotiation);
     expect(negotiationGate).toContain('"Variable":"$.negotiationTurns[6]","IsPresent":false');
+    expect(states.OrdersPhase?.ItemSelector).toMatchObject({
+      "negotiationRound.$": "$.negotiation.round",
+    });
+    expect(JSON.stringify(states.OrdersPhase)).toContain(
+      '"negotiationRound.$":"$.negotiationRound"',
+    );
     orchestrationTemplate.hasResourceProperties("AWS::StepFunctions::StateMachine", {
       DefinitionString: Match.objectLike({
         "Fn::Join": [

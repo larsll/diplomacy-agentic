@@ -175,7 +175,7 @@ export class OrchestrationStack extends StageStack {
         retention: logs.RetentionDays.ONE_WEEK,
       }),
     });
-    props.framesTable.grant(ordersTurn, "dynamodb:BatchWriteItem");
+    props.framesTable.grant(ordersTurn, "dynamodb:Query", "dynamodb:BatchWriteItem");
     props.gamesTable.grant(
       ordersTurn,
       "dynamodb:UpdateItem",
@@ -497,6 +497,7 @@ export class OrchestrationStack extends StageStack {
         "gameId.$": "$.gameId",
         "gameState.$": "$.gameState",
         "config.$": "$.config",
+        "negotiationRound.$": "$.negotiation.round",
       },
       maxConcurrency: 7,
       resultPath: "$.orderResults",
@@ -518,6 +519,7 @@ export class OrchestrationStack extends StageStack {
         "provider.$": "$.provider",
         "gameState.$": "$.gameState",
         "config.$": "$.config",
+        "negotiationRound.$": "$.negotiationRound",
       }),
       payloadResponseOnly: true,
       taskTimeout: sfn.Timeout.duration(Duration.seconds(260)),

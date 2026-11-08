@@ -4,7 +4,7 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from orchestration.negotiation_context import lambda_handler
+from orchestration.negotiation_context import lambda_handler, load_messages_for_round
 
 
 def _create_frames_table(dynamodb: Any) -> Any:
@@ -112,6 +112,44 @@ def test_context_round_one_returns_no_messages() -> None:
     )
 
     assert result == {"messages": []}
+
+
+@mock_aws
+def test_load_messages_for_round_returns_only_visible_messages_from_that_round(
+    monkeypatch: Any,
+) -> None:
+    table = _create_frames_table(boto3.resource("dynamodb", region_name="eu-central-1"))
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    for sequence, phase, round_number, sender, recipient, body in [
+        (1, "1901-SPRING-MOVEMENT", 2, "ENGLAND", "FRANCE", "Earlier round."),
+        (2, "1901-SPRING-MOVEMENT", 3, "ENGLAND", "FRANCE", "Final private message."),
+        (3, "1901-SPRING-MOVEMENT", 3, "GERMANY", "PUBLIC", "Final public message."),
+        (4, "1901-SPRING-MOVEMENT", 3, "ITALY", "AUSTRIA", "Not for France."),
+        (5, "1901-FALL-MOVEMENT", 3, "RUSSIA", "FRANCE", "Other phase."),
+        (6, "1901-SPRING-MOVEMENT", 1, "GERMANY", "FRANCE", "Single-round message."),
+    ]:
+        table.put_item(
+            Item={
+                "PK": "GAME#game-123",
+                "SK": f"FRAME#{sequence:05d}",
+                "type": "MESSAGE",
+                "phase": phase,
+                "payload": {
+                    "from": sender,
+                    "to": recipient,
+                    "body": body,
+                    "round": round_number,
+                },
+            }
+        )
+
+    assert load_messages_for_round("game-123", "FRANCE", "1901-SPRING-MOVEMENT", 3) == [
+        {"from": "ENGLAND", "to": "FRANCE", "body": "Final private message."},
+        {"from": "GERMANY", "to": "PUBLIC", "body": "Final public message."},
+    ]
+    assert load_messages_for_round("game-123", "FRANCE", "1901-SPRING-MOVEMENT", 1) == [
+        {"from": "GERMANY", "to": "FRANCE", "body": "Single-round message."}
+    ]
 
 
 def test_context_rejects_unknown_power() -> None:

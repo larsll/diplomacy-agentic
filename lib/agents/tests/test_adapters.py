@@ -1016,6 +1016,8 @@ def test_orders_turn_handler_writes_order_submitted_frame_on_success(
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     monkeypatch.setattr("agents.harness_bridge.orders._validate_orders", Mock(return_value=None))
+    load_messages = Mock(return_value=[{"from": "ENGLAND", "to": "FRANCE", "body": "Support me."}])
+    monkeypatch.setattr("agents.harness_bridge.orders.load_messages_for_round", load_messages)
     write_frames_mock = Mock()
     monkeypatch.setattr("agents.harness_bridge.orders.write_frames", write_frames_mock)
     monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
@@ -1026,6 +1028,7 @@ def test_orders_turn_handler_writes_order_submitted_frame_on_success(
             "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
             "gameId": "game-123",
             "power": "FRANCE",
+            "negotiationRound": 3,
             "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
             "config": {"timing": {"orderRetryLimit": 2, "modelCallTimeoutSeconds": 90}},
         },
@@ -1033,6 +1036,12 @@ def test_orders_turn_handler_writes_order_submitted_frame_on_success(
     )
 
     assert result == {"power": "FRANCE", "orders": [{"type": "HOLD", "location": "PAR"}]}
+    load_messages.assert_called_once_with("game-123", "FRANCE", "1901-SPRING-MOVEMENT", 3)
+    prompt = harness_client.invoke_harness.call_args_list[0].kwargs["messages"][0]["content"][0][
+        "text"
+    ]
+    assert "Messages from the final negotiation round" in prompt
+    assert "ENGLAND -> FRANCE: Support me." in prompt
     frames = write_frames_mock.call_args.args[1]
     assert frames[0]["type"] == "ORDER_SUBMITTED"
 

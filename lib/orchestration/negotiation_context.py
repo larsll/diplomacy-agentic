@@ -35,12 +35,24 @@ def load_inbox(game_id: str, power: str, phase: str, round_number: int) -> list[
     if previous_round < 1:
         return []
 
+    return load_messages_for_round(game_id, power, phase, previous_round)
+
+
+def load_messages_for_round(
+    game_id: str, power: str, phase: str, round_number: int
+) -> list[dict[str, str]]:
+    """Return one round's messages visible to the requested power."""
+    if power not in POWERS:
+        raise ValueError(f"Unknown receiving power: {power}")
+    if round_number < 1:
+        return []
+
     table = boto3.resource("dynamodb").Table(os.environ["FRAMES_TABLE_NAME"])
     query: dict[str, Any] = {
         "KeyConditionExpression": Key("PK").eq(f"GAME#{game_id}"),
         "FilterExpression": Attr("type").eq("MESSAGE")
         & Attr("phase").eq(phase)
-        & Attr("payload.round").eq(previous_round)
+        & Attr("payload.round").eq(round_number)
         & Attr("payload.to").is_in([power, "PUBLIC"]),
     }
     messages: list[dict[str, str]] = []
