@@ -156,7 +156,7 @@ export function renderReplayMapSvg(
     const circle = createElement("circle");
     circle.setAttribute("r", "13");
     circle.setAttribute("fill", palette.background);
-    circle.setAttribute("stroke", palette.borderColor ?? "#1f2933");
+    circle.setAttribute("stroke", outlineColor(palette.background));
     circle.setAttribute("stroke-width", "1.5");
     group.appendChild(circle);
 
@@ -249,12 +249,15 @@ function buildOrdersOverlay(
       if (!to) continue;
       appendArrow(createElement, node, from, to, stroke, { "stroke-width": 3.5 });
     }
-    // A power whose colour needs a border to stand out on the map (Russia's white) gets the same
-    // border as an outline under the arrow.
-    if (color?.borderColor) group.appendChild(outlineOf(node, color.borderColor));
+    group.appendChild(outlineOf(node, outlineColor(stroke)));
     group.appendChild(node);
   }
   return group;
+}
+
+// Pieces, rings and arrows share one scheme: the team colour, outlined in a darker shade of it.
+function outlineColor(background: string): string {
+  return mixColor(background, "#000000", 0.5);
 }
 
 function outlineOf(node: Element, color: string): Element {
