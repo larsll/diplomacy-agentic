@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 const PIXEL_DIFF_THRESHOLD = 0.05;
 const MAX_DIFF_PIXEL_FRACTION = 0.002;
 
+import type { MapOrder, UnitRef } from "./replayMapOrders";
 import { prepareReplayMapTemplate, renderReplayMapSvg, type BoardPayload } from "./replayMapSvg";
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
@@ -77,6 +78,24 @@ const COASTAL_BOARD: BoardPayload = {
   },
 };
 
+const ORDERS: MapOrder[] = [
+  { type: "MOVE", location: "Paris", destination: "Burgundy", power: "FRANCE" },
+  { type: "SUPPORT", location: "Marseilles", source: "Paris", destination: "Burgundy", power: "FRANCE" },
+  { type: "MOVE", location: "Munich", destination: "Burgundy", power: "GERMANY" },
+  { type: "MOVE", location: "Kiel Coast", destination: "Denmark", power: "GERMANY", unitType: "FLEET" },
+  { type: "MOVE", location: "London Coast", destination: "North Sea", power: "ENGLAND" },
+  { type: "CONVOY_TRANSPORT", location: "London Coast", source: "Liverpool", destination: "Norway", power: "ENGLAND" },
+  { type: "HOLD", location: "Rome", power: "ITALY" },
+  { type: "MOVE", location: "Moscow", destination: "Livonia", power: "RUSSIA" },
+  { type: "SUPPORT", location: "Warsaw", source: "Moscow", destination: "Livonia", power: "RUSSIA" },
+  { type: "SUPPORT", location: "Constantinople", source: "Ankara Coast", power: "TURKEY" },
+];
+
+const DISLODGED: UnitRef[] = [
+  { power: "FRANCE", location: "Marseilles" },
+  { power: "TURKEY", location: "Smyrna Coast" },
+];
+
 describe("renderReplayMapSvg", () => {
   it("matches the checked-in opening board snapshot", () => {
     expectSnapshot("replay-map-opening.png", OPENING_BOARD);
@@ -84,6 +103,25 @@ describe("renderReplayMapSvg", () => {
 
   it("matches the checked-in coastal board snapshot", () => {
     expectSnapshot("replay-map-coastal.png", COASTAL_BOARD);
+  });
+
+  it("matches the checked-in order arrows snapshot", () => {
+    expectSnapshot("replay-map-orders.png", OPENING_BOARD, ORDERS, DISLODGED);
+  });
+
+  it("draws one element per placeable order and skips unplaceable ones", () => {
+    const rendered = renderReplayMapSvg(OPENING_BOARD, TEMPLATE, [
+      ...ORDERS,
+      { type: "MOVE", location: "Paris", destination: "Atlantis", power: "FRANCE" },
+    ]);
+    const types = [...rendered.svgMarkup.matchAll(/data-order-type="(\w+)"/g)].map((match) => match[1]);
+    expect(types).toEqual(ORDERS.filter((order) => order.type !== "HOLD").map((order) => order.type));
+    const striped = renderReplayMapSvg(OPENING_BOARD, TEMPLATE, ORDERS, DISLODGED).svgMarkup;
+    expect(striped.match(/fill="url\(#REPLAY_STRIPES_\w+\)"/g)).toHaveLength(2);
+    expect(striped.match(/<pattern id="REPLAY_STRIPES_/g)).toHaveLength(2);
+    // Holds dash the unit's own outline rather than adding a ring.
+    expect(rendered.svgMarkup.match(/stroke-dasharray="5 3"/g)).toHaveLength(1);
+    expect(renderReplayMapSvg(OPENING_BOARD, TEMPLATE).svgMarkup).not.toContain("REPLAY_ORDERS");
   });
 
   it("reports unplaced units and strips executable SVG content", () => {
@@ -111,8 +149,8 @@ describe("renderReplayMapSvg", () => {
   });
 });
 
-function expectSnapshot(name: string, board: BoardPayload) {
-  const rendered = renderReplayMapSvg(board, TEMPLATE);
+function expectSnapshot(name: string, board: BoardPayload, orders: MapOrder[] = [], dislodged: UnitRef[] = []) {
+  const rendered = renderReplayMapSvg(board, TEMPLATE, orders, dislodged);
   expect(rendered.missing).toEqual([]);
 
   // resvg's default font auto-detection (loadSystemFonts) does not pick up the

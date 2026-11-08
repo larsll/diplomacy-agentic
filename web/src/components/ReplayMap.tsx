@@ -2,12 +2,21 @@ import Box from "@cloudscape-design/components/box";
 import { useEffect, useMemo, useState } from "react";
 
 import diplomacyMapAssetUrl from "../assets/diplomacy.svg";
+import type { MapOrder, UnitRef } from "./replayMapOrders";
 import { prepareReplayMapTemplate, renderReplayMapSvg, type BoardPayload } from "./replayMapSvg";
 
 let diplomacyMapSvgPromise: Promise<string> | null = null;
 let diplomacyMapSvgCache: string | null = null;
 
-export default function ReplayMap({ board }: { board: BoardPayload | undefined }) {
+export default function ReplayMap({
+  board,
+  orders,
+  dislodged,
+}: {
+  board: BoardPayload | undefined;
+  orders?: MapOrder[];
+  dislodged?: UnitRef[];
+}) {
   const [svgTemplate, setSvgTemplate] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -31,8 +40,8 @@ export default function ReplayMap({ board }: { board: BoardPayload | undefined }
 
   const template = useMemo(() => (svgTemplate ? prepareReplayMapTemplate(svgTemplate) : null), [svgTemplate]);
   const renderedMap = useMemo(
-    () => (board && template ? renderReplayMapSvg(board, template) : null),
-    [board, template],
+    () => (board && template ? renderReplayMapSvg(board, template, orders, dislodged) : null),
+    [board, template, orders, dislodged],
   );
 
   if (!board) return null;

@@ -48,6 +48,8 @@ suite.
 - `web/src/components/replayMapSvg.test.ts` — Vitest visual-regression tests for Replay map
   rendering: the rendered SVG is rasterized to PNG (`@resvg/resvg-js`) and pixel-diffed
   (`pixelmatch`) against checked-in PNG snapshots. Regenerate with `UPDATE_SNAPSHOTS=1 npm test`.
+  It also covers the order-arrow overlay; `replayMapOrders.test.ts` covers which orders the
+  Orders (all submitted) and Adjudication (only successful) tabs draw.
 - Broader React Testing Library coverage against Cloudscape components with mocked API responses is
   still not implemented.
 

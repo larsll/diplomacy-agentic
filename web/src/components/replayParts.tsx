@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import Tabs from "@cloudscape-design/components/tabs";
 import Alert from "@cloudscape-design/components/alert";
 import Box from "@cloudscape-design/components/box";
@@ -339,7 +340,14 @@ function NegotiationRounds({ frames }: { frames: Frame[] }) {
  *
  * Shared between the live and completed views so both present identical detail.
  */
-export function FrameTabs({ frames }: { frames: Frame[] }) {
+export function FrameTabs({
+  frames,
+  onActiveTabChange,
+}: {
+  frames: Frame[];
+  onActiveTabChange?: (tab: TurnTabId | null) => void;
+}) {
+  const [selectedTab, setSelectedTab] = useState<TurnTabId | null>(null);
   const byTab: Record<TurnTabId, Frame[]> = {
     diaries: [],
     narrator: [],
@@ -381,8 +389,20 @@ export function FrameTabs({ frames }: { frames: Frame[] }) {
   ];
   const activeTabs = tabs.filter((tab) => byTab[tab.id].length > 0);
 
+  // The user's choice persists across turns while the tab exists; otherwise the first tab shows.
+  const activeTabId = activeTabs.find((tab) => tab.id === selectedTab)?.id ?? activeTabs[0]?.id ?? null;
+  useEffect(() => {
+    onActiveTabChange?.(activeTabId);
+  }, [activeTabId, onActiveTabChange]);
+
   if (activeTabs.length === 0) {
     return <Box>No frames.</Box>;
   }
-  return <Tabs tabs={activeTabs} />;
+  return (
+    <Tabs
+      tabs={activeTabs}
+      activeTabId={activeTabId ?? undefined}
+      onChange={({ detail }) => setSelectedTab(detail.activeTabId as TurnTabId)}
+    />
+  );
 }
