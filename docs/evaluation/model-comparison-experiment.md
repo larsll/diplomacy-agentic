@@ -212,3 +212,26 @@ identical across all games.
   "TURKEY": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-26b-a4b", "promptOverride": null}
 }
 ```
+
+## Collecting data
+
+Run `scripts/collect_model_comparison.py` against the deployment that hosts the games, listing the
+game IDs in experiment order (game 1 first). Games still running are skipped; re-run with all six
+IDs once game 6 finishes (add `--refresh` to re-fetch games already saved).
+
+```bash
+PYTHONPATH=lib python -m scripts.collect_model_comparison --stage prod \
+  --game-id <game-1-id> --game-id <game-2-id> --game-id <game-3-id> \
+  --game-id <game-4-id> --game-id <game-5-id> --game-id <game-6-id>
+```
+
+It writes to `experiment-data/` (git-ignored): `raw/` holds each game's META item and frames,
+`seats.csv` has one row per game and power covering metrics 1–5 above (final supply centers, rank,
+degraded events by reason, order complexity, tokens and estimated cost), `games.csv` has outcomes,
+duration, spend, and the config controls, and `sc_timeline.csv` has supply centers and units per
+power at every board state.
+
+Known gaps: per-request latency isn't stored in the frames, so only whole-game duration is
+collected. Estimated cost is recomputed from the model catalog and runs about 1% above the
+`totalSpendUsd` counter. The power-adjusted gain still has to be computed from `seats.csv` once all
+six games are in.

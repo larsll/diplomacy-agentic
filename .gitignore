@@ -35,3 +35,6 @@ build.config
 web/.env
 web/.env.local
 web/.env.*.local
+
+# Local model-comparison experiment data (scripts/collect_model_comparison.py)
+experiment-data/
