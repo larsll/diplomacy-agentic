@@ -86,6 +86,8 @@ const ORDERS: MapOrder[] = [
   { type: "MOVE", location: "London Coast", destination: "North Sea", power: "ENGLAND" },
   { type: "CONVOY_TRANSPORT", location: "London Coast", source: "Liverpool", destination: "Norway", power: "ENGLAND" },
   { type: "HOLD", location: "Rome", power: "ITALY" },
+  { type: "MOVE", location: "Moscow", destination: "Livonia", power: "RUSSIA" },
+  { type: "SUPPORT", location: "Warsaw", source: "Moscow", destination: "Livonia", power: "RUSSIA" },
   { type: "SUPPORT", location: "Constantinople", source: "Ankara Coast", power: "TURKEY" },
 ];
 

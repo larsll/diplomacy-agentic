@@ -222,7 +222,7 @@ function buildOrdersOverlay(
     if (!from) continue;
 
     const color = POWER_COLORS[order.power];
-    const stroke = color?.borderColor ?? color?.background ?? "#4b5563";
+    const stroke = color?.background ?? "#4b5563";
     const node = createElement("g");
     node.setAttribute("stroke", stroke);
     node.setAttribute("data-order-type", order.type);
@@ -249,9 +249,25 @@ function buildOrdersOverlay(
       if (!to) continue;
       appendArrow(createElement, node, from, to, stroke, { "stroke-width": 3.5 });
     }
+    // A power whose colour needs a border to stand out on the map (Russia's white) gets the same
+    // border as an outline under the arrow.
+    if (color?.borderColor) group.appendChild(outlineOf(node, color.borderColor));
     group.appendChild(node);
   }
   return group;
+}
+
+function outlineOf(node: Element, color: string): Element {
+  const outline = node.cloneNode(true) as Element;
+  outline.removeAttribute("data-order-type");
+  outline.setAttribute("stroke", color);
+  outline.querySelectorAll("title").forEach((title) => title.remove());
+  outline.querySelectorAll("line, circle, polygon").forEach((child) => {
+    const width = Number(child.getAttribute("stroke-width") ?? 1);
+    child.setAttribute("stroke-width", String(width + 3));
+    if (child.tagName === "polygon") child.setAttribute("fill", color);
+  });
+  return outline;
 }
 
 function shape(
