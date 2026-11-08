@@ -293,7 +293,7 @@ function buildOrdersOverlay(
 
 // Pieces, rings and arrows share one scheme: the team colour, outlined in a darker shade of it.
 function outlineColor(background: string): string {
-  return mixColor(background, "#000000", 0.5);
+  return mixColor(background, "#000000", 0.3);
 }
 
 function outlineOf(node: Element, color: string): Element {
