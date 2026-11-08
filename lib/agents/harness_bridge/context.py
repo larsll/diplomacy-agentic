@@ -89,8 +89,18 @@ def _render_orders_context(event: Mapping[str, Any]) -> str:
             f"Your previous submission was rejected: {retry_reason} Call submit_orders again "
             "with a corrected, fully legal order set for every unit you control."
         )
+    inbox = event.get("inbox")
+    inbox_context = ""
+    if inbox is not None:
+        messages = "\n".join(
+            f"{message['from']} -> {message['to']}: {message['body']}" for message in inbox
+        )
+        inbox_context = (
+            "\n\nMessages from the final negotiation round "
+            "(private press addressed to you and public press):\n" + (messages or "(none)")
+        )
     outcomes = _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
-    return f"{notice}{outcomes}\n\nCurrent authoritative game state:\n" + json.dumps(
+    return f"{notice}{inbox_context}{outcomes}\n\nCurrent authoritative game state:\n" + json.dumps(
         event["gameState"], sort_keys=True
     )
 

@@ -7,6 +7,7 @@ from typing import Any
 from agents.adapter_types import AgentMalformedOutputError, AgentTimeoutError
 from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
+from orchestration.negotiation_context import load_messages_for_round
 
 from ._common import _log_event
 from .client import _invoke_once
@@ -44,8 +45,19 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
     phase = game_state["phase"]
     retry_limit = event["config"]["timing"]["orderRetryLimit"]
     timeout_s = event["config"]["timing"]["modelCallTimeoutSeconds"]
+    negotiation_round = event.get("negotiationRound")
+    inbox = (
+        load_messages_for_round(game_id, power, phase, negotiation_round)
+        if negotiation_round is not None
+        else []
+    )
     messages: list[dict[str, Any]] = [
-        {"role": "user", "content": [{"text": _render_turn_context({**event, "phase": "orders"})}]}
+        {
+            "role": "user",
+            "content": [
+                {"text": _render_turn_context({**event, "phase": "orders", "inbox": inbox})}
+            ],
+        }
     ]
     model_invocations: list[RuntimeModelInvocation] = ModelInvocationLog()
 
