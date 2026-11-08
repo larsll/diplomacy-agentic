@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Frame } from "../api";
-import { isSuccessfulOrder, ordersForTab } from "./replayMapOrders";
+import { dislodgedForTab, isSuccessfulOrder, ordersForTab } from "./replayMapOrders";
 
 function frame(type: string, payload: unknown): Frame {
   return { sequence: "1", phase: "1901-SPRING-MOVEMENT", type, timestamp: "", payload } as Frame;
@@ -58,6 +58,14 @@ describe("ordersForTab", () => {
     expect(ordersForTab(null, [SUBMITTED])).toEqual([]);
     expect(ordersForTab("orders", [frame("ORDER_SUBMITTED", { orders: [null, 3, { type: "MOVE" }] })])).toEqual([]);
     expect(ordersForTab("cleanup", [frame("RESOLUTION", { not: "a list" })])).toEqual([]);
+  });
+});
+
+describe("dislodgedForTab", () => {
+  it("lists dislodged units of any order type on the Adjudication tab only", () => {
+    expect(dislodgedForTab("cleanup", [SUBMITTED, RESOLUTION])).toEqual([{ power: "ITALY", location: "Rome" }]);
+    expect(dislodgedForTab("orders", [RESOLUTION])).toEqual([]);
+    expect(dislodgedForTab(null, [RESOLUTION])).toEqual([]);
   });
 });
 

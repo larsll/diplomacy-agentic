@@ -1,5 +1,5 @@
 import { ARMY_MARKERS, FLEET_MARKERS, POWER_COLORS, SUPPLY_CENTER_MARKERS } from "../replayMapData";
-import type { MapOrder } from "./replayMapOrders";
+import type { MapOrder, UnitRef } from "./replayMapOrders";
 
 export type BoardPayload = {
   phase: string;
@@ -109,6 +109,7 @@ export function renderReplayMapSvg(
   board: BoardPayload,
   template: PreparedReplayMapTemplate,
   orders: MapOrder[] = [],
+  dislodged: UnitRef[] = [],
 ): RenderedReplayMap {
   // Render in place on the shared template so the map is only ever parsed once. Supply-center
   // tints from the previous render are reset first so a power that no longer holds a center stops
@@ -137,6 +138,8 @@ export function renderReplayMapSvg(
   overlay.setAttribute("id", "REPLAY_UNITS");
 
   const missing: string[] = [];
+  const dislodgedUnits = new Set(dislodged.map((unit) => unitKey(unit.power, unit.location)));
+  const stripePatterns = new Set<string>();
   const holdingUnits = new Set(
     orders.filter((order) => order.type === "HOLD").map((order) => unitKey(order.power, order.location)),
   );
@@ -165,6 +168,17 @@ export function renderReplayMapSvg(
     circle.setAttribute("stroke-width", holding ? "3" : "1.5");
     if (holding) circle.setAttribute("stroke-dasharray", "5 3");
     group.appendChild(circle);
+
+    // A dislodged unit is striped with its outline colour, drawn under the letter.
+    if (dislodgedUnits.has(unitKey(unit.power, unit.location))) {
+      const outline = outlineColor(palette.background);
+      const patternId = `REPLAY_STRIPES_${unit.power}`;
+      if (!stripePatterns.has(patternId)) {
+        stripePatterns.add(patternId);
+        overlay.appendChild(stripePattern(createElement, patternId, outline));
+      }
+      group.appendChild(shape(createElement, "circle", { r: 13, fill: `url(#${patternId})` }));
+    }
 
     const text = createElement("text");
     text.setAttribute("y", "1");
@@ -195,6 +209,18 @@ const ARROW_HEAD_HALF_WIDTH = 5;
 
 function stripCoast(name: string): string {
   return name.replace(/ (North |South |East )?Coast$/, "");
+}
+
+function stripePattern(createElement: (name: string) => Element, id: string, color: string): Element {
+  const pattern = shape(createElement, "pattern", {
+    id,
+    patternUnits: "userSpaceOnUse",
+    width: 5,
+    height: 5,
+    patternTransform: "rotate(45)",
+  });
+  pattern.appendChild(shape(createElement, "rect", { width: 2.5, height: 5, fill: color, opacity: 0.7 }));
+  return pattern;
 }
 
 function unitKey(power: string, location: string): string {

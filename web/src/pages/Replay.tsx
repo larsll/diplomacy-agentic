@@ -31,7 +31,7 @@ import ScoreStatisticsPanel, {
 } from "../components/scoreStatisticsPanel";
 import { FrameTabs } from "../components/replayParts";
 import type { TurnTabId } from "../components/replayFrameHelpers";
-import { ordersForTab } from "../components/replayMapOrders";
+import { dislodgedForTab, ordersForTab } from "../components/replayMapOrders";
 import TurnNavigator from "../components/turnNavigator";
 import GameConfigModal from "../components/gameConfigModal";
 import { PowerModelProvider } from "../components/powerBadge";
@@ -632,6 +632,11 @@ function CompletedGameGrid({
     [activeDetailTab, selectedFrames],
   );
 
+  const mapDislodged = useMemo(
+    () => dislodgedForTab(activeDetailTab, selectedFrames),
+    [activeDetailTab, selectedFrames],
+  );
+
   // Notable events aggregated across all turns (previously the Turns table column).
   const notableEvents = useMemo<NotableEvent[]>(
     () =>
@@ -689,7 +694,7 @@ function CompletedGameGrid({
       </Container>
 
       <Container header={<Header variant="h2">Map</Header>} fitHeight={true}>
-        <ReplayMap board={selectedTurn?.board} orders={mapOrders} />
+        <ReplayMap board={selectedTurn?.board} orders={mapOrders} dislodged={mapDislodged} />
       </Container>
 
       <Container header={<Header variant="h2">Details</Header>} fitHeight={true}>

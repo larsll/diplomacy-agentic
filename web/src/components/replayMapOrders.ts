@@ -24,6 +24,11 @@ const SUCCESS_RESULTS: Record<string, readonly string[]> = {
 
 const DRAWN_TYPES = new Set(Object.keys(SUCCESS_RESULTS));
 
+export interface UnitRef {
+  power: string;
+  location: string;
+}
+
 export function isSuccessfulOrder(order: Pick<MapOrder, "type" | "result">): boolean {
   return SUCCESS_RESULTS[order.type]?.includes(order.result ?? "") ?? false;
 }
@@ -36,6 +41,14 @@ export function ordersForTab(tab: TurnTabId | null, frames: Frame[]): MapOrder[]
   if (tab === "orders") return submittedOrders(frames);
   if (tab === "cleanup") return resolvedOrders(frames).filter(isSuccessfulOrder);
   return [];
+}
+
+/** Units the engine dislodged this phase; only known once adjudication has run. */
+export function dislodgedForTab(tab: TurnTabId | null, frames: Frame[]): UnitRef[] {
+  if (tab !== "cleanup") return [];
+  return resolvedRecords(frames)
+    .filter((record) => typeof record.result === "string" && record.result.startsWith("dislodged"))
+    .map((record) => ({ power: String(record.power ?? ""), location: String(record.location ?? "") }));
 }
 
 function submittedOrders(frames: Frame[]): MapOrder[] {
@@ -55,17 +68,23 @@ function submittedOrders(frames: Frame[]): MapOrder[] {
   return orders;
 }
 
-function resolvedOrders(frames: Frame[]): MapOrder[] {
-  const orders: MapOrder[] = [];
+function resolvedRecords(frames: Frame[]): Record<string, unknown>[] {
+  const records: Record<string, unknown>[] = [];
   for (const frame of frames) {
     if (frame.type !== "RESOLUTION" || !Array.isArray(frame.payload)) continue;
     for (const entry of frame.payload) {
       const record = asRecord(entry);
-      const order = record ? toMapOrder(record, typeof record.power === "string" ? record.power : "") : null;
-      if (order) orders.push(order);
+      if (record) records.push(record);
     }
   }
-  return orders;
+  return records;
+}
+
+function resolvedOrders(frames: Frame[]): MapOrder[] {
+  return resolvedRecords(frames).flatMap((record) => {
+    const order = toMapOrder(record, typeof record.power === "string" ? record.power : "");
+    return order ? [order] : [];
+  });
 }
 
 function toMapOrder(value: unknown, power: string): MapOrder | null {

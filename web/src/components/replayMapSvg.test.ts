@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
 const PIXEL_DIFF_THRESHOLD = 0.05;
 const MAX_DIFF_PIXEL_FRACTION = 0.002;
 
-import type { MapOrder } from "./replayMapOrders";
+import type { MapOrder, UnitRef } from "./replayMapOrders";
 import { prepareReplayMapTemplate, renderReplayMapSvg, type BoardPayload } from "./replayMapSvg";
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
@@ -91,6 +91,11 @@ const ORDERS: MapOrder[] = [
   { type: "SUPPORT", location: "Constantinople", source: "Ankara Coast", power: "TURKEY" },
 ];
 
+const DISLODGED: UnitRef[] = [
+  { power: "FRANCE", location: "Marseilles" },
+  { power: "TURKEY", location: "Smyrna Coast" },
+];
+
 describe("renderReplayMapSvg", () => {
   it("matches the checked-in opening board snapshot", () => {
     expectSnapshot("replay-map-opening.png", OPENING_BOARD);
@@ -101,7 +106,7 @@ describe("renderReplayMapSvg", () => {
   });
 
   it("matches the checked-in order arrows snapshot", () => {
-    expectSnapshot("replay-map-orders.png", OPENING_BOARD, ORDERS);
+    expectSnapshot("replay-map-orders.png", OPENING_BOARD, ORDERS, DISLODGED);
   });
 
   it("draws one element per placeable order and skips unplaceable ones", () => {
@@ -111,6 +116,9 @@ describe("renderReplayMapSvg", () => {
     ]);
     const types = [...rendered.svgMarkup.matchAll(/data-order-type="(\w+)"/g)].map((match) => match[1]);
     expect(types).toEqual(ORDERS.filter((order) => order.type !== "HOLD").map((order) => order.type));
+    const striped = renderReplayMapSvg(OPENING_BOARD, TEMPLATE, ORDERS, DISLODGED).svgMarkup;
+    expect(striped.match(/fill="url\(#REPLAY_STRIPES_\w+\)"/g)).toHaveLength(2);
+    expect(striped.match(/<pattern id="REPLAY_STRIPES_/g)).toHaveLength(2);
     // Holds dash the unit's own outline rather than adding a ring.
     expect(rendered.svgMarkup.match(/stroke-dasharray="5 3"/g)).toHaveLength(1);
     expect(renderReplayMapSvg(OPENING_BOARD, TEMPLATE).svgMarkup).not.toContain("REPLAY_ORDERS");
@@ -141,8 +149,8 @@ describe("renderReplayMapSvg", () => {
   });
 });
 
-function expectSnapshot(name: string, board: BoardPayload, orders: MapOrder[] = []) {
-  const rendered = renderReplayMapSvg(board, TEMPLATE, orders);
+function expectSnapshot(name: string, board: BoardPayload, orders: MapOrder[] = [], dislodged: UnitRef[] = []) {
+  const rendered = renderReplayMapSvg(board, TEMPLATE, orders, dislodged);
   expect(rendered.missing).toEqual([]);
 
   // resvg's default font auto-detection (loadSystemFonts) does not pick up the
