@@ -137,6 +137,9 @@ export function renderReplayMapSvg(
   overlay.setAttribute("id", "REPLAY_UNITS");
 
   const missing: string[] = [];
+  const holdingUnits = new Set(
+    orders.filter((order) => order.type === "HOLD").map((order) => unitKey(order.power, order.location)),
+  );
   for (const unit of [...board.units].sort(compareUnits)) {
     const markerId = unit.type === "ARMY" ? ARMY_MARKERS[unit.location] : FLEET_MARKERS[unit.location];
     const point = markerId ? template.unitPositions[markerId] : undefined;
@@ -157,7 +160,10 @@ export function renderReplayMapSvg(
     circle.setAttribute("r", "13");
     circle.setAttribute("fill", palette.background);
     circle.setAttribute("stroke", outlineColor(palette.background));
-    circle.setAttribute("stroke-width", "1.5");
+    // A unit ordered to hold gets a thicker, dashed outline instead of a separate ring.
+    const holding = holdingUnits.has(unitKey(unit.power, unit.location));
+    circle.setAttribute("stroke-width", holding ? "3" : "1.5");
+    if (holding) circle.setAttribute("stroke-dasharray", "5 3");
     group.appendChild(circle);
 
     const text = createElement("text");
@@ -189,6 +195,10 @@ const ARROW_HEAD_HALF_WIDTH = 5;
 
 function stripCoast(name: string): string {
   return name.replace(/ (North |South |East )?Coast$/, "");
+}
+
+function unitKey(power: string, location: string): string {
+  return `${power}|${stripCoast(location)}`;
 }
 
 function buildOrdersOverlay(
@@ -233,7 +243,7 @@ function buildOrdersOverlay(
     node.appendChild(title);
 
     if (order.type === "HOLD") {
-      node.appendChild(shape(createElement, "circle", { cx: from.x, cy: from.y, r: UNIT_RADIUS + 5, "stroke-width": 3 }));
+      continue;
     } else if (order.type === "CONVOY_TRANSPORT") {
       const to = order.source ? pointFor(order.source, "ARMY") : undefined;
       if (!to) continue;

@@ -110,7 +110,9 @@ describe("renderReplayMapSvg", () => {
       { type: "MOVE", location: "Paris", destination: "Atlantis", power: "FRANCE" },
     ]);
     const types = [...rendered.svgMarkup.matchAll(/data-order-type="(\w+)"/g)].map((match) => match[1]);
-    expect(types).toEqual(ORDERS.map((order) => order.type));
+    expect(types).toEqual(ORDERS.filter((order) => order.type !== "HOLD").map((order) => order.type));
+    // Holds dash the unit's own outline rather than adding a ring.
+    expect(rendered.svgMarkup.match(/stroke-dasharray="5 3"/g)).toHaveLength(1);
     expect(renderReplayMapSvg(OPENING_BOARD, TEMPLATE).svgMarkup).not.toContain("REPLAY_ORDERS");
   });
 
