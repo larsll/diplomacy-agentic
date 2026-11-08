@@ -57,7 +57,10 @@ results, so report it alongside the rankings.
 
 Strong powers are France, Russia, and Turkey (FRA, RUS, TUR), mid powers are England and
 Germany (ENG, GER), and weak powers are Austria and Italy (AUS, ITA). This split follows how
-these powers have historically fared in Diplomacy.
+these powers have historically fared in Diplomacy. It only balances the seat assignment; the
+primary metric doesn't use it, because HTS derives each power's baseline from the games played
+here. In the six games the observed averages differ from this split (Italy averaged the second
+most supply centers, Turkey the fewest), which is expected with so few games.
 
 | Model | Powers | Strong / Mid / Weak |
 |---|---|---|
@@ -101,9 +104,15 @@ these powers have historically fared in Diplomacy.
 Score each model only on its 4 scored seats. Qwen's two completed seats don't count toward
 model rankings, but do count when computing each power's six-game baseline.
 
-1. **Power-adjusted supply-center gain (primary).** Take the model's final supply-center count
-   and subtract the average final count for that power across all 6 games. Average this
-   difference over the model's 4 games. It corrects for drawing a strong or weak power.
+1. **Power-adjusted supply-center gain (primary), scored as in the Hurst Tournament Scoring
+   system (HTS).** For each power, the *power score* is its mean final supply-center count across
+   all games played. A seat's *player score* is its final supply-center count minus the power
+   score of the power it played. The model's score is the mean player score over its scored
+   seats. Final supply centers are the only input, so a solo counts as the winner's actual
+   count (18 or more) and an eliminated power scores 0. Comparing each seat only with other
+   seats on the same power corrects for drawing a strong or weak power. HTS defines no external
+   baseline: the power scores come from this experiment's own games. See
+   [Hurst Tournament Scoring system](https://diplomaticon.com/2021/10/09/hurst-tournament-scoring-system/).
 2. **Finishing rank** within each game (1–7, by supply centers), plus a count of eliminations.
 3. **Degraded rate.** `DEGRADED_EVENT` frames per turn played, broken down by reason code:
    `ILLEGAL_ORDER`, `MALFORMED_OUTPUT`, `TIMEOUT`.
@@ -118,6 +127,14 @@ model rankings, but do count when computing each power's six-game baseline.
   range. Don't name a single winner.
 - Treat differences of about 2 supply centers or less as noise.
 - At 15 turns a game rarely ends in a solo victory, so rank on supply centers, not wins.
+- Power scores come from only 6 games, so each is noisy and includes the seat being scored. For
+  example, one 18-center win in game 3 raises France's power score and lowers every other
+  French seat's player score. Report the min–max range, and treat the ranking as indicative.
+- Game 3 ended early in a solo victory (France, Claude Opus 5.5, in 1912), so its seats played
+  fewer turns than the other five games.
+- Game 4 was launched with Gemma 4 26B in both Austria and Turkey, where this matrix has Gemma 4
+  31B in Turkey. As a result Gemma 4 26B has 5 scored seats and Gemma 4 31B has 3 instead of 4
+  each. All seats were scored as played; report this deviation next to the rankings.
 - Results also depend on who a model's neighbours are. The matrix limits repeated neighbour
   pairings, but it can't remove that effect.
 - The lineup was revised after games 1 and 2 because of Qwen's context failures. Gemma 4 26B's
@@ -233,5 +250,6 @@ power at every board state.
 
 Known gaps: per-request latency isn't stored in the frames, so only whole-game duration is
 collected. Estimated cost is recomputed from the model catalog and runs about 1% above the
-`totalSpendUsd` counter. The power-adjusted gain still has to be computed from `seats.csv` once all
-six games are in.
+`totalSpendUsd` counter. `seats.csv` has the final supply centers and power for every seat but not
+the HTS player score; compute it from `finalSupplyCenters` and `power` as described under
+Metrics.
