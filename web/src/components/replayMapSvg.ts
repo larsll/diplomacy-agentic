@@ -1,4 +1,5 @@
 import { ARMY_MARKERS, FLEET_MARKERS, POWER_COLORS, SUPPLY_CENTER_MARKERS } from "../replayMapData";
+import type { MapOrder } from "./replayMapOrders";
 
 export type BoardPayload = {
   phase: string;
@@ -107,6 +108,7 @@ export function prepareReplayMapTemplate(svgTemplate: string): PreparedReplayMap
 export function renderReplayMapSvg(
   board: BoardPayload,
   template: PreparedReplayMapTemplate,
+  orders: MapOrder[] = [],
 ): RenderedReplayMap {
   // Render in place on the shared template so the map is only ever parsed once. Supply-center
   // tints from the previous render are reset first so a power that no longer holds a center stops
@@ -126,6 +128,7 @@ export function renderReplayMapSvg(
   }
 
   template.svg.querySelector("#REPLAY_UNITS")?.remove();
+  template.svg.querySelector("#REPLAY_ORDERS")?.remove();
 
   const doc = template.svg.ownerDocument ?? document;
   const createElement = (name: string) => doc.createElementNS(SVG_NS, name);
@@ -171,11 +174,135 @@ export function renderReplayMapSvg(
     overlay.appendChild(group);
   }
 
+  // Order arrows go under the unit discs so each disc stays readable at the arrow's tail.
+  if (orders.length > 0) template.svg.appendChild(buildOrdersOverlay(board, template, orders, createElement));
   template.svg.appendChild(overlay);
   template.svg.setAttribute("role", "img");
   template.svg.setAttribute("aria-label", `Diplomacy board for ${board.phase}`);
 
   return { svgMarkup: new XMLSerializer().serializeToString(template.svg), missing };
+}
+
+const UNIT_RADIUS = 13;
+const ARROW_HEAD_LENGTH = 12;
+const ARROW_HEAD_HALF_WIDTH = 5;
+
+function stripCoast(name: string): string {
+  return name.replace(/ (North |South |East )?Coast$/, "");
+}
+
+function buildOrdersOverlay(
+  board: BoardPayload,
+  template: PreparedReplayMapTemplate,
+  orders: MapOrder[],
+  createElement: (name: string) => Element,
+): Element {
+  const unitTypes = new Map(
+    board.units.map((unit) => [`${unit.power}|${stripCoast(unit.location)}`, unit.type] as const),
+  );
+  const pointFor = (name: string, unitType: string | undefined): MapPoint | undefined => {
+    const army = [ARMY_MARKERS[name], ARMY_MARKERS[stripCoast(name)]];
+    const fleet = [FLEET_MARKERS[name], FLEET_MARKERS[`${name} Coast`]];
+    const markerIds = unitType === "FLEET" ? [...fleet, ...army] : [...army, ...fleet];
+    for (const markerId of markerIds) {
+      const point = markerId ? template.unitPositions[markerId] : undefined;
+      if (point) return point;
+    }
+    return undefined;
+  };
+
+  const group = createElement("g");
+  group.setAttribute("id", "REPLAY_ORDERS");
+  group.setAttribute("fill", "none");
+  group.setAttribute("stroke-linecap", "round");
+
+  for (const order of orders) {
+    const unitType = order.unitType ?? unitTypes.get(`${order.power}|${stripCoast(order.location)}`);
+    const from = pointFor(order.location, unitType);
+    if (!from) continue;
+
+    const color = POWER_COLORS[order.power];
+    const stroke = color?.borderColor ?? color?.background ?? "#4b5563";
+    const node = createElement("g");
+    node.setAttribute("stroke", stroke);
+    node.setAttribute("data-order-type", order.type);
+
+    const title = createElement("title");
+    const target = order.destination ?? order.source;
+    title.textContent = `${order.power} ${order.type} ${order.location}${target ? ` → ${target}` : ""}`;
+    node.appendChild(title);
+
+    if (order.type === "HOLD") {
+      node.appendChild(shape(createElement, "circle", { cx: from.x, cy: from.y, r: UNIT_RADIUS + 5, "stroke-width": 3 }));
+    } else if (order.type === "CONVOY_TRANSPORT") {
+      const to = order.source ? pointFor(order.source, "ARMY") : undefined;
+      if (!to) continue;
+      node.appendChild(line(createElement, from, to, { "stroke-width": 2, "stroke-dasharray": "2 5" }));
+    } else if (order.type === "SUPPORT") {
+      const supportedMoves = order.destination && order.destination !== order.source;
+      // A supported move points at the move's destination, a supported hold at the held unit.
+      const to = pointFor((supportedMoves ? order.destination : order.source) ?? "", undefined);
+      if (!to) continue;
+      appendArrow(createElement, node, from, to, stroke, { "stroke-width": 2, "stroke-dasharray": "7 4" });
+    } else {
+      const to = order.destination ? pointFor(order.destination, unitType) : undefined;
+      if (!to) continue;
+      appendArrow(createElement, node, from, to, stroke, { "stroke-width": 3.5 });
+    }
+    group.appendChild(node);
+  }
+  return group;
+}
+
+function shape(
+  createElement: (name: string) => Element,
+  name: string,
+  attributes: Record<string, string | number>,
+): Element {
+  const element = createElement(name);
+  for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, String(value));
+  return element;
+}
+
+function line(
+  createElement: (name: string) => Element,
+  from: MapPoint,
+  to: MapPoint,
+  attributes: Record<string, string | number>,
+): Element {
+  return shape(createElement, "line", { x1: from.x, y1: from.y, x2: to.x, y2: to.y, ...attributes });
+}
+
+// The shaft stops at the head's base, and the head's tip stops at the destination disc's edge.
+function appendArrow(
+  createElement: (name: string) => Element,
+  parent: Element,
+  from: MapPoint,
+  to: MapPoint,
+  color: string,
+  attributes: Record<string, string | number>,
+) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const length = Math.hypot(dx, dy);
+  if (length < 1) return;
+  const ux = dx / length;
+  const uy = dy / length;
+  const tip = { x: to.x - ux * (UNIT_RADIUS + 2), y: to.y - uy * (UNIT_RADIUS + 2) };
+  const base = { x: tip.x - ux * ARROW_HEAD_LENGTH, y: tip.y - uy * ARROW_HEAD_LENGTH };
+  parent.appendChild(line(createElement, from, base, attributes));
+  const points = [
+    tip,
+    { x: base.x - uy * ARROW_HEAD_HALF_WIDTH, y: base.y + ux * ARROW_HEAD_HALF_WIDTH },
+    { x: base.x + uy * ARROW_HEAD_HALF_WIDTH, y: base.y - ux * ARROW_HEAD_HALF_WIDTH },
+  ];
+  parent.appendChild(
+    shape(createElement, "polygon", {
+      points: points.map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" "),
+      fill: color,
+      "stroke-width": 1,
+    }),
+  );
 }
 
 function compareUnits(

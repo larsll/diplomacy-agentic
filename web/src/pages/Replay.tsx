@@ -30,6 +30,8 @@ import ScoreStatisticsPanel, {
   type NotableEvent,
 } from "../components/scoreStatisticsPanel";
 import { FrameTabs } from "../components/replayParts";
+import type { TurnTabId } from "../components/replayFrameHelpers";
+import { ordersForTab } from "../components/replayMapOrders";
 import TurnNavigator from "../components/turnNavigator";
 import GameConfigModal from "../components/gameConfigModal";
 import { PowerModelProvider } from "../components/powerBadge";
@@ -55,11 +57,13 @@ function PowerBadgeModel({
   powerModels,
   modelCatalog,
   providers,
+  onActiveTabChange,
 }: {
   frames: Frame[];
   powerModels: Record<string, ModelRef>;
   modelCatalog: ModelCatalogEntry[];
   providers?: ProviderStatus[];
+  onActiveTabChange?: (tab: TurnTabId | null) => void;
 }) {
   const resolve = (power: string) => {
     const model = powerModels[power];
@@ -67,7 +71,7 @@ function PowerBadgeModel({
   };
   return (
     <PowerModelProvider resolve={resolve}>
-      <FrameTabs frames={frames} />
+      <FrameTabs frames={frames} onActiveTabChange={onActiveTabChange} />
     </PowerModelProvider>
   );
 }
@@ -621,6 +625,13 @@ function CompletedGameGrid({
   // so it persists across turn changes and we only update the content here — never the open state.
   const { setPanel } = useSplitPanel();
 
+  // The Orders and Adjudication detail tabs draw their orders as arrows on the map.
+  const [activeDetailTab, setActiveDetailTab] = useState<TurnTabId | null>(null);
+  const mapOrders = useMemo(
+    () => ordersForTab(activeDetailTab, selectedFrames),
+    [activeDetailTab, selectedFrames],
+  );
+
   // Notable events aggregated across all turns (previously the Turns table column).
   const notableEvents = useMemo<NotableEvent[]>(
     () =>
@@ -678,7 +689,7 @@ function CompletedGameGrid({
       </Container>
 
       <Container header={<Header variant="h2">Map</Header>} fitHeight={true}>
-        <ReplayMap board={selectedTurn?.board} />
+        <ReplayMap board={selectedTurn?.board} orders={mapOrders} />
       </Container>
 
       <Container header={<Header variant="h2">Details</Header>} fitHeight={true}>
@@ -688,7 +699,7 @@ function CompletedGameGrid({
         {selectedFrames.length === 0 ? (
           <Box>Select a turn to see its frames.</Box>
         ) : (
-          <PowerBadgeModel frames={selectedFrames} powerModels={powerModels} modelCatalog={modelCatalog} providers={providers} />
+          <PowerBadgeModel frames={selectedFrames} powerModels={powerModels} modelCatalog={modelCatalog} providers={providers} onActiveTabChange={setActiveDetailTab} />
         )}
         </div>
       </Container>
