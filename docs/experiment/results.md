@@ -63,9 +63,17 @@ Scored as in the
 a seat's score is its final SC minus the mean final SC of its power across all 42 seats, and a
 model's score is the mean over its seats. The baseline comes from these six games only.
 
-| Power | France | Italy | England | Russia | Germany | Austria | Turkey |
+Per-seat HTS scores by game and power, next to each power's baseline (mean final SC):
+
+| Power | Mean final SC | Game 1 | Game 2 | Game 3 | Game 4 | Game 5 | Game 6 |
 |---|---|---|---|---|---|---|---|
-| Mean final SC | 7.67 | 6.67 | 6.00 | 5.00 | 3.17 | 3.00 | 2.50 |
+| Austria | 3.00 | -3.0 | +1.0 | -2.0 | -3.0 | +10.0 | -3.0 |
+| England | 6.00 | +4.0 | -2.0 | -2.0 | +2.0 | +2.0 | -4.0 |
+| France | 7.67 | -2.7 | +3.3 | +10.3 | -7.7 | -0.7 | -2.7 |
+| Germany | 3.17 | -3.2 | -3.2 | -1.2 | +3.8 | -1.2 | +4.8 |
+| Italy | 6.67 | -1.7 | +2.3 | -6.7 | +5.3 | -2.7 | +3.3 |
+| Russia | 5.00 | +4.0 | -4.0 | +0.0 | +2.0 | -5.0 | +3.0 |
+| Turkey | 2.50 | +2.5 | +2.5 | +1.5 | -2.5 | -2.5 | -1.5 |
 
 | Model | HTS score (mean) | Min | Max | Seats | Cost per seat | Scores per seat |
 |---|---|---|---|---|---|---|
