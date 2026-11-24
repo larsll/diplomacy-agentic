@@ -193,6 +193,7 @@ def _confirm_build_forfeiture(
         timeout_s=event["config"]["timing"]["modelCallTimeoutSeconds"],
         tool_calls=tool_calls,
         submit_orders_tool_id=submit_orders_call["id"],
+        error_detail=error_detail,
         warnings=order_warnings,
         model_invocations=model_invocations,
     )
@@ -436,6 +437,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 timeout_s=timeout_s,
                 tool_calls=tool_calls,
                 submit_orders_tool_id=submit_orders_call["id"],
+                error_detail=error_detail,
                 warnings=order_warnings,
                 model_invocations=model_invocations,
             )

@@ -406,7 +406,7 @@ def test_orders_retry_context_resends_the_board_without_outcomes() -> None:
 
     assert prompt.startswith("1901-FALL-MOVEMENT Orders. ")
     assert "rejected: Illegal order set for FRANCE" in prompt
-    assert "FRANCE: ARMY/Burgundy" in prompt
+    assert "FRANCE: ARMY at Burgundy" in prompt
     assert "orderOutcomes" not in prompt
     assert "attributedTo" not in prompt
 
@@ -418,7 +418,7 @@ def test_outcomes_are_rendered_once_as_text_not_inside_the_state_json(phase: str
     assert "FRANCE: Paris MOVE -> Burgundy (succeeded)" in prompt
     assert prompt.count("Paris") == 1
     assert "orderOutcomes" not in prompt
-    assert "Units:\n  FRANCE: ARMY/Burgundy" in prompt
+    assert "Units:\n  FRANCE: ARMY at Burgundy" in prompt
     assert prompt.index("Results of the previous phase") < prompt.index("Units:")
 
 
@@ -463,10 +463,12 @@ def test_outcomes_name_the_supported_unit_and_every_power_s_orders() -> None:
 
     text = _describe_order_outcomes(outcomes)
 
-    assert "GERMANY: ARMY/Tyrolia SUPPORT Bohemia -> Vienna (support cut)" in text
-    assert "GERMANY: ARMY/Munich SUPPORT Kiel holding (support given)" in text
-    assert "ENGLAND: FLEET/North Sea CONVOY Yorkshire -> Norway (convoy succeeded)" in text
-    assert "AUSTRIA: ARMY/Vienna HOLD (held; no order submitted)" in text
+    assert "GERMANY: ARMY at Tyrolia SUPPORT Bohemia -> Vienna (support cut)" in text
+    assert "GERMANY: ARMY at Munich SUPPORT Kiel holding (support given)" in text
+    assert "ENGLAND: FLEET at North Sea CONVOY Yorkshire -> Norway (convoy succeeded)" in text
+    assert (
+        "AUSTRIA: ARMY at Vienna HOLD (held; default applied, no valid order was received)" in text
+    )
 
 
 def test_board_is_rendered_as_text_not_json() -> None:
@@ -494,11 +496,11 @@ def test_board_is_rendered_as_text_not_json() -> None:
 
     assert board == (
         "Units:\n"
-        "  ENGLAND: FLEET/Belgium Coast, ARMY/London\n"
+        "  ENGLAND: FLEET at Belgium Coast, ARMY at London\n"
         "Supply centers:\n"
         "  ENGLAND (2): Belgium, London\n"
         "Dislodged units (must retreat or disband):\n"
-        "  FRANCE: ARMY/Paris, retreat options: Gascony, Picardy"
+        "  FRANCE: ARMY at Paris, retreat options: Gascony, Picardy"
     )
     assert "Pending adjustments" not in board
 
@@ -525,8 +527,8 @@ def test_builds_prompt_skips_results_and_board_the_diary_already_showed() -> Non
 
     assert "unchanged since the resolved game state in your latest diary prompt" in shown
     assert "Burgundy" not in shown
-    assert "FRANCE: ARMY/Burgundy" in resent
-    assert "FRANCE: ARMY/Burgundy" in retried
+    assert "FRANCE: ARMY at Burgundy" in resent
+    assert "FRANCE: ARMY at Burgundy" in retried
 
 
 def test_negotiation_round_one_skips_the_board_the_diary_already_showed() -> None:
@@ -539,7 +541,7 @@ def test_negotiation_round_one_skips_the_board_the_diary_already_showed() -> Non
     assert "unchanged since the resolved game state in your latest diary prompt" in shown
     assert "Burgundy" not in shown
     assert "Paris MOVE -> Burgundy" in resent
-    assert "FRANCE: ARMY/Burgundy" in resent
+    assert "FRANCE: ARMY at Burgundy" in resent
 
 
 def test_negotiation_turn_handler_tells_round_one_whether_the_diary_was_recorded(
@@ -862,7 +864,7 @@ def test_adjustment_diary_prompt_reports_a_chosen_waiver() -> None:
     )
 
     assert "owed 2 build(s) and built 1" in prompt
-    assert "You chose not to use 1 build(s)" in prompt
+    assert "1 build(s) went unused" in prompt
     assert "could not be used" not in prompt
 
 
@@ -3547,6 +3549,7 @@ def test_builds_turn_handler_salvages_valid_subset_without_reask(
 
 
 def test_builds_reask_confirms_rebuilt_orders(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("agents.harness_bridge.validation._send_confirmation", Mock())
     # First sheet is all-illegal (salvage returns None) and requiredCount > 0, so the handler
     # makes one confirmation ask; the agent re-submits a legal build.
     harness_client = Mock()
@@ -3610,6 +3613,7 @@ def test_builds_reask_confirms_rebuilt_orders(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_builds_reask_confirmed_empty_forfeits(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("agents.harness_bridge.validation._send_confirmation", Mock())
     # First sheet is all-illegal and requiredCount > 0, so the handler asks to confirm; the agent
     # confirms the forfeiture by submitting an empty list, so the turn degrades as before.
     harness_client = Mock()
@@ -3667,6 +3671,7 @@ def test_builds_reask_confirmed_empty_forfeits(monkeypatch: pytest.MonkeyPatch) 
 def test_builds_reask_illegal_resubmission_degrades_with_its_own_detail(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr("agents.harness_bridge.validation._send_confirmation", Mock())
     # Issue #53 follow-up: the confirmation re-ask resubmits a DIFFERENT illegal build than the
     # one that prompted it. The final DEGRADED_EVENT must carry the re-ask's own detail, not the
     # stale detail/warnings from the pre-confirmation attempt.
@@ -3731,6 +3736,7 @@ def test_builds_reask_illegal_resubmission_degrades_with_its_own_detail(
 
 
 def test_builds_reask_best_effort_on_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("agents.harness_bridge.validation._send_confirmation", Mock())
     # First sheet is all-illegal and requiredCount > 0, so the handler asks to confirm; that ask
     # times out, so the turn degrades cleanly instead of crashing.
     harness_client = Mock()
@@ -3781,6 +3787,7 @@ def test_builds_reask_best_effort_on_timeout(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_builds_no_reask_when_required_count_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("agents.harness_bridge.validation._send_confirmation", Mock())
     # requiredCount is 0 (a disband phase), so even an all-illegal sheet must degrade straight
     # away without a confirmation re-ask.
     harness_client = Mock()
@@ -4213,3 +4220,40 @@ def test_failed_runtime_calls_are_recorded_before_the_call_raises(
 
     assert log.failed_calls == 2
     assert log.model_id == "requested-model"
+
+
+def test_salvage_with_nothing_legal_closes_the_final_tool_call_with_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agents.harness_bridge import validation
+
+    send = Mock()
+    monkeypatch.setattr(validation, "_send_confirmation", send)
+    monkeypatch.setattr(
+        validation,
+        "_validate_partial",
+        Mock(return_value=[{"order": {"type": "HOLD"}, "error": "Illegal", "classification": "X"}]),
+    )
+
+    salvaged, rejected = validation._salvage_valid_orders(
+        "game-123",
+        "FRANCE",
+        "1901-SPRING-MOVEMENT",
+        "ORDERS",
+        [{"type": "HOLD"}],
+        "orders",
+        {},
+        harness_arn="arn",
+        model_id=None,
+        timeout_s=90,
+        tool_calls=[{"id": "tool-1", "name": "submit_orders", "input": {}}],
+        submit_orders_tool_id="tool-1",
+        error_detail="Location not found.",
+    )
+
+    assert salvaged is None
+    assert len(rejected) == 1
+    result = send.call_args.kwargs["tool_results"][0]
+    assert result["status"] == "error"
+    assert "Location not found." in result["content"][0]["text"]
+    assert "rejected" in result["content"][0]["text"]

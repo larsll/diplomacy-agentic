@@ -13,7 +13,7 @@ from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
 
 from ._common import _log_event
-from .messages import _send_confirmation, _uniform_success_results
+from .messages import _send_confirmation, _uniform_error_results, _uniform_success_results
 from .token_usage import add_token_usage
 
 
@@ -135,6 +135,7 @@ def _salvage_valid_orders(
     timeout_s: int,
     tool_calls: list[dict[str, Any]],
     submit_orders_tool_id: str,
+    error_detail: str,
     warnings: list[str] | None = None,
     model_invocations: list[RuntimeModelInvocation] | None = None,
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
@@ -155,12 +156,28 @@ def _salvage_valid_orders(
 
     When a subset is salvaged, the Harness session's pending ``submit_orders`` tool use is
     resolved with a success result describing what was salvaged and what was rejected, so
-    the agent's in-session tool use is left in a coherent state.
+    the agent's in-session tool use is left in a coherent state. When nothing survives, the
+    pending tool use is closed with an error result instead.
     """
     results = _validate_partial(game_state, power, orders, action)
     salvaged = [entry["order"] for entry in results if entry.get("error") is None]
     rejected = _rejected_entries(results)
     if not salvaged:
+        # Without a result the session records the call as "Tool was interrupted", which models
+        # then read as a technical failure.
+        _send_confirmation(
+            harness_arn=harness_arn,
+            game_id=game_id,
+            power=power,
+            model_id=model_id,
+            provider=provider,
+            timeout_s=timeout_s,
+            tool_calls=tool_calls,
+            tool_results=_uniform_error_results(
+                tool_calls, f"{error_detail} This submission was rejected and will not be applied."
+            ),
+            model_invocations=model_invocations,
+        )
         return None, rejected
     _log_event(
         logging.INFO,

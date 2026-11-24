@@ -1,5 +1,6 @@
 """pydip command construction and legality checks for movement-phase orders."""
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -93,9 +94,16 @@ def _find_own_unit(player: Player, power: str, location: str) -> Unit:
         return player.find_unit(location)
     except StopIteration:
         occupied = ", ".join(sorted(unit.position for unit in player.units)) or "none"
-        raise IllegalOrderError(
+        message = (
             f"{power} has no unit at '{location}'. {power}'s units are currently at: {occupied}."
-        ) from None
+        )
+        prefixed = re.match(r"^(?:ARMY|FLEET)\s*(?:/|\bat\b)\s*(.+)$", str(location), re.IGNORECASE)
+        if prefixed:
+            message += (
+                f" 'location' must be the territory name alone, '{prefixed.group(1)}'; "
+                "the unit type is not part of it."
+            )
+        raise IllegalOrderError(message) from None
 
 
 def _check_destination_reachable(game_map: Any, unit: Unit, destination: str) -> None:
