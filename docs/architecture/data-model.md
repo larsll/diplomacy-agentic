@@ -25,7 +25,7 @@
   "budget": {
     "maxSpendUsd": 5.00
   },
-  "promptVersion": "v1"
+  "promptVersion": "v2"
 }
 ```
 

@@ -83,7 +83,8 @@ is the center the unit currently occupies.
 
 - **MOVE** `<UNIT>/<FROM> to <TO>` — advance the unit to an adjacent center.
 - **HOLD** `<UNIT>/<FROM>` — the unit stays put.
-- **SUPPORT** `<UNIT>/<FROM> support <TARGET>` — help a *different* unit of yours. The target
+- **SUPPORT** `<UNIT>/<FROM> support <TARGET>` — help a *different* unit (yours or another
+  power's). The target
   is written as `<UNIT>/<FROM2> to <TO2>` (a move) or `<UNIT>/<FROM2>` (a hold, when supporting
   a hold — used only against a dislodgement, see §7). Support adds strength to the target and
   cannot be used on your own move unless the target is explicitly another unit.
@@ -139,11 +140,17 @@ acts (moves, holds, or supports) exactly once.
 
 ## 9. Support and cut support
 
-- A **SUPPORT** order only helps a target if the supporting unit is adjacent to the target's
-  origin — the same adjacency it would need to make that move itself. Support does not travel
-  through a chain the way convoy does.
+- A **SUPPORT** order is valid only if the supporting unit could itself move into the
+  **destination** of the supported move — the same adjacency and unit-type rules as a `MOVE` from
+  its own center to that destination. The supporter does **not** need to be adjacent to the
+  supported unit's origin. Support does not travel through a chain the way convoy does.
   (`SUPPORT <UNIT>/<FROM> support <UNIT>/<FROM2> to <TO2>` is valid only if `<FROM>` is adjacent
-  to `<FROM2>`, exactly as a move from `<FROM>` to `<FROM2>` would be.)
+  to `<TO2>`, exactly as a move from `<FROM>` to `<TO2>` would be.)
+- When supporting a **hold**, the destination is the supported unit's own center, so the
+  supporter must be adjacent to that center.
+- Example: an army in Bohemia moves to Vienna. An army in Tyrolia can support it (Tyrolia is
+  adjacent to Vienna), but an army in Silesia cannot (Silesia is not adjacent to Vienna), even
+  though Silesia is adjacent to Bohemia.
 - **Cut support**: a support order is voided (the support does not count) if any *other* power's
   unit moves into the supporting unit's own center this phase — the supporting unit is
   considered "attacked" and cannot carry out its support, regardless of whether that attacking
@@ -187,7 +194,8 @@ An order is rejected — and the turn degrades for that power — if any of the 
 
 1. The center name is not in the map adjacency list, or the spelling does not match it exactly.
 2. An ARMY is referenced at a sea-only center, or a FLEET is referenced at a land-only center.
-3. A unit is ordered to a non-adjacent center (MOVE, or non-local SUPPORT).
+3. A unit is ordered to a non-adjacent center (MOVE), or a SUPPORT is given for a destination
+   the supporting unit could not move into itself.
 4. A unit is ordered to a center it already occupies, or to a center occupied by one of its own
    units.
 5. A unit is both moved and supported in the same phase.

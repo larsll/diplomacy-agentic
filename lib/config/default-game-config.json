@@ -18,5 +18,5 @@
     "maxImmobilizedSeasons": 1
   },
   "budget": {"maxSpendUsd": 5.0},
-  "promptVersion": "v1"
+  "promptVersion": "v2"
 }
