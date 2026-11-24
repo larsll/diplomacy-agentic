@@ -97,10 +97,10 @@ def _find_own_unit(player: Player, power: str, location: str) -> Unit:
         message = (
             f"{power} has no unit at '{location}'. {power}'s units are currently at: {occupied}."
         )
-        prefixed = re.match(r"^(ARMY|FLEET)\s*/\s*(.+)$", str(location), re.IGNORECASE)
+        prefixed = re.match(r"^(?:ARMY|FLEET)\s*(?:/|\bat\b)\s*(.+)$", str(location), re.IGNORECASE)
         if prefixed:
             message += (
-                f" 'location' must be the territory name alone, '{prefixed.group(2)}'; "
+                f" 'location' must be the territory name alone, '{prefixed.group(1)}'; "
                 "the unit type is not part of it."
             )
         raise IllegalOrderError(message) from None
