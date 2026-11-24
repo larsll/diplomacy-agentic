@@ -4,7 +4,11 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from orchestration.negotiation_context import lambda_handler, load_messages_for_round
+from orchestration.negotiation_context import (
+    diary_recorded,
+    lambda_handler,
+    load_messages_for_round,
+)
 
 
 def _create_frames_table(dynamodb: Any) -> Any:
@@ -158,3 +162,27 @@ def test_context_rejects_unknown_power() -> None:
             {"gameId": "game-123", "power": "SPAIN", "phase": "1901-SPRING-MOVEMENT", "round": 2},
             None,
         )
+
+
+@mock_aws
+def test_diary_recorded_matches_only_the_power_and_phase(monkeypatch: Any) -> None:
+    table = _create_frames_table(boto3.resource("dynamodb", region_name="eu-central-1"))
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    for sequence, frame_type, phase, power in [
+        (1, "DIARY_ENTRY", "1901-FALL-MOVEMENT", "FRANCE"),
+        (2, "DIARY_ENTRY", "1901-SPRING-MOVEMENT", "ENGLAND"),
+        (3, "DEGRADED_EVENT", "1902-SPRING-MOVEMENT", "FRANCE"),
+    ]:
+        table.put_item(
+            Item={
+                "PK": "GAME#game-123",
+                "SK": f"FRAME#{sequence:05d}",
+                "type": frame_type,
+                "phase": phase,
+                "payload": {"power": power},
+            }
+        )
+
+    assert diary_recorded("game-123", "FRANCE", "1901-FALL-MOVEMENT")
+    assert not diary_recorded("game-123", "FRANCE", "1901-SPRING-MOVEMENT")
+    assert not diary_recorded("game-123", "FRANCE", "1902-SPRING-MOVEMENT")

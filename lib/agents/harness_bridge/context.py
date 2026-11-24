@@ -55,15 +55,22 @@ def _render_turn_context(event: Mapping[str, Any]) -> str:
     )
     # Board state doesn't change during negotiation (only adjudication changes it, which happens
     # after this phase ends) and the Harness's own session already has it from round 1 - resending
-    # it every round only burns tokens.
-    board_state = (
-        narration_block
-        + _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
-        + "\n\nCurrent authoritative game state:\n"
-        + _render_game_state(event["gameState"])
-        if round_number == 1
-        else ""
-    )
+    # it every round only burns tokens. The same goes for round 1 itself when the power's diary
+    # turn already showed this resolved state and its outcomes.
+    if round_number > 1:
+        board_state = ""
+    elif event.get("diaryRecorded"):
+        board_state = (
+            narration_block + "\n\nThe board and the previous phase's results are unchanged "
+            "since the resolved game state in your latest diary prompt."
+        )
+    else:
+        board_state = (
+            narration_block
+            + _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
+            + "\n\nCurrent authoritative game state:\n"
+            + _render_game_state(event["gameState"])
+        )
     # The engine hard-rejects a turn whose send_messages calls exceed this cap (the caller then
     # degrades it as MALFORMED_OUTPUT), so the model must know the limit up front - it was
     # previously only revealed after a turn was already discarded (issue #6).

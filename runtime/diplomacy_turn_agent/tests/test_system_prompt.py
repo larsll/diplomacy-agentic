@@ -47,3 +47,12 @@ def test_narrator_prompt_is_unaffected_by_opt_out(monkeypatch: pytest.MonkeyPatc
     assert (
         prompt == main._PROMPTS.joinpath("narrator_prompt.md").read_text(encoding="utf-8").strip()
     )
+
+
+def test_rules_primer_requires_support_to_reach_the_destination() -> None:
+    prompt = main._system_prompt()
+
+    assert "`<FROM>` is adjacent\n  to `<TO2>`" in prompt
+    assert "does *not* need to be adjacent to the supported unit's origin" in prompt
+    assert "Invalid: a unit in Silesia supports Bohemia -> Vienna" in prompt
+    assert "adjacent to `<FROM2>`" not in prompt

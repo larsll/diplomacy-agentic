@@ -83,7 +83,8 @@ def test_harness_bridge_uses_private_actor_and_session_identity(
         harness_client.invoke_harness.call_args.kwargs["runtimeSessionId"]
         == "GAME-game-123-FRANCE-XXXXXXXXXXXXX"
     )
-    prompt = harness_client.invoke_harness.call_args.kwargs["messages"][0]["content"][0]["text"]
+    first_call = harness_client.invoke_harness.call_args_list[0]
+    prompt = first_call.kwargs["messages"][0]["content"][0]["text"]
     assert "Any orders submitted earlier have not been executed" in prompt
     assert "ENGLAND -> FRANCE: Shall we ally?" in prompt
     assert "GERMANY -> PUBLIC: Germany seeks peace." in prompt
@@ -290,7 +291,8 @@ def test_harness_bridge_surfaces_submit_orders_call(monkeypatch: pytest.MonkeyPa
         "name": "submit_orders",
         "input": {"orders": []},
     }
-    prompt = harness_client.invoke_harness.call_args.kwargs["messages"][0]["content"][0]["text"]
+    first_call = harness_client.invoke_harness.call_args_list[0]
+    prompt = first_call.kwargs["messages"][0]["content"][0]["text"]
     assert "You must call submit_orders now with one order for every unit you control" in prompt
 
 
@@ -359,7 +361,8 @@ def test_harness_bridge_orders_retry_prompt_states_the_rejection_reason(
         None,
     )
 
-    prompt = harness_client.invoke_harness.call_args.kwargs["messages"][0]["content"][0]["text"]
+    first_call = harness_client.invoke_harness.call_args_list[0]
+    prompt = first_call.kwargs["messages"][0]["content"][0]["text"]
     assert "rejected: Illegal order set for FRANCE" in prompt
 
 
@@ -415,6 +418,52 @@ def test_outcomes_are_rendered_once_as_text_not_inside_the_state_json(phase: str
     assert prompt.count("Paris") == 1
     assert "orderOutcomes" not in prompt
     assert '"units":[{' in prompt
+
+
+def test_negotiation_round_one_skips_the_board_the_diary_already_showed() -> None:
+    event = {"phase": "negotiate", "round": 1, "gameState": _RESOLVED_STATE, "narration": "Recap."}
+
+    shown = _render_turn_context({**event, "diaryRecorded": True})
+    resent = _render_turn_context({**event, "diaryRecorded": False})
+
+    assert "Recap." in shown
+    assert "unchanged since the resolved game state in your latest diary prompt" in shown
+    assert "Burgundy" not in shown
+    assert "Paris -> Burgundy" in resent
+    assert '"location":"Burgundy"' in resent
+
+
+def test_negotiation_turn_handler_tells_round_one_whether_the_diary_was_recorded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {"stream": _tool_use_stream("tool-1", "send_messages", '{"messages":[]}')},
+        {"stream": _tool_use_stream("tool-2", "end_negotiation", "{}")},
+        {"stream": _tool_use_stream("tool-3", "end_negotiation", "{}")},
+    ]
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    monkeypatch.setattr("agents.harness_bridge.negotiation.load_inbox", Mock(return_value=[]))
+    monkeypatch.setattr("agents.harness_bridge.negotiation.diary_recorded", Mock(return_value=True))
+    monkeypatch.setattr("agents.harness_bridge.negotiation.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", Mock())
+
+    negotiation_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/germany",
+            "gameId": "game-123",
+            "power": "GERMANY",
+            "round": 1,
+            "gameState": _RESOLVED_STATE,
+            "config": {"timing": {"maxMessagesPerAgentPerRound": 3, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    first_call = harness_client.invoke_harness.call_args_list[0]
+    prompt = first_call.kwargs["messages"][0]["content"][0]["text"]
+    assert "Burgundy" not in prompt
+    assert "latest diary prompt" in prompt
 
 
 def test_retreats_context_prompts_for_retreat_or_disband() -> None:
@@ -603,7 +652,8 @@ def test_harness_bridge_surfaces_diary_entry_call(monkeypatch: pytest.MonkeyPatc
         "name": "diary_entry",
         "input": {"summary": "Held the line.", "plan": "Ally with GERMANY."},
     }
-    prompt = harness_client.invoke_harness.call_args.kwargs["messages"][0]["content"][0]["text"]
+    first_call = harness_client.invoke_harness.call_args_list[0]
+    prompt = first_call.kwargs["messages"][0]["content"][0]["text"]
     assert "call diary_entry to privately record" in prompt
     assert "never seen by other powers" in prompt
 
@@ -789,7 +839,8 @@ def test_harness_bridge_surfaces_narrate_call(monkeypatch: pytest.MonkeyPatch) -
             "summary": "France and Germany remain at peace.",
         },
     }
-    prompt = harness_client.invoke_harness.call_args.kwargs["messages"][0]["content"][0]["text"]
+    first_call = harness_client.invoke_harness.call_args_list[0]
+    prompt = first_call.kwargs["messages"][0]["content"][0]["text"]
     assert "The game has just begun." in prompt
     assert "Call narrate" in prompt
 

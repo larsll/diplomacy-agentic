@@ -5,7 +5,9 @@
 Two layers, assembled per agent call:
 
 **Shared rules layer** (identical across all 7 powers, static per game — cache-friendly):
-- Diplomacy rules primer (movement, support, convoy, retreats, builds).
+- Diplomacy rules primer (movement, support, convoy, retreats, builds). Changes to its text bump
+  `promptVersion` in the default game config (`v2`: SUPPORT needs the supporter to reach the
+  *destination*; `v1` wrongly said the supported unit's origin).
 - The static map adjacency text from `render_static_map()` (see [engine.md](engine.md)).
 - The message-sending protocol (private vs. `PUBLIC` press).
 - The output schema description (paired with enforced tool-use, not relied on alone).
@@ -90,9 +92,10 @@ AgentCore Gateway is introduced (see [../deferred-work.md](../deferred-work.md))
 derive the requesting power from the Harness actor identity server-side.
 
 **Prompt state is sent once per phase.** Each power has a persistent session, so the board enters
-its history only where it changes: negotiation round 1 and the diary carry the resolved board as
-compact JSON plus the previous phase's order outcomes as text; later rounds and the orders turn do
-not repeat them (an orders retry resends the board). `orderOutcomes` is never embedded in the
+its history only where it changes: the diary carries the resolved board as compact JSON plus the
+phase's order outcomes as text, and the following negotiation round 1 repeats them only when that
+power's `DIARY_ENTRY` frame for the phase is missing (always the case in 1901 Spring); later rounds
+and the orders turn do not repeat them (an orders retry resends the board). `orderOutcomes` is never embedded in the
 state JSON. Retreat and build prompts keep the board because they add phase-specific data. Every
 prompt opens with its phase (`<phase> Orders.`), which `year_window.py` uses to date turns.
 
