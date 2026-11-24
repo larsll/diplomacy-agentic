@@ -312,6 +312,10 @@ function NegotiationRounds({ frames }: { frames: Frame[] }) {
     frames.filter(
       (frame) => (frame.payload as { round?: unknown } | undefined)?.round === round,
     );
+  // Frames without a round (e.g. a degraded negotiation turn) must still be shown.
+  const unrounded = frames.filter(
+    (frame) => (frame.payload as { round?: unknown } | undefined)?.round == null,
+  );
   return (
     <SpaceBetween size="s">
       {hasRounds
@@ -326,6 +330,12 @@ function NegotiationRounds({ frames }: { frames: Frame[] }) {
             <FrameList frames={frames} />
           </>
         )}
+      {hasRounds && unrounded.length > 0 && (
+        <div>
+          <Divider>No round</Divider>
+          <FrameList frames={unrounded} />
+        </div>
+      )}
     </SpaceBetween>
   );
 }

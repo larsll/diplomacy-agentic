@@ -437,8 +437,17 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
             request.timeout_seconds,
         )
         return _model_unavailable_response(model_invocations, calls)
+    tool_calls = _inline_function_calls(agent.messages[first_new_message:])
+    if not tool_calls and agent.messages and agent.messages[-1].get("role") == "assistant":
+        # The start index is stale if the history shrank during the turn; a trailing toolUse is new.
+        tool_calls = _inline_function_calls(agent.messages[-1:])
+        if tool_calls:
+            logging.getLogger(__name__).warning(
+                "Recovered tool calls from the trailing message: logicalTurnId=%s",
+                request.logical_turn_id,
+            )
     return response_json(
-        tool_calls=_inline_function_calls(agent.messages[first_new_message:]),
+        tool_calls=tool_calls,
         text_output="".join(text_output),
         model_invocations=model_invocations,
         failed_model_calls=calls.failed(len(model_invocations)),
