@@ -100,6 +100,17 @@ def test_validate_orders_reports_which_units_a_power_actually_has() -> None:
         )
 
 
+def test_validate_orders_explains_a_unit_type_prefixed_location() -> None:
+    state = initialize_standard_game()
+
+    with pytest.raises(IllegalOrderError, match="'location' must be the territory name alone"):
+        validate_orders(
+            state,
+            "ENGLAND",
+            [{"type": "HOLD", "location": "FLEET/Edinburgh"}],
+        )
+
+
 def test_validate_orders_reports_the_non_adjacent_destination_and_real_neighbors() -> None:
     state = initialize_standard_game()
 

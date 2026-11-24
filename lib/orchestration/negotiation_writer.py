@@ -178,8 +178,10 @@ def _validate_send_messages(power: str, message_input: Any, remaining_budget: in
         recipient = _RECIPIENT_ALIASES.get(str(recipient_value), recipient_value)
         body = message_map.get("body")
         if recipient not in POWERS | {"PUBLIC"} or recipient == power:
-            return f"messages[{index}] has an invalid recipient: {recipient_value!r}." + (
-                _message_shape_hint(index, message_map)
+            return (
+                f"messages[{index}] has an invalid recipient: {recipient_value!r}. 'to' must be "
+                f"one of: {', '.join(sorted(POWERS - {power}))}, PUBLIC."
+                + _message_shape_hint(index, message_map)
             )
         if not isinstance(body, str) or not body.strip():
             return f"messages[{index}] must have a non-empty 'body'." + (

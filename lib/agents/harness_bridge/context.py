@@ -24,7 +24,7 @@ def _render_game_state(state: Mapping[str, Any]) -> str:
     lines: list[str] = []
     units: dict[str, list[str]] = {}
     for unit in state.get("units") or []:
-        units.setdefault(unit["power"], []).append(f"{unit['type']}/{unit['location']}")
+        units.setdefault(unit["power"], []).append(f"{unit['type']} at {unit['location']}")
     if units:
         lines.append("Units:")
         lines += [f"  {power}: {', '.join(items)}" for power, items in sorted(units.items())]
@@ -42,7 +42,8 @@ def _render_game_state(state: Mapping[str, Any]) -> str:
         for unit in dislodged:
             options = ", ".join(unit.get("retreatOptions") or []) or "none"
             lines.append(
-                f"  {unit['power']}: {unit['type']}/{unit['location']}, retreat options: {options}"
+                f"  {unit['power']}: {unit['type']} at {unit['location']}, "
+                f"retreat options: {options}"
             )
     # Keys the engine adds later are passed through rather than silently dropped.
     for key in sorted(set(state) - _HANDLED_STATE_KEYS):
@@ -223,7 +224,7 @@ def _follows_winter_adjustment(state: Mapping[str, Any]) -> bool:
 
 
 def _describe_order_outcome(outcome: Mapping[str, Any]) -> str:
-    """One order as `POWER: UNIT/Location TYPE ... (result)`, naming the supported/convoyed unit."""
+    """One order as `POWER: UNIT at Location TYPE ... (result)`, naming the supported unit."""
     power = outcome.get("power")
     order_type = outcome.get("type")
     result = outcome.get("result")
@@ -231,7 +232,7 @@ def _describe_order_outcome(outcome: Mapping[str, Any]) -> str:
         return f"  {power}: {outcome.get('count')} unused build(s) ({result})"
     unit = outcome.get("location")
     if outcome.get("unitType"):
-        unit = f"{outcome['unitType']}/{unit}"
+        unit = f"{outcome['unitType']} at {unit}"
     source = outcome.get("source")
     destination = outcome.get("destination")
     if order_type == "SUPPORT" and source:
@@ -243,7 +244,11 @@ def _describe_order_outcome(outcome: Mapping[str, Any]) -> str:
         order = f"{order_type} -> {destination}"
     else:
         order = str(order_type)
-    default_note = "; no order submitted" if outcome.get("attributedTo") == "SYSTEM_DEFAULT" else ""
+    default_note = (
+        "; default applied, no valid order was received"
+        if outcome.get("attributedTo") == "SYSTEM_DEFAULT"
+        else ""
+    )
     return f"  {power}: {unit} {order} ({result}{default_note})"
 
 
@@ -396,7 +401,8 @@ def _describe_adjustment_result(event: Mapping[str, Any]) -> str:
             "next Winter."
         )
     else:
-        reason = f" You chose not to use {waive.get('count')} build(s)."
+        # A rejected sheet looks the same as a chosen forfeit here, so do not claim it was chosen.
+        reason = f" {waive.get('count')} build(s) went unused."
     return (
         note
         + reason

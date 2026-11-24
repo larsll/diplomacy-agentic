@@ -78,18 +78,19 @@ adjacent to another unless the map says so.
 
 ## 5. Order types
 
-Every order has the form `<UNIT>/<FROM> <VERB> ...`. `<UNIT>` is `ARMY` or `FLEET`, and `<FROM>`
-is the center the unit currently occupies.
+Each order is an object with a `type` and the fields below. `location` is the center the
+ordered unit occupies now, written exactly as the map names it (for example `Brest Coast` for a
+fleet in Brest). Never put the unit type in `location`; the unit is identified by where it is.
 
-- **MOVE** `<UNIT>/<FROM> to <TO>` — advance the unit to an adjacent center.
-- **HOLD** `<UNIT>/<FROM>` — the unit stays put.
-- **SUPPORT** `<UNIT>/<FROM> support <TARGET>` — help a *different* unit (yours or another
-  power's). The target
-  is written as `<UNIT>/<FROM2> to <TO2>` (a move) or `<UNIT>/<FROM2>` (a hold, when supporting
-  a hold — used only against a dislodgement, see §7). Support adds strength to the target and
-  cannot be used on your own move unless the target is explicitly another unit.
-- **CONVOY** `<UNIT>/<FROM> convoy via <PATH>` — a fleet carries an **army** across a chain of
-  sea centers. See §8.
+- **MOVE** — `location` and `destination`: advance the unit to an adjacent center.
+- **HOLD** — `location` only: the unit stays put.
+- **SUPPORT** — `location`, `source` and `destination`: help a *different* unit (yours or
+  another power's). `source` is the supported unit's center. `destination` is where it moves (a
+  move), or `source` itself when supporting a hold (used only against a dislodgement, see §7).
+  Support adds strength to the target and cannot be used on your own move unless the target is
+  explicitly another unit.
+- **CONVOY_MOVE** — the carried army: `location` and `destination`. **CONVOY_TRANSPORT** — each
+  carrying fleet: `location`, `source` (the army's center) and `destination`. See §8.
 
 A single unit cannot both move and support in the same phase. A unit that is supported still
 acts (moves, holds, or supports) exactly once.
@@ -131,8 +132,9 @@ acts (moves, holds, or supports) exactly once.
   origin to a coastal destination, so that the army's move gains the carrying fleet's strength
   the same as if it had moved to an adjacent land province.
 - The chain is a path of sea centers, each adjacent to the next, beginning next to the army's
-  origin and ending next to its destination. The carried army still submits its own `MOVE`
-  order to the destination; each carrying fleet submits a `CONVOY` order naming that same move.
+  origin and ending next to its destination. The carried army still submits its own
+  `CONVOY_MOVE` to the destination; each carrying fleet submits a `CONVOY_TRANSPORT` naming that
+  same move.
 - A convoy is disrupted only if **one of the carrying fleets is itself dislodged** this phase.
   A carrying fleet that is merely attacked, but not dislodged, does not break the convoy.
 - Only **fleets** can carry, and only **armies** can be carried. Fleets cannot be convoyed, and
@@ -144,8 +146,8 @@ acts (moves, holds, or supports) exactly once.
   **destination** of the supported move — the same adjacency and unit-type rules as a `MOVE` from
   its own center to that destination. The supporter does **not** need to be adjacent to the
   supported unit's origin. Support does not travel through a chain the way convoy does.
-  (`SUPPORT <UNIT>/<FROM> support <UNIT>/<FROM2> to <TO2>` is valid only if `<FROM>` is adjacent
-  to `<TO2>`, exactly as a move from `<FROM>` to `<TO2>` would be.)
+  (A SUPPORT with `location` L and `destination` D is valid only if L is adjacent to D, exactly
+  as a move from L to D would be.)
 - When supporting a **hold**, the destination is the supported unit's own center, so the
   supporter must be adjacent to that center.
 - Example: an army in Bohemia moves to Vienna. An army in Tyrolia can support it (Tyrolia is
@@ -203,8 +205,8 @@ An order is rejected — and the turn degrades for that power — if any of the 
 5. A unit is both moved and supported in the same phase.
 6. A CONVOY chain contains a land center, or carries a fleet instead of an army, or is not a
    contiguous sea path from next to the army's origin to next to its destination.
-7. A center is referenced with the wrong form for the unit type (e.g., `ARMY/<Coast>` where the
-   land form was required, or a bare name where the `Coast` form was required).
+7. A center is referenced with the wrong form for the unit type (e.g., a `Coast` name for an ARMY, or a
+   bare name where a FLEET needed the `Coast` form).
 8. Any unit that should have acted (every unit you control that is not eliminated) has no
    order for the phase.
 

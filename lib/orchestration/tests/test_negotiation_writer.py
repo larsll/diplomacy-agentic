@@ -239,7 +239,9 @@ def test_negotiation_writer_rejects_invalid_recipient(monkeypatch: Any) -> None:
     monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
     monkeypatch.setenv("GAMES_TABLE_NAME", "games")
 
-    with pytest.raises(ValueError, match="invalid recipient"):
+    with pytest.raises(
+        ValueError, match=r"invalid recipient.*Valid recipients|invalid recipient.*one of: .*PUBLIC"
+    ):
         lambda_handler(
             {
                 "gameId": "game-123",
