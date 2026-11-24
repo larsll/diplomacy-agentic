@@ -418,7 +418,7 @@ def _previous_season_label(phase: str) -> str:
     year = int(match.group(1))
     current = match.group(2)
     if current == "SPRING":
-        return f"Winter {year - 1}"
+        return f"Fall {year - 1} (and the Winter {year - 1} adjustment that followed it)"
     if current == "FALL":
         return f"Spring {year}"
     return f"Fall {year}"
@@ -436,11 +436,19 @@ def _render_narrate_context(event: Mapping[str, Any]) -> str:
         )
     else:
         recap_season = _previous_season_label(phase)
+        # Only Fall movement changes centers; the model otherwise credits them to Winter.
+        year_end_note = (
+            "The results below list the Fall orders first, then the Winter builds and disbands: "
+            "credit captures to Fall, and state builds exactly as listed.\n\n"
+            if re.match(r"^\d+-SPRING", phase)
+            else ""
+        )
         intro = (
             f"The season that just ended is {recap_season}. A new season is about to begin. "
             "Call narrate with a sportscaster-style recap of the season that just ended "
             "(an overview, one entry per country, forward-looking opportunities, and an "
             "updated running summary), written for a general audience watching the game unfold.\n\n"
+            + year_end_note
         )
     outcomes = _describe_state_outcomes(event["gameState"])
     return (

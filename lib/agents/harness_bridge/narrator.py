@@ -14,8 +14,10 @@ from .degrade import _write_narrator_degraded
 from .messages import (
     _continue_messages,
     _no_tool_use_correction_message,
+    _send_confirmation,
     _tool_result_message,
     _uniform_error_results,
+    _uniform_success_results,
 )
 from .token_usage import ModelInvocationLog, add_token_usage
 
@@ -139,6 +141,20 @@ def _narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
             "opportunities": narrate_input.get("opportunities", []),
             "summary": narrate_input.get("summary"),
         }
+        # Without a result the session records the narrate call as "Tool was interrupted".
+        _send_confirmation(
+            harness_arn=event["harnessArn"],
+            game_id=game_id,
+            power="NARRATOR",
+            model_id=event.get("modelId"),
+            provider=event.get("provider"),
+            timeout_s=timeout_s,
+            tool_calls=tool_calls,
+            tool_results=_uniform_success_results(
+                tool_calls, narrate_call["id"], "Narration recorded."
+            ),
+            model_invocations=model_invocations,
+        )
         add_token_usage(payload, model_invocations)
         write_frames(
             game_id,

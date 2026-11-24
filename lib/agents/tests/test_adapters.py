@@ -982,6 +982,28 @@ def test_narrate_context_recaps_previous_season() -> None:
     assert "The powers have been at peace." in prompt
 
 
+def test_narrate_context_after_winter_recaps_fall_and_the_adjustment() -> None:
+    prompt = _render_turn_context(
+        {
+            "phase": "narrate",
+            "isWelcome": False,
+            "previousSummary": "The powers have been at peace.",
+            "gameState": {"map": "standard", "phase": "1902-SPRING-MOVEMENT"},
+        }
+    )
+
+    assert "Fall 1901 (and the Winter 1901 adjustment that followed it)" in prompt
+    assert "credit captures to Fall" in prompt
+    assert "credit captures to Fall" not in _render_turn_context(
+        {
+            "phase": "narrate",
+            "isWelcome": False,
+            "previousSummary": "The powers have been at peace.",
+            "gameState": {"map": "standard", "phase": "1901-FALL-MOVEMENT"},
+        }
+    )
+
+
 def test_diary_and_narrator_show_the_earlier_movement_outcomes_after_retreats() -> None:
     state = {
         "phase": "1901-FALL-MOVEMENT",
@@ -2188,6 +2210,11 @@ def test_narrator_turn_handler_writes_narration_frame_on_success(
 
     assert result["narrativeSummary"] == "Turmoil."
     assert "Fleets clash in the Channel." in result["narration"]
+    # The narrate call is closed with a success toolResult, not left to read "Tool was interrupted".
+    confirmation = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
+    tool_result = confirmation[1]["content"][0]["toolResult"]
+    assert tool_result["status"] == "success"
+    assert tool_result["content"][0]["text"] == "Narration recorded."
     assert "FRANCE: Bold push into Belgium." in result["narration"]
     assert "Grab the Channel supply centers" in result["narration"]
     frame = write_frames_mock.call_args.args[1][0]
@@ -2250,6 +2277,7 @@ def test_narrator_turn_handler_retries_then_succeeds(monkeypatch: pytest.MonkeyP
         },
     ]
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    monkeypatch.setattr("agents.harness_bridge.narrator._send_confirmation", Mock())
     write_frames_mock = Mock()
     monkeypatch.setattr("agents.harness_bridge.narrator.write_frames", write_frames_mock)
     monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
@@ -2359,6 +2387,7 @@ def test_narrator_turn_handler_rejects_degenerate_output_then_succeeds(
     ]
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.narrator._send_confirmation", Mock())
     monkeypatch.setattr("agents.harness_bridge.narrator.write_frames", write_frames_mock)
     monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
