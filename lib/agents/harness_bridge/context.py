@@ -5,11 +5,51 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+# Keys rendered by _render_game_state or deliberately omitted (phase is in the prompt header).
+_HANDLED_STATE_KEYS = {
+    "map",
+    "phase",
+    "orderOutcomes",
+    "units",
+    "supplyCenters",
+    "dislodged",
+    "adjustmentCounts",
+}
+
 
 def _render_game_state(state: Mapping[str, Any]) -> str:
-    """Compact state JSON for a prompt; order outcomes are rendered separately as text."""
-    board = {key: value for key, value in state.items() if key != "orderOutcomes"}
-    return json.dumps(board, sort_keys=True, separators=(",", ":"))
+    """Render the board as compact text; the phase and order outcomes are rendered separately."""
+    lines: list[str] = []
+    units: dict[str, list[str]] = {}
+    for unit in state.get("units") or []:
+        units.setdefault(unit["power"], []).append(f"{unit['type']}/{unit['location']}")
+    if units:
+        lines.append("Units:")
+        lines += [f"  {power}: {', '.join(items)}" for power, items in sorted(units.items())]
+    centers = state.get("supplyCenters") or {}
+    if centers:
+        lines.append("Supply centers:")
+        lines += [
+            f"  {power} ({len(names)}): {', '.join(names)}"
+            for power, names in sorted(centers.items())
+            if names
+        ]
+    dislodged = state.get("dislodged") or []
+    if dislodged:
+        lines.append("Dislodged units (must retreat or disband):")
+        for unit in dislodged:
+            options = ", ".join(unit.get("retreatOptions") or []) or "none"
+            lines.append(
+                f"  {unit['power']}: {unit['type']}/{unit['location']}, retreat options: {options}"
+            )
+    counts = state.get("adjustmentCounts") or {}
+    if counts:
+        lines.append("Pending adjustments (+ builds, - disbands):")
+        lines += [f"  {power}: {count:+d}" for power, count in sorted(counts.items())]
+    # Keys the engine adds later are passed through rather than silently dropped.
+    for key in sorted(set(state) - _HANDLED_STATE_KEYS):
+        lines.append(f"{key}: {json.dumps(state[key], sort_keys=True, separators=(',', ':'))}")
+    return "\n".join(lines)
 
 
 def _phase_header(state: Mapping[str, Any], label: str) -> str:
@@ -157,23 +197,36 @@ def _describe_order_outcomes(order_outcomes: Iterable[Mapping[str, Any]] | None)
     """
     if not order_outcomes:
         return ""
-    lines = []
-    for outcome in order_outcomes:
-        location = outcome.get("location")
-        destination = outcome.get("destination")
-        order_type = outcome.get("type")
-        result = outcome.get("result")
-        if order_type == "WAIVE":
-            lines.append(
-                f"  {outcome.get('power')}: {outcome.get('count')} unused build(s) ({result})"
-            )
-            continue
-        target = f"{location} -> {destination}" if destination else location
-        lines.append(f"  {outcome.get('power')}: {order_type} {target} ({result})")
+    lines = [_describe_order_outcome(outcome) for outcome in order_outcomes]
     return (
         "\n\nResults of the previous phase's orders (authoritative - do not second-guess):\n"
         + "\n".join(lines)
     )
+
+
+def _describe_order_outcome(outcome: Mapping[str, Any]) -> str:
+    """One order as `POWER: UNIT/Location TYPE ... (result)`, naming the supported/convoyed unit."""
+    power = outcome.get("power")
+    order_type = outcome.get("type")
+    result = outcome.get("result")
+    if order_type == "WAIVE":
+        return f"  {power}: {outcome.get('count')} unused build(s) ({result})"
+    unit = outcome.get("location")
+    if outcome.get("unitType"):
+        unit = f"{outcome['unitType']}/{unit}"
+    source = outcome.get("source")
+    destination = outcome.get("destination")
+    if order_type == "SUPPORT" and source:
+        moving = destination and destination != source
+        order = f"SUPPORT {source} -> {destination}" if moving else f"SUPPORT {source} holding"
+    elif order_type == "CONVOY_TRANSPORT" and source:
+        order = f"CONVOY {source} -> {destination}"
+    elif destination:
+        order = f"{order_type} -> {destination}"
+    else:
+        order = str(order_type)
+    default_note = "; no order submitted" if outcome.get("attributedTo") == "SYSTEM_DEFAULT" else ""
+    return f"  {power}: {unit} {order} ({result}{default_note})"
 
 
 def _describe_build_location(location: Mapping[str, Any]) -> str:

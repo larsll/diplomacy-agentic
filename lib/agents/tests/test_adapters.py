@@ -22,6 +22,7 @@ from agents.harness_bridge import (
     retreats_turn_handler,
 )
 from agents.harness_bridge import lambda_handler as harness_lambda_handler
+from agents.harness_bridge.context import _describe_order_outcomes, _render_game_state
 from agents.runtime_bridge.client import RuntimeInvocation, RuntimeModelInvocation
 
 
@@ -405,7 +406,7 @@ def test_orders_retry_context_resends_the_board_without_outcomes() -> None:
 
     assert prompt.startswith("1901-FALL-MOVEMENT Orders. ")
     assert "rejected: Illegal order set for FRANCE" in prompt
-    assert '"location":"Burgundy"' in prompt
+    assert "FRANCE: ARMY/Burgundy" in prompt
     assert "orderOutcomes" not in prompt
     assert "attributedTo" not in prompt
 
@@ -414,10 +415,94 @@ def test_orders_retry_context_resends_the_board_without_outcomes() -> None:
 def test_outcomes_are_rendered_once_as_text_not_inside_the_state_json(phase: str) -> None:
     prompt = _render_turn_context({"phase": phase, "round": 1, "gameState": _RESOLVED_STATE})
 
-    assert "FRANCE: MOVE Paris -> Burgundy (succeeded)" in prompt
+    assert "FRANCE: Paris MOVE -> Burgundy (succeeded)" in prompt
     assert prompt.count("Paris") == 1
     assert "orderOutcomes" not in prompt
-    assert '"units":[{' in prompt
+    assert "Units:\n  FRANCE: ARMY/Burgundy" in prompt
+    assert prompt.index("Results of the previous phase") < prompt.index("Units:")
+
+
+def test_outcomes_name_the_supported_unit_and_every_power_s_orders() -> None:
+    outcomes = [
+        {
+            "power": "GERMANY",
+            "type": "SUPPORT",
+            "unitType": "ARMY",
+            "location": "Tyrolia",
+            "source": "Bohemia",
+            "destination": "Vienna",
+            "result": "support cut",
+        },
+        {
+            "power": "GERMANY",
+            "type": "SUPPORT",
+            "unitType": "ARMY",
+            "location": "Munich",
+            "source": "Kiel",
+            "destination": "Kiel",
+            "result": "support given",
+        },
+        {
+            "power": "ENGLAND",
+            "type": "CONVOY_TRANSPORT",
+            "unitType": "FLEET",
+            "location": "North Sea",
+            "source": "Yorkshire",
+            "destination": "Norway",
+            "result": "convoy succeeded",
+        },
+        {
+            "power": "AUSTRIA",
+            "type": "HOLD",
+            "unitType": "ARMY",
+            "location": "Vienna",
+            "attributedTo": "SYSTEM_DEFAULT",
+            "result": "held",
+        },
+    ]
+
+    text = _describe_order_outcomes(outcomes)
+
+    assert "GERMANY: ARMY/Tyrolia SUPPORT Bohemia -> Vienna (support cut)" in text
+    assert "GERMANY: ARMY/Munich SUPPORT Kiel holding (support given)" in text
+    assert "ENGLAND: FLEET/North Sea CONVOY Yorkshire -> Norway (convoy succeeded)" in text
+    assert "AUSTRIA: ARMY/Vienna HOLD (held; no order submitted)" in text
+
+
+def test_board_is_rendered_as_text_not_json() -> None:
+    state = {
+        "map": "standard",
+        "phase": "1901-WINTER-ADJUSTMENT",
+        "units": [
+            {"power": "ENGLAND", "type": "FLEET", "location": "Belgium Coast"},
+            {"power": "ENGLAND", "type": "ARMY", "location": "London"},
+        ],
+        "supplyCenters": {"ENGLAND": ["Belgium", "London"], "FRANCE": []},
+        "dislodged": [
+            {
+                "power": "FRANCE",
+                "type": "ARMY",
+                "location": "Paris",
+                "retreatOptions": ["Gascony", "Picardy"],
+            }
+        ],
+        "adjustmentCounts": {"ENGLAND": 2, "FRANCE": -1},
+        "orderOutcomes": _OUTCOMES,
+    }
+
+    board = _render_game_state(state)
+
+    assert board == (
+        "Units:\n"
+        "  ENGLAND: FLEET/Belgium Coast, ARMY/London\n"
+        "Supply centers:\n"
+        "  ENGLAND (2): Belgium, London\n"
+        "Dislodged units (must retreat or disband):\n"
+        "  FRANCE: ARMY/Paris, retreat options: Gascony, Picardy\n"
+        "Pending adjustments (+ builds, - disbands):\n"
+        "  ENGLAND: +2\n"
+        "  FRANCE: -1"
+    )
 
 
 def test_negotiation_round_one_skips_the_board_the_diary_already_showed() -> None:
@@ -429,8 +514,8 @@ def test_negotiation_round_one_skips_the_board_the_diary_already_showed() -> Non
     assert "Recap." in shown
     assert "unchanged since the resolved game state in your latest diary prompt" in shown
     assert "Burgundy" not in shown
-    assert "Paris -> Burgundy" in resent
-    assert '"location":"Burgundy"' in resent
+    assert "Paris MOVE -> Burgundy" in resent
+    assert "FRANCE: ARMY/Burgundy" in resent
 
 
 def test_negotiation_turn_handler_tells_round_one_whether_the_diary_was_recorded(
