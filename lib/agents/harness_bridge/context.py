@@ -6,6 +6,18 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 
+def _render_game_state(state: Mapping[str, Any]) -> str:
+    """Compact state JSON for a prompt; order outcomes are rendered separately as text."""
+    board = {key: value for key, value in state.items() if key != "orderOutcomes"}
+    return json.dumps(board, sort_keys=True, separators=(",", ":"))
+
+
+def _phase_header(state: Mapping[str, Any], label: str) -> str:
+    """Open a prompt with its game phase so the year window can date it without parsing state."""
+    phase = state.get("phase")
+    return f"{phase} {label}. " if phase else ""
+
+
 def _render_turn_context(event: Mapping[str, Any]) -> str:
     if event.get("phase") == "orders":
         return _render_orders_context(event)
@@ -48,7 +60,7 @@ def _render_turn_context(event: Mapping[str, Any]) -> str:
         narration_block
         + _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
         + "\n\nCurrent authoritative game state:\n"
-        + json.dumps(event["gameState"], sort_keys=True)
+        + _render_game_state(event["gameState"])
         if round_number == 1
         else ""
     )
@@ -78,6 +90,9 @@ def _render_turn_context(event: Mapping[str, Any]) -> str:
 
 
 def _render_orders_context(event: Mapping[str, Any]) -> str:
+    # The board and the previous phase's outcomes are already in this power's session history from
+    # negotiation round 1 and the diary, and nothing changes them before orders.
+    header = _phase_header(event["gameState"], "Orders")
     notice = (
         "Negotiation has ended. You must call submit_orders now with one order for every unit "
         "you control - calling end_negotiation or submit_orders during negotiation did not "
@@ -99,13 +114,16 @@ def _render_orders_context(event: Mapping[str, Any]) -> str:
             "\n\nMessages from the final negotiation round "
             "(private press addressed to you and public press):\n" + (messages or "(none)")
         )
-    outcomes = _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
-    return f"{notice}{inbox_context}{outcomes}\n\nCurrent authoritative game state:\n" + json.dumps(
-        event["gameState"], sort_keys=True
+    state = (
+        "\n\nCurrent authoritative game state:\n" + _render_game_state(event["gameState"])
+        if retry_reason
+        else ""
     )
+    return f"{header}{notice}{inbox_context}{state}"
 
 
 def _render_retreats_context(event: Mapping[str, Any]) -> str:
+    header = _phase_header(event["gameState"], "Retreats")
     notice = (
         "One or more of your units was dislodged. Call submit_orders now with exactly one "
         "RETREAT (with 'destination') or DISBAND order for each dislodged unit."
@@ -117,8 +135,9 @@ def _render_retreats_context(event: Mapping[str, Any]) -> str:
             "with a corrected, fully legal retreat order for every dislodged unit you control."
         )
     outcomes = _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
-    return f"{notice}{outcomes}\n\nCurrent authoritative game state:\n" + json.dumps(
-        event["gameState"], sort_keys=True
+    return (
+        f"{header}{notice}{outcomes}\n\nCurrent authoritative game state:\n"
+        + _render_game_state(event["gameState"])
     )
 
 
@@ -164,6 +183,7 @@ def _describe_build_location(location: Mapping[str, Any]) -> str:
 
 
 def _render_builds_context(event: Mapping[str, Any]) -> str:
+    header = _phase_header(event["gameState"], "Builds")
     required_count = event.get("requiredCount")
     if required_count is not None and int(required_count) > 0:
         available_locations = event.get("availableBuildLocations") or []
@@ -205,12 +225,14 @@ def _render_builds_context(event: Mapping[str, Any]) -> str:
             "with a corrected, fully legal set of build/disband orders."
         )
     outcomes = _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
-    return f"{notice}{outcomes}\n\nCurrent authoritative game state:\n" + json.dumps(
-        event["gameState"], sort_keys=True
+    return (
+        f"{header}{notice}{outcomes}\n\nCurrent authoritative game state:\n"
+        + _render_game_state(event["gameState"])
     )
 
 
 def _render_diary_context(event: Mapping[str, Any]) -> str:
+    header = _phase_header(event["gameState"], "Diary")
     outcomes = _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
     # The diary runs right after a phase resolves, so gameState.phase is the phase that comes next:
     # FALL after Spring movement, WINTER-ADJUSTMENT after Fall movement, SPRING after Winter.
@@ -226,9 +248,9 @@ def _render_diary_context(event: Mapping[str, Any]) -> str:
     )
     adjustment = _describe_adjustment_result(event) if season == "SPRING" else ""
     return (
-        f"{resolved} {upcoming}, call diary_entry to privately record what happened and your "
-        f"plan for next steps. This is never seen by other powers.{adjustment}{outcomes}\n\n"
-        "Resolved game state:\n" + json.dumps(event["gameState"], sort_keys=True)
+        f"{header}{resolved} {upcoming}, call diary_entry to privately record what happened and "
+        f"your plan for next steps. This is never seen by other powers.{adjustment}{outcomes}\n\n"
+        "Resolved game state:\n" + _render_game_state(event["gameState"])
     )
 
 

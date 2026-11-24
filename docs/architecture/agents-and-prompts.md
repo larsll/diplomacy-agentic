@@ -89,6 +89,13 @@ and it should reconsider after reading new messages. A read-only `get_inbox` too
 AgentCore Gateway is introduced (see [../deferred-work.md](../deferred-work.md)); it would have to
 derive the requesting power from the Harness actor identity server-side.
 
+**Prompt state is sent once per phase.** Each power has a persistent session, so the board enters
+its history only where it changes: negotiation round 1 and the diary carry the resolved board as
+compact JSON plus the previous phase's order outcomes as text; later rounds and the orders turn do
+not repeat them (an orders retry resends the board). `orderOutcomes` is never embedded in the
+state JSON. Retreat and build prompts keep the board because they add phase-specific data. Every
+prompt opens with its phase (`<phase> Orders.`), which `year_window.py` uses to date turns.
+
 **Observability.** AgentCore tracing is attached to Harness invocations for debugging/evaluation.
 Traces and private memory stay separate from replay data — the replay UI reads only explicit
 `Frames` records. AgentCore Memory records managed invocation context, not an exactly-once

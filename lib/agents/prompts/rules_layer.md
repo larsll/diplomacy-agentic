@@ -151,6 +151,8 @@ acts (moves, holds, or supports) exactly once.
 - Example: an army in Bohemia moves to Vienna. An army in Tyrolia can support it (Tyrolia is
   adjacent to Vienna), but an army in Silesia cannot (Silesia is not adjacent to Vienna), even
   though Silesia is adjacent to Bohemia.
+- A fleet may support a move into a province with several coasts if it could move to any of its
+  coasts; an army and a fleet follow their own adjacency (see §4).
 - **Cut support**: a support order is voided (the support does not count) if any *other* power's
   unit moves into the supporting unit's own center this phase — the supporting unit is
   considered "attacked" and cannot carry out its support, regardless of whether that attacking

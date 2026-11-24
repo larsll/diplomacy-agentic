@@ -363,6 +363,60 @@ def test_harness_bridge_orders_retry_prompt_states_the_rejection_reason(
     assert "rejected: Illegal order set for FRANCE" in prompt
 
 
+_OUTCOMES = [
+    {
+        "power": "FRANCE",
+        "type": "MOVE",
+        "location": "Paris",
+        "destination": "Burgundy",
+        "result": "succeeded",
+        "attributedTo": "AGENT",
+        "classification": "OFFENSIVE",
+    }
+]
+_RESOLVED_STATE = {
+    "map": "standard",
+    "phase": "1901-FALL-MOVEMENT",
+    "units": [{"power": "FRANCE", "type": "ARMY", "location": "Burgundy"}],
+    "orderOutcomes": _OUTCOMES,
+}
+
+
+def test_orders_context_does_not_resend_state_or_outcomes() -> None:
+    prompt = _render_turn_context({"phase": "orders", "inbox": [], "gameState": _RESOLVED_STATE})
+
+    assert prompt.startswith("1901-FALL-MOVEMENT Orders. ")
+    assert "game state" not in prompt
+    assert "Burgundy" not in prompt
+    assert "Results of the previous phase" not in prompt
+
+
+def test_orders_retry_context_resends_the_board_without_outcomes() -> None:
+    prompt = _render_turn_context(
+        {
+            "phase": "orders",
+            "retryReason": "Illegal order set for FRANCE",
+            "gameState": _RESOLVED_STATE,
+        }
+    )
+
+    assert prompt.startswith("1901-FALL-MOVEMENT Orders. ")
+    assert "rejected: Illegal order set for FRANCE" in prompt
+    assert '"location":"Burgundy"' in prompt
+    assert "orderOutcomes" not in prompt
+    assert "attributedTo" not in prompt
+
+
+@pytest.mark.parametrize("phase", ["negotiate", "diary", "retreats", "builds"])
+def test_outcomes_are_rendered_once_as_text_not_inside_the_state_json(phase: str) -> None:
+    prompt = _render_turn_context({"phase": phase, "round": 1, "gameState": _RESOLVED_STATE})
+
+    assert "FRANCE: MOVE Paris -> Burgundy (succeeded)" in prompt
+    assert prompt.count("Paris") == 1
+    assert "orderOutcomes" not in prompt
+    assert '"units":[{' in prompt
+
+
 def test_retreats_context_prompts_for_retreat_or_disband() -> None:
     prompt = _render_turn_context(
         {
