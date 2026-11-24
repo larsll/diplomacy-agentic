@@ -418,13 +418,15 @@ def _render_narrate_context(event: Mapping[str, Any]) -> str:
             "(an overview, one entry per country, forward-looking opportunities, and an "
             "updated running summary), written for a general audience watching the game unfold.\n\n"
         )
+    outcomes = _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
     return (
-        intro + "Ground every claim only in the board state and the running summary below. Never "
-        "reveal information a viewer could not infer from the board state itself, such as "
+        intro + "Ground every claim only in the board state, the order results and the running "
+        "summary below. Never reveal information a viewer could not infer from them, such as "
         "private messages, negotiations, or a power's hidden plans.\n\n"
-        f"Running summary of the game so far:\n{previous_summary}\n\n"
+        f"Running summary of the game so far:\n{previous_summary}"
+        f"{outcomes}\n\n"
         "Current board state (authoritative - reflects every change from the season that just "
-        "ended):\n" + json.dumps(event["gameState"], sort_keys=True)
+        "ended):\n" + _render_game_state(event["gameState"])
     )
 
 

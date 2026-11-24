@@ -958,6 +958,17 @@ def test_narrate_context_recaps_previous_season() -> None:
     assert "The powers have been at peace." in prompt
 
 
+def test_narrate_context_includes_order_results_before_the_board_as_text() -> None:
+    prompt = _render_turn_context(
+        {"phase": "narrate", "previousSummary": "Peace.", "gameState": _RESOLVED_STATE}
+    )
+
+    assert "FRANCE: Paris MOVE -> Burgundy (succeeded)" in prompt
+    assert prompt.index("Results of the previous phase") < prompt.index("Units:")
+    assert "orderOutcomes" not in prompt
+    assert "attributedTo" not in prompt
+
+
 def test_narration_is_injected_into_first_negotiation_round() -> None:
     event = {
         "phase": "negotiate",
