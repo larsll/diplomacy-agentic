@@ -10,6 +10,7 @@ _HANDLED_STATE_KEYS = {
     "map",
     "phase",
     "orderOutcomes",
+    "earlierOrderOutcomes",
     "units",
     "supplyCenters",
     "dislodged",
@@ -107,7 +108,10 @@ def _render_turn_context(event: Mapping[str, Any]) -> str:
     else:
         board_state = (
             narration_block
-            + _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
+            + _describe_state_outcomes(
+                event["gameState"],
+                include_earlier=not _follows_winter_adjustment(event["gameState"]),
+            )
             + "\n\nCurrent authoritative game state:\n"
             + _render_game_state(event["gameState"])
         )
@@ -188,20 +192,34 @@ def _render_retreats_context(event: Mapping[str, Any]) -> str:
     )
 
 
-def _describe_order_outcomes(order_outcomes: Iterable[Mapping[str, Any]] | None) -> str:
-    """Render the previous phase's per-order results as compact, authoritative text.
+def _describe_order_outcomes(
+    order_outcomes: Iterable[Mapping[str, Any]] | None,
+    earlier: Iterable[Mapping[str, Any]] | None = None,
+) -> str:
+    """Render per-order results as compact, authoritative text, oldest adjudication first.
 
     pydip resolves every order simultaneously; a unit that didn't move often bounced against
     another unit (including one of the same power's own) rather than failing due to a reporting
     error, so spell that out explicitly instead of leaving models to infer it from a state diff.
     """
-    if not order_outcomes:
+    earlier = list(earlier or [])
+    lines = [_describe_order_outcome(outcome) for outcome in [*earlier, *(order_outcomes or [])]]
+    if not lines:
         return ""
-    lines = [_describe_order_outcome(outcome) for outcome in order_outcomes]
-    return (
-        "\n\nResults of the previous phase's orders (authoritative - do not second-guess):\n"
-        + "\n".join(lines)
-    )
+    scope = "orders resolved since the last report" if earlier else "previous phase's orders"
+    return f"\n\nResults of the {scope} (authoritative - do not second-guess):\n" + "\n".join(lines)
+
+
+def _describe_state_outcomes(state: Mapping[str, Any], *, include_earlier: bool = True) -> str:
+    """Render a state's order results, adding the season's earlier adjudications (e.g. movement
+    before retreats) so no power misses them."""
+    earlier = state.get("earlierOrderOutcomes") if include_earlier else None
+    return _describe_order_outcomes(state.get("orderOutcomes"), earlier)
+
+
+def _follows_winter_adjustment(state: Mapping[str, Any]) -> bool:
+    """True when the state's next phase is Spring, i.e. Winter has just been adjudicated."""
+    return bool(re.match(r"^\d+-SPRING", str(state.get("phase", ""))))
 
 
 def _describe_order_outcome(outcome: Mapping[str, Any]) -> str:
@@ -293,7 +311,10 @@ def _render_builds_context(event: Mapping[str, Any]) -> str:
 
 def _render_diary_context(event: Mapping[str, Any]) -> str:
     header = _phase_header(event["gameState"], "Diary")
-    outcomes = _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
+    # After Winter, the Fall results were already in the Fall diary.
+    outcomes = _describe_state_outcomes(
+        event["gameState"], include_earlier=not _follows_winter_adjustment(event["gameState"])
+    )
     # The diary runs right after a phase resolves, so gameState.phase is the phase that comes next:
     # FALL after Spring movement, WINTER-ADJUSTMENT after Fall movement, SPRING after Winter.
     match = re.match(r"^\d+-(SPRING|FALL|WINTER)", str(event["gameState"].get("phase", "")))
@@ -418,7 +439,7 @@ def _render_narrate_context(event: Mapping[str, Any]) -> str:
             "(an overview, one entry per country, forward-looking opportunities, and an "
             "updated running summary), written for a general audience watching the game unfold.\n\n"
         )
-    outcomes = _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
+    outcomes = _describe_state_outcomes(event["gameState"])
     return (
         intro + "Ground every claim only in the board state, the order results and the running "
         "summary below. Never reveal information a viewer could not infer from them, such as "

@@ -16,7 +16,7 @@ from pydip.player.unit import Unit
 from pydip.turn import resolve_adjustment
 from pydip.turn.adjustment import calculate_adjustments
 
-from ._shared import _normalize_orders_by_power, _per_order_result
+from ._shared import _earlier_order_outcomes, _normalize_orders_by_power, _per_order_result
 from ._types import _POWER_FROM_PYDIP, _POWER_TO_PYDIP, _UNIT_TO_PYDIP, IllegalOrderError
 from .commands import _find_own_unit
 from .serialization import (
@@ -308,6 +308,7 @@ def adjudicate_adjustments(
             _POWER_FROM_PYDIP[player_name]: count
             for player_name, count in adjustment_counts.items()
         },
+        "earlierOrderOutcomes": _earlier_order_outcomes(state),
         "orderOutcomes": _with_unbuilt_outcomes(
             state,
             adjustment_counts,

@@ -118,15 +118,17 @@ missing (always the case in 1901 Spring); otherwise it says they are unchanged s
 orders turn relies on the session history for both. The system prompt (rules primer, persona, map)
 and the tool definitions are identical on every call and are not part of these prompts.
 
-Results are `gameState.orderOutcomes`, which each adjudication (movement, retreats, adjustments)
-replaces rather than appends to. A prompt therefore shows the results of the most recent
-adjudication, which has these consequences:
+Each adjudication (movement, retreats, adjustments) replaces `gameState.orderOutcomes` with its
+own results, so the engine also keeps the season's earlier ones in `gameState.earlierOrderOutcomes`
+(retreats and adjustments append the outgoing `orderOutcomes`; the next movement adjudication
+clears it). Which results each prompt shows:
 
-- The retreat prompt shows the movement results, but only to powers with dislodged units.
-- After a season with retreats, the diary shows only the retreat results. Powers with no dislodged
-  unit never see that season's movement results, and `dislodged` is already cleared from the board.
-- The Narrator runs after the Winter adjustment, so at year end it sees the adjustment results
-  (or the Fall results when no power needed an adjustment), not the Fall movement results.
+- Retreats and Builds: `orderOutcomes` only, the phase that just resolved.
+- Diary after movement or retreats, and Narrator: `earlierOrderOutcomes` then `orderOutcomes`, so a
+  season with retreats shows movement, then retreat results, to every power. At year end the
+  Narrator also gets the Fall results ahead of the Winter adjustment.
+- Diary after the Winter adjustment, and a round-1 prompt that follows it: `orderOutcomes` only,
+  since the Fall results were already in the Fall diary.
 
 **Observability.** AgentCore tracing is attached to Harness invocations for debugging/evaluation.
 Traces and private memory stay separate from replay data — the replay UI reads only explicit

@@ -958,6 +958,39 @@ def test_narrate_context_recaps_previous_season() -> None:
     assert "The powers have been at peace." in prompt
 
 
+def test_diary_and_narrator_show_the_earlier_movement_outcomes_after_retreats() -> None:
+    state = {
+        "phase": "1901-FALL-MOVEMENT",
+        "earlierOrderOutcomes": [
+            {"power": "GERMANY", "type": "MOVE", "location": "Munich", "destination": "Ruhr"}
+        ],
+        "orderOutcomes": [{"power": "FRANCE", "type": "DISBAND", "location": "Paris"}],
+    }
+
+    for phase in ("diary", "narrate"):
+        prompt = _render_turn_context({"phase": phase, "gameState": state})
+
+        assert prompt.index("GERMANY: Munich MOVE -> Ruhr") < prompt.index("FRANCE: Paris DISBAND")
+
+
+def test_diary_after_winter_omits_the_earlier_fall_outcomes() -> None:
+    prompt = _render_turn_context(
+        {
+            "phase": "diary",
+            "gameState": {
+                "phase": "1902-SPRING-MOVEMENT",
+                "earlierOrderOutcomes": [
+                    {"power": "GERMANY", "type": "MOVE", "location": "Munich"}
+                ],
+                "orderOutcomes": [{"power": "FRANCE", "type": "BUILD", "location": "Paris"}],
+            },
+        }
+    )
+
+    assert "FRANCE: Paris BUILD" in prompt
+    assert "GERMANY" not in prompt
+
+
 def test_narrate_context_includes_order_results_before_the_board_as_text() -> None:
     prompt = _render_turn_context(
         {"phase": "narrate", "previousSummary": "Peace.", "gameState": _RESOLVED_STATE}
