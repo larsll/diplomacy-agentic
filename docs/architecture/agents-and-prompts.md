@@ -91,13 +91,42 @@ and it should reconsider after reading new messages. A read-only `get_inbox` too
 AgentCore Gateway is introduced (see [../deferred-work.md](../deferred-work.md)); it would have to
 derive the requesting power from the Harness actor identity server-side.
 
-**Prompt state is sent once per phase.** Each power has a persistent session, so the board enters
-its history only where it changes: the diary carries the resolved board as compact JSON plus the
-phase's order outcomes as text, and the following negotiation round 1 repeats them only when that
-power's `DIARY_ENTRY` frame for the phase is missing (always the case in 1901 Spring); later rounds
-and the orders turn do not repeat them (an orders retry resends the board). `orderOutcomes` is never embedded in the
-state JSON. Retreat and build prompts keep the board because they add phase-specific data. Every
-prompt opens with its phase (`<phase> Orders.`), which `year_window.py` uses to date turns.
+**Prompt state is sent once per phase.** Each power has a persistent session, so the board and the
+previous phase's order results enter its history only where they change. Both are rendered as text,
+never embedded as JSON: the board lists units, supply centers, dislodged units with retreat options
+and pending adjustments (unknown keys fall back to compact JSON); results cover every power, name the
+supported or convoyed unit, and put the order results before the board wherever both appear. Every
+prompt except the Narrator's opens with its phase (`<phase> Orders.`), which `year_window.py` uses to
+date turns.
+
+| Component | Negotiation R1 | Negotiation R2+ | Orders | Orders retry | Retreats | Builds | Diary | Narrator |
+|---|---|---|---|---|---|---|---|---|
+| Phase header | yes | yes | yes | yes | yes | yes | yes | no |
+| Phase instruction | yes | yes (shorter) | yes | rejection reason | yes | yes (count, locations) | yes (what resolved, what follows) | yes (welcome or recap) |
+| Message cap note | yes | yes | no | no | no | no | no | no |
+| Inbox | yes | yes | final round only | final round only | no | no | no | no |
+| Season narration recap | yes | no | no | no | no | no | no | no |
+| Order results, all powers | if diary not recorded | no | no | no | yes | yes | yes | yes |
+| Board | if diary not recorded | no | no | yes | yes | yes | yes | yes |
+| Dislodged units and retreat options | in board | no | no | in board | in board | in board | in board | in board |
+| Pending adjustments | in board | no | no | in board | in board | in board | in board | in board |
+| Personal Winter adjustment note | no | no | no | no | no | no | after Winter | no |
+| Running game summary | no | no | no | no | no | no | no | yes |
+
+Round 1 repeats the results and board only when that power's `DIARY_ENTRY` frame for the phase is
+missing (always the case in 1901 Spring); otherwise it says they are unchanged since the diary. The
+orders turn relies on the session history for both. The system prompt (rules primer, persona, map)
+and the tool definitions are identical on every call and are not part of these prompts.
+
+Results are `gameState.orderOutcomes`, which each adjudication (movement, retreats, adjustments)
+replaces rather than appends to. A prompt therefore shows the results of the most recent
+adjudication, which has these consequences:
+
+- The retreat prompt shows the movement results, but only to powers with dislodged units.
+- After a season with retreats, the diary shows only the retreat results. Powers with no dislodged
+  unit never see that season's movement results, and `dislodged` is already cleared from the board.
+- The Narrator runs after the Winter adjustment, so at year end it sees the adjustment results
+  (or the Fall results when no power needed an adjustment), not the Fall movement results.
 
 **Observability.** AgentCore tracing is attached to Harness invocations for debugging/evaluation.
 Traces and private memory stay separate from replay data — the replay UI reads only explicit
