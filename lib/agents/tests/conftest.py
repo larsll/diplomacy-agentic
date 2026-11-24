@@ -1,0 +1,11 @@
+from unittest.mock import Mock
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def no_recorded_diary(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep negotiation-turn tests off DynamoDB; tests that need a diary override this."""
+    monkeypatch.setattr(
+        "agents.harness_bridge.negotiation.diary_recorded", Mock(return_value=False)
+    )

@@ -585,6 +585,48 @@ def test_adjudicate_retreats_moves_to_legal_destination() -> None:
     ]
 
 
+def test_adjudicate_retreats_keeps_the_movement_outcomes_as_earlier_outcomes() -> None:
+    movement_outcomes = [{"type": "MOVE", "location": "Munich", "power": "GERMANY"}]
+    state = {
+        **_state_with_dislodged_french_army(),
+        "phase": "1901-SPRING-RETREAT",
+        "orderOutcomes": movement_outcomes,
+    }
+
+    result = adjudicate_retreats(
+        state,
+        {"FRANCE": [{"type": "RETREAT", "location": "Burgundy", "destination": "Paris"}]},
+    )
+
+    assert result["earlierOrderOutcomes"] == movement_outcomes
+    assert [outcome["type"] for outcome in result["orderOutcomes"]] == ["RETREAT"]
+
+
+def test_adjudicate_adjustments_accumulates_earlier_outcomes_for_the_season() -> None:
+    state = {
+        **initialize_standard_game(),
+        "phase": "1901-WINTER-ADJUSTMENT",
+        "units": [{"power": "GERMANY", "type": "ARMY", "location": "Munich"}],
+        "earlierOrderOutcomes": [{"type": "MOVE", "power": "GERMANY"}],
+        "orderOutcomes": [{"type": "RETREAT", "power": "FRANCE"}],
+    }
+
+    result = adjudicate_adjustments(state, {})
+
+    assert [outcome["type"] for outcome in result["earlierOrderOutcomes"]] == ["MOVE", "RETREAT"]
+
+
+def test_adjudicate_movement_starts_a_season_without_earlier_outcomes() -> None:
+    state = {
+        **initialize_standard_game(),
+        "earlierOrderOutcomes": [{"type": "MOVE", "power": "GERMANY"}],
+    }
+
+    result = adjudicate_movement(state, {})
+
+    assert "earlierOrderOutcomes" not in result
+
+
 def test_adjudicate_retreats_recomputes_supply_centers_entering_winter_adjustment() -> None:
     """Same coverage as the movement-path test, but for a unit that captures a supply center by
     retreating into it at Fall's end rather than moving there directly."""

@@ -22,6 +22,7 @@ from agents.harness_bridge import (
     retreats_turn_handler,
 )
 from agents.harness_bridge import lambda_handler as harness_lambda_handler
+from agents.harness_bridge.context import _describe_order_outcomes, _render_game_state
 from agents.runtime_bridge.client import RuntimeInvocation, RuntimeModelInvocation
 
 
@@ -83,7 +84,8 @@ def test_harness_bridge_uses_private_actor_and_session_identity(
         harness_client.invoke_harness.call_args.kwargs["runtimeSessionId"]
         == "GAME-game-123-FRANCE-XXXXXXXXXXXXX"
     )
-    prompt = harness_client.invoke_harness.call_args.kwargs["messages"][0]["content"][0]["text"]
+    first_call = harness_client.invoke_harness.call_args_list[0]
+    prompt = first_call.kwargs["messages"][0]["content"][0]["text"]
     assert "Any orders submitted earlier have not been executed" in prompt
     assert "ENGLAND -> FRANCE: Shall we ally?" in prompt
     assert "GERMANY -> PUBLIC: Germany seeks peace." in prompt
@@ -290,7 +292,8 @@ def test_harness_bridge_surfaces_submit_orders_call(monkeypatch: pytest.MonkeyPa
         "name": "submit_orders",
         "input": {"orders": []},
     }
-    prompt = harness_client.invoke_harness.call_args.kwargs["messages"][0]["content"][0]["text"]
+    first_call = harness_client.invoke_harness.call_args_list[0]
+    prompt = first_call.kwargs["messages"][0]["content"][0]["text"]
     assert "You must call submit_orders now with one order for every unit you control" in prompt
 
 
@@ -359,8 +362,193 @@ def test_harness_bridge_orders_retry_prompt_states_the_rejection_reason(
         None,
     )
 
-    prompt = harness_client.invoke_harness.call_args.kwargs["messages"][0]["content"][0]["text"]
+    first_call = harness_client.invoke_harness.call_args_list[0]
+    prompt = first_call.kwargs["messages"][0]["content"][0]["text"]
     assert "rejected: Illegal order set for FRANCE" in prompt
+
+
+_OUTCOMES = [
+    {
+        "power": "FRANCE",
+        "type": "MOVE",
+        "location": "Paris",
+        "destination": "Burgundy",
+        "result": "succeeded",
+        "attributedTo": "AGENT",
+        "classification": "OFFENSIVE",
+    }
+]
+_RESOLVED_STATE = {
+    "map": "standard",
+    "phase": "1901-FALL-MOVEMENT",
+    "units": [{"power": "FRANCE", "type": "ARMY", "location": "Burgundy"}],
+    "orderOutcomes": _OUTCOMES,
+}
+
+
+def test_orders_context_does_not_resend_state_or_outcomes() -> None:
+    prompt = _render_turn_context({"phase": "orders", "inbox": [], "gameState": _RESOLVED_STATE})
+
+    assert prompt.startswith("1901-FALL-MOVEMENT Orders. ")
+    assert "game state" not in prompt
+    assert "Burgundy" not in prompt
+    assert "Results of the previous phase" not in prompt
+
+
+def test_orders_retry_context_resends_the_board_without_outcomes() -> None:
+    prompt = _render_turn_context(
+        {
+            "phase": "orders",
+            "retryReason": "Illegal order set for FRANCE",
+            "gameState": _RESOLVED_STATE,
+        }
+    )
+
+    assert prompt.startswith("1901-FALL-MOVEMENT Orders. ")
+    assert "rejected: Illegal order set for FRANCE" in prompt
+    assert "FRANCE: ARMY/Burgundy" in prompt
+    assert "orderOutcomes" not in prompt
+    assert "attributedTo" not in prompt
+
+
+@pytest.mark.parametrize("phase", ["negotiate", "diary", "retreats", "builds"])
+def test_outcomes_are_rendered_once_as_text_not_inside_the_state_json(phase: str) -> None:
+    prompt = _render_turn_context({"phase": phase, "round": 1, "gameState": _RESOLVED_STATE})
+
+    assert "FRANCE: Paris MOVE -> Burgundy (succeeded)" in prompt
+    assert prompt.count("Paris") == 1
+    assert "orderOutcomes" not in prompt
+    assert "Units:\n  FRANCE: ARMY/Burgundy" in prompt
+    assert prompt.index("Results of the previous phase") < prompt.index("Units:")
+
+
+def test_outcomes_name_the_supported_unit_and_every_power_s_orders() -> None:
+    outcomes = [
+        {
+            "power": "GERMANY",
+            "type": "SUPPORT",
+            "unitType": "ARMY",
+            "location": "Tyrolia",
+            "source": "Bohemia",
+            "destination": "Vienna",
+            "result": "support cut",
+        },
+        {
+            "power": "GERMANY",
+            "type": "SUPPORT",
+            "unitType": "ARMY",
+            "location": "Munich",
+            "source": "Kiel",
+            "destination": "Kiel",
+            "result": "support given",
+        },
+        {
+            "power": "ENGLAND",
+            "type": "CONVOY_TRANSPORT",
+            "unitType": "FLEET",
+            "location": "North Sea",
+            "source": "Yorkshire",
+            "destination": "Norway",
+            "result": "convoy succeeded",
+        },
+        {
+            "power": "AUSTRIA",
+            "type": "HOLD",
+            "unitType": "ARMY",
+            "location": "Vienna",
+            "attributedTo": "SYSTEM_DEFAULT",
+            "result": "held",
+        },
+    ]
+
+    text = _describe_order_outcomes(outcomes)
+
+    assert "GERMANY: ARMY/Tyrolia SUPPORT Bohemia -> Vienna (support cut)" in text
+    assert "GERMANY: ARMY/Munich SUPPORT Kiel holding (support given)" in text
+    assert "ENGLAND: FLEET/North Sea CONVOY Yorkshire -> Norway (convoy succeeded)" in text
+    assert "AUSTRIA: ARMY/Vienna HOLD (held; no order submitted)" in text
+
+
+def test_board_is_rendered_as_text_not_json() -> None:
+    state = {
+        "map": "standard",
+        "phase": "1901-WINTER-ADJUSTMENT",
+        "units": [
+            {"power": "ENGLAND", "type": "FLEET", "location": "Belgium Coast"},
+            {"power": "ENGLAND", "type": "ARMY", "location": "London"},
+        ],
+        "supplyCenters": {"ENGLAND": ["Belgium", "London"], "FRANCE": []},
+        "dislodged": [
+            {
+                "power": "FRANCE",
+                "type": "ARMY",
+                "location": "Paris",
+                "retreatOptions": ["Gascony", "Picardy"],
+            }
+        ],
+        "adjustmentCounts": {"ENGLAND": 2, "FRANCE": -1},
+        "orderOutcomes": _OUTCOMES,
+    }
+
+    board = _render_game_state(state)
+
+    assert board == (
+        "Units:\n"
+        "  ENGLAND: FLEET/Belgium Coast, ARMY/London\n"
+        "Supply centers:\n"
+        "  ENGLAND (2): Belgium, London\n"
+        "Dislodged units (must retreat or disband):\n"
+        "  FRANCE: ARMY/Paris, retreat options: Gascony, Picardy\n"
+        "Pending adjustments (+ builds, - disbands):\n"
+        "  ENGLAND: +2\n"
+        "  FRANCE: -1"
+    )
+
+
+def test_negotiation_round_one_skips_the_board_the_diary_already_showed() -> None:
+    event = {"phase": "negotiate", "round": 1, "gameState": _RESOLVED_STATE, "narration": "Recap."}
+
+    shown = _render_turn_context({**event, "diaryRecorded": True})
+    resent = _render_turn_context({**event, "diaryRecorded": False})
+
+    assert "Recap." in shown
+    assert "unchanged since the resolved game state in your latest diary prompt" in shown
+    assert "Burgundy" not in shown
+    assert "Paris MOVE -> Burgundy" in resent
+    assert "FRANCE: ARMY/Burgundy" in resent
+
+
+def test_negotiation_turn_handler_tells_round_one_whether_the_diary_was_recorded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {"stream": _tool_use_stream("tool-1", "send_messages", '{"messages":[]}')},
+        {"stream": _tool_use_stream("tool-2", "end_negotiation", "{}")},
+        {"stream": _tool_use_stream("tool-3", "end_negotiation", "{}")},
+    ]
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    monkeypatch.setattr("agents.harness_bridge.negotiation.load_inbox", Mock(return_value=[]))
+    monkeypatch.setattr("agents.harness_bridge.negotiation.diary_recorded", Mock(return_value=True))
+    monkeypatch.setattr("agents.harness_bridge.negotiation.write_frames", Mock())
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", Mock())
+
+    negotiation_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/germany",
+            "gameId": "game-123",
+            "power": "GERMANY",
+            "round": 1,
+            "gameState": _RESOLVED_STATE,
+            "config": {"timing": {"maxMessagesPerAgentPerRound": 3, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    first_call = harness_client.invoke_harness.call_args_list[0]
+    prompt = first_call.kwargs["messages"][0]["content"][0]["text"]
+    assert "Burgundy" not in prompt
+    assert "latest diary prompt" in prompt
 
 
 def test_retreats_context_prompts_for_retreat_or_disband() -> None:
@@ -549,7 +737,8 @@ def test_harness_bridge_surfaces_diary_entry_call(monkeypatch: pytest.MonkeyPatc
         "name": "diary_entry",
         "input": {"summary": "Held the line.", "plan": "Ally with GERMANY."},
     }
-    prompt = harness_client.invoke_harness.call_args.kwargs["messages"][0]["content"][0]["text"]
+    first_call = harness_client.invoke_harness.call_args_list[0]
+    prompt = first_call.kwargs["messages"][0]["content"][0]["text"]
     assert "call diary_entry to privately record" in prompt
     assert "never seen by other powers" in prompt
 
@@ -735,7 +924,8 @@ def test_harness_bridge_surfaces_narrate_call(monkeypatch: pytest.MonkeyPatch) -
             "summary": "France and Germany remain at peace.",
         },
     }
-    prompt = harness_client.invoke_harness.call_args.kwargs["messages"][0]["content"][0]["text"]
+    first_call = harness_client.invoke_harness.call_args_list[0]
+    prompt = first_call.kwargs["messages"][0]["content"][0]["text"]
     assert "The game has just begun." in prompt
     assert "Call narrate" in prompt
 
@@ -766,6 +956,50 @@ def test_narrate_context_recaps_previous_season() -> None:
 
     assert "The season that just ended is Spring 1901." in prompt
     assert "The powers have been at peace." in prompt
+
+
+def test_diary_and_narrator_show_the_earlier_movement_outcomes_after_retreats() -> None:
+    state = {
+        "phase": "1901-FALL-MOVEMENT",
+        "earlierOrderOutcomes": [
+            {"power": "GERMANY", "type": "MOVE", "location": "Munich", "destination": "Ruhr"}
+        ],
+        "orderOutcomes": [{"power": "FRANCE", "type": "DISBAND", "location": "Paris"}],
+    }
+
+    for phase in ("diary", "narrate"):
+        prompt = _render_turn_context({"phase": phase, "gameState": state})
+
+        assert prompt.index("GERMANY: Munich MOVE -> Ruhr") < prompt.index("FRANCE: Paris DISBAND")
+
+
+def test_diary_after_winter_omits_the_earlier_fall_outcomes() -> None:
+    prompt = _render_turn_context(
+        {
+            "phase": "diary",
+            "gameState": {
+                "phase": "1902-SPRING-MOVEMENT",
+                "earlierOrderOutcomes": [
+                    {"power": "GERMANY", "type": "MOVE", "location": "Munich"}
+                ],
+                "orderOutcomes": [{"power": "FRANCE", "type": "BUILD", "location": "Paris"}],
+            },
+        }
+    )
+
+    assert "FRANCE: Paris BUILD" in prompt
+    assert "GERMANY" not in prompt
+
+
+def test_narrate_context_includes_order_results_before_the_board_as_text() -> None:
+    prompt = _render_turn_context(
+        {"phase": "narrate", "previousSummary": "Peace.", "gameState": _RESOLVED_STATE}
+    )
+
+    assert "FRANCE: Paris MOVE -> Burgundy (succeeded)" in prompt
+    assert prompt.index("Results of the previous phase") < prompt.index("Units:")
+    assert "orderOutcomes" not in prompt
+    assert "attributedTo" not in prompt
 
 
 def test_narration_is_injected_into_first_negotiation_round() -> None:

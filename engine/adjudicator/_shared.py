@@ -9,6 +9,11 @@ from ._types import IllegalOrderError
 _ORDER_ERROR_EXCEPTIONS = (IllegalOrderError, AssertionError, KeyError, StopIteration, TypeError)
 
 
+def _earlier_order_outcomes(state: Mapping[str, Any]) -> list[Any]:
+    """Outcomes of this season's earlier adjudications, so a later one doesn't erase them."""
+    return [*(state.get("earlierOrderOutcomes") or []), *(state.get("orderOutcomes") or [])]
+
+
 def _normalize_orders_by_power(
     orders: Mapping[str, Iterable[Mapping[str, Any]]] | Iterable[Mapping[str, Any]],
 ) -> Mapping[str, Iterable[Mapping[str, Any]]]:

@@ -9,7 +9,7 @@ from strands.models import Model
 from strands.types.content import Message
 from strands.types.exceptions import ContextWindowOverflowException
 from strands.types.tools import ToolResult, ToolUse
-from year_window import YearWindowConversationManager, _is_digest
+from year_window import YearWindowConversationManager, _is_digest, _text_phase
 
 
 def _user(text: str) -> Message:
@@ -43,7 +43,7 @@ def _year(year: int) -> list[Message]:
             _user(f"{phase} Negotiation round 2. Received messages:\nFRANCE -> ENGLAND: hi"),
             _tool_call("end_negotiation", f"{call}-end", {}),
             _tool_result(f"{call}-end"),
-            _user(f"Negotiation has ended.\n\nCurrent authoritative game state:\n{_state(phase)}"),
+            _user(f"{phase} Orders. Negotiation has ended. Call submit_orders now."),
             _tool_call("submit_orders", f"{call}-orders", {"orders": []}),
             _tool_result(f"{call}-orders"),
         ]
@@ -222,3 +222,18 @@ def test_an_overflowing_turn_is_retried_with_a_valid_reduced_history() -> None:
         "toolUse" not in block for m in retried if m["role"] == "user" for block in m["content"]
     )
     assert [m["role"] for m in retried[:3]] == ["user", "assistant", "user"]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("1903-FALL-MOVEMENT Orders. Negotiation has ended.", "1903-FALL-MOVEMENT"),
+        ("1903-SPRING-MOVEMENT Diary. Before Fall negotiation begins", "1903-SPRING-MOVEMENT"),
+        (f"Negotiation has ended.\n\n{_state('1902-FALL-MOVEMENT')}", "1902-FALL-MOVEMENT"),
+        ("Negotiation has ended. Call submit_orders now.", None),
+    ],
+)
+def test_text_phase_reads_the_header_or_legacy_trailing_state(
+    text: str, expected: str | None
+) -> None:
+    assert _text_phase(text) == expected

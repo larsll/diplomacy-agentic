@@ -25,8 +25,8 @@ _DIGEST_ACK = "Understood. I will treat my earlier diary entries as background."
 def _text_phase(text: str) -> str | None:
     """Return the game phase a turn prompt is about.
 
-    Negotiation prompts start with the phase; every other prompt ends with the game state as one
-    line of JSON.
+    Prompts open with the phase (`<phase> Negotiation round 1`, `<phase> Orders.`). Older sessions
+    stored prompts that end with the game state as one line of JSON instead.
     """
     header = _PHASE_HEADER.match(text)
     if header:

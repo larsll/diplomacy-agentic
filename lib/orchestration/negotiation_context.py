@@ -71,3 +71,28 @@ def load_messages_for_round(
             break
         query["ExclusiveStartKey"] = response["LastEvaluatedKey"]
     return messages
+
+
+def diary_recorded(game_id: str, power: str, phase: str) -> bool:
+    """Whether the power's diary turn for the phase now starting was recorded.
+
+    The diary prompt carries the resolved game state and order outcomes, so a power whose diary
+    succeeded already has them in its session history when negotiation round 1 begins.
+    """
+    if power not in POWERS:
+        raise ValueError(f"Unknown receiving power: {power}")
+    table = boto3.resource("dynamodb").Table(os.environ["FRAMES_TABLE_NAME"])
+    query: dict[str, Any] = {
+        "KeyConditionExpression": Key("PK").eq(f"GAME#{game_id}"),
+        "FilterExpression": Attr("type").eq("DIARY_ENTRY")
+        & Attr("phase").eq(phase)
+        & Attr("payload.power").eq(power),
+        "ProjectionExpression": "SK",
+    }
+    while True:
+        response = table.query(**query)
+        if response["Items"]:
+            return True
+        if "LastEvaluatedKey" not in response:
+            return False
+        query["ExclusiveStartKey"] = response["LastEvaluatedKey"]

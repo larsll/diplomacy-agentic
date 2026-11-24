@@ -5,7 +5,9 @@
 Two layers, assembled per agent call:
 
 **Shared rules layer** (identical across all 7 powers, static per game — cache-friendly):
-- Diplomacy rules primer (movement, support, convoy, retreats, builds).
+- Diplomacy rules primer (movement, support, convoy, retreats, builds). Changes to its text bump
+  `promptVersion` in the default game config (`v2`: SUPPORT needs the supporter to reach the
+  *destination*; `v1` wrongly said the supported unit's origin).
 - The static map adjacency text from `render_static_map()` (see [engine.md](engine.md)).
 - The message-sending protocol (private vs. `PUBLIC` press).
 - The output schema description (paired with enforced tool-use, not relied on alone).
@@ -88,6 +90,45 @@ negotiation rounds tell the model that earlier readiness signals have not caused
 and it should reconsider after reading new messages. A read-only `get_inbox` tool is deferred until
 AgentCore Gateway is introduced (see [../deferred-work.md](../deferred-work.md)); it would have to
 derive the requesting power from the Harness actor identity server-side.
+
+**Prompt state is sent once per phase.** Each power has a persistent session, so the board and the
+previous phase's order results enter its history only where they change. Both are rendered as text,
+never embedded as JSON: the board lists units, supply centers, dislodged units with retreat options
+and pending adjustments (unknown keys fall back to compact JSON); results cover every power, name the
+supported or convoyed unit, and put the order results before the board wherever both appear. Every
+prompt except the Narrator's opens with its phase (`<phase> Orders.`), which `year_window.py` uses to
+date turns.
+
+| Component | Negotiation R1 | Negotiation R2+ | Orders | Orders retry | Retreats | Builds | Diary | Narrator |
+|---|---|---|---|---|---|---|---|---|
+| Phase header | yes | yes | yes | yes | yes | yes | yes | no |
+| Phase instruction | yes | yes (shorter) | yes | rejection reason | yes | yes (count, locations) | yes (what resolved, what follows) | yes (welcome or recap) |
+| Message cap note | yes | yes | no | no | no | no | no | no |
+| New messages (inbox) | none yet | previous round only | final negotiation round only | final negotiation round only | no | no | no | no |
+| Season narration recap | yes | no | no | no | no | no | no | no |
+| Order results, all powers | if diary not recorded | no | no | no | yes | yes | yes | yes |
+| Board | if diary not recorded | no | no | yes | yes | yes | yes | yes |
+| Dislodged units and retreat options | in board | no | no | in board | in board | in board | in board | in board |
+| Pending adjustments | in board | no | no | in board | in board | in board | in board | in board |
+| Personal Winter adjustment note | no | no | no | no | no | no | after Winter | no |
+| Running game summary | no | no | no | no | no | no | no | yes |
+
+Round 1 repeats the results and board only when that power's `DIARY_ENTRY` frame for the phase is
+missing (always the case in 1901 Spring); otherwise it says they are unchanged since the diary. The
+orders turn relies on the session history for both. The system prompt (rules primer, persona, map)
+and the tool definitions are identical on every call and are not part of these prompts.
+
+Each adjudication (movement, retreats, adjustments) replaces `gameState.orderOutcomes` with its
+own results, so the engine also keeps the season's earlier ones in `gameState.earlierOrderOutcomes`
+(retreats and adjustments append the outgoing `orderOutcomes`; the next movement adjudication
+clears it). Which results each prompt shows:
+
+- Retreats and Builds: `orderOutcomes` only, the phase that just resolved.
+- Diary after movement or retreats, and Narrator: `earlierOrderOutcomes` then `orderOutcomes`, so a
+  season with retreats shows movement, then retreat results, to every power. At year end the
+  Narrator also gets the Fall results ahead of the Winter adjustment.
+- Diary after the Winter adjustment, and a round-1 prompt that follows it: `orderOutcomes` only,
+  since the Fall results were already in the Fall diary.
 
 **Observability.** AgentCore tracing is attached to Harness invocations for debugging/evaluation.
 Traces and private memory stay separate from replay data — the replay UI reads only explicit

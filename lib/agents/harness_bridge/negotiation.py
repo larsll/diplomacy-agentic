@@ -6,7 +6,7 @@ from typing import Any
 from agents.adapter_types import AgentMalformedOutputError, AgentTimeoutError
 from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
-from orchestration.negotiation_context import load_inbox
+from orchestration.negotiation_context import diary_recorded, load_inbox
 from orchestration.negotiation_writer import build_pass_frame, evaluate_negotiation_turn
 
 from ._common import _MAX_TOOL_CORRECTION_ATTEMPTS
@@ -40,8 +40,19 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
     max_messages = event["config"]["timing"]["maxMessagesPerAgentPerRound"]
     timeout_s = event["config"]["timing"]["modelCallTimeoutSeconds"]
     inbox = load_inbox(game_id, power, phase, round_number)
+    # Only round 1 re-shows the board, so only it needs to know whether the diary already did.
+    already_shown = round_number == 1 and diary_recorded(game_id, power, phase)
     messages: list[dict[str, Any]] = [
-        {"role": "user", "content": [{"text": _render_turn_context({**event, "inbox": inbox})}]}
+        {
+            "role": "user",
+            "content": [
+                {
+                    "text": _render_turn_context(
+                        {**event, "inbox": inbox, "diaryRecorded": already_shown}
+                    )
+                }
+            ],
+        }
     ]
     model_invocations: list[RuntimeModelInvocation] = ModelInvocationLog()
 

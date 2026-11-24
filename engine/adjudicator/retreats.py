@@ -7,7 +7,7 @@ from pydip.player.command.retreat_command import RetreatDisbandCommand, RetreatM
 from pydip.player.unit import Unit
 from pydip.turn import resolve_retreats
 
-from ._shared import _normalize_orders_by_power, _per_order_result
+from ._shared import _earlier_order_outcomes, _normalize_orders_by_power, _per_order_result
 from ._types import _POWER_FROM_PYDIP, IllegalOrderError
 from .commands import _find_own_unit
 from .serialization import (
@@ -180,6 +180,7 @@ def adjudicate_retreats(
         "phase": new_phase,
         "units": serialized_units,
         "dislodged": [],
+        "earlierOrderOutcomes": _earlier_order_outcomes(state),
         "orderOutcomes": _retreat_order_outcomes(
             orders_by_power, serialized_units, defaulted_disbands
         ),

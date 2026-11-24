@@ -158,6 +158,7 @@ def adjudicate_movement(
             state, orders_by_power, sorted_dislodged, resolutions, defaulted_holds
         ),
     }
+    result.pop("earlierOrderOutcomes", None)
     if new_phase.endswith("WINTER-ADJUSTMENT"):
         result["supplyCenters"] = _recompute_supply_centers(state, active_units)
     return result
