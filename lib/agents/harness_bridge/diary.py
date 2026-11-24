@@ -14,8 +14,10 @@ from .degrade import _write_diary_degraded
 from .messages import (
     _continue_messages,
     _no_tool_use_correction_message,
+    _send_confirmation,
     _tool_result_message,
     _uniform_error_results,
+    _uniform_success_results,
 )
 from .token_usage import ModelInvocationLog, add_token_usage
 
@@ -123,6 +125,18 @@ def _diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             "summary": diary_call["input"].get("summary", ""),
             "plan": diary_call["input"].get("plan", ""),
         }
+        # Without a result the session records the diary_entry call as "Tool was interrupted".
+        _send_confirmation(
+            harness_arn=event["harnessArn"],
+            game_id=game_id,
+            power=power,
+            model_id=event.get("modelId"),
+            provider=event.get("provider"),
+            timeout_s=timeout_s,
+            tool_calls=tool_calls,
+            tool_results=_uniform_success_results(tool_calls, diary_call["id"], "Diary recorded."),
+            model_invocations=model_invocations,
+        )
         add_token_usage(payload, model_invocations)
         write_frames(
             game_id,

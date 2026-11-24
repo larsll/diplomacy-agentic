@@ -233,7 +233,7 @@ export class OrchestrationStack extends StageStack {
         retention: logs.RetentionDays.ONE_WEEK,
       }),
     });
-    props.framesTable.grant(buildsTurn, "dynamodb:BatchWriteItem");
+    props.framesTable.grant(buildsTurn, "dynamodb:Query", "dynamodb:BatchWriteItem");
     props.gamesTable.grant(
       buildsTurn,
       "dynamodb:UpdateItem",

@@ -94,7 +94,7 @@ derive the requesting power from the Harness actor identity server-side.
 **Prompt state is sent once per phase.** Each power has a persistent session, so the board and the
 previous phase's order results enter its history only where they change. Both are rendered as text,
 never embedded as JSON: the board lists units, supply centers, dislodged units with retreat options
-and pending adjustments (unknown keys fall back to compact JSON); results cover every power, name the
+and dislodged units with retreat options (unknown keys fall back to compact JSON); results cover every power, name the
 supported or convoyed unit, and put the order results before the board wherever both appear. Every
 prompt except the Narrator's opens with its phase (`<phase> Orders.`), which `year_window.py` uses to
 date turns.
@@ -106,16 +106,16 @@ date turns.
 | Message cap note | yes | yes | no | no | no | no | no | no |
 | New messages (inbox) | none yet | previous round only | final negotiation round only | final negotiation round only | no | no | no | no |
 | Season narration recap | yes | no | no | no | no | no | no | no |
-| Order results, all powers | if diary not recorded | no | no | no | yes | yes | yes | yes |
-| Board | if diary not recorded | no | no | yes | yes | yes | yes | yes |
+| Order results, all powers | if diary not recorded | no | no | no | yes | if diary not recorded | yes | yes |
+| Board | if diary not recorded | no | no | yes | yes | if diary not recorded | yes | yes |
 | Dislodged units and retreat options | in board | no | no | in board | in board | in board | in board | in board |
-| Pending adjustments | in board | no | no | in board | in board | in board | in board | in board |
 | Personal Winter adjustment note | no | no | no | no | no | no | after Winter | no |
 | Running game summary | no | no | no | no | no | no | no | yes |
 
 Round 1 repeats the results and board only when that power's `DIARY_ENTRY` frame for the phase is
 missing (always the case in 1901 Spring); otherwise it says they are unchanged since the diary. The
-orders turn relies on the session history for both. The system prompt (rules primer, persona, map)
+orders turn relies on the session history for both. Builds follows the same rule, except that a
+retry always resends them. The system prompt (rules primer, persona, map)
 and the tool definitions are identical on every call and are not part of these prompts.
 
 Each adjudication (movement, retreats, adjustments) replaces `gameState.orderOutcomes` with its
