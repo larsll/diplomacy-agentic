@@ -7,7 +7,7 @@ Rumors have it that AGI is just around the corner. Is it true? Are Large Languag
 Diplomacy is a classic strategy board game. It was first released in the early 60's, set Europe in 1901 with seven powers - Austria, England, France, Germany, Italy, Russia and Turkey - lined up against each other. Unlike most strategy games, it is not a "war game" in the traditional sense; it is a social and psychological game where social skills like negotiation and persuation are as equally important as moving the pieces on the board.
 
 Compared to other games a few things stand out:
-- Simple mechanics: All units have the same strength. Every unit moves one field per phase. To win a battle units must provide each other with offensive or defensive support. 2 attackers beat 1 defender, 3 defenders beat 2 attackers and so on.
+- Simple mechanics: All units have the same strength. Every unit moves one field per phase. To win a battle units must provide each other with offensive or defensive support. 2 attackers beat 1 defender, 3 defenders beat 2 attackers and so on. You can have as many units as you control supply centers.
 - Negotiations: Before orders are submitted the powers negotiate. New alliances are forged, others are broken. 
 - Zero luck: No dice means no randomness. Fate depends on negotiation, and if your alliance partners end up doing what they promised to do. 
 - Simultaneous movement: Contrary to classical games such as Risk or Civilization, everyting happens in parallel. All orders are written down, revealed and resolved at the same time. 
@@ -18,7 +18,7 @@ For an LLM-Based AI Agent this is a complex challenge. Can a model combine the m
 
 So, who will win? Will it be one of the expensive frontier models like GPT-6 Sol or Claude 5.5 Opus, or will a dark-horse emerge?
 
-##  Experiment Design
+##  Experimental Design
 
 The experiment involved using AI at several levels, and can be framed as "using Agentic AI to develop a software solution that uses a modern Agentic AI framework to allow several Agents to play a strategic board game against each other". 
 
@@ -104,20 +104,104 @@ Per-seat HTS scores by model and game (power in brackets). Mean is the HTS score
 
 ## Discussion
 
+### Model performance
+
+Beyond the number of supply centers gained I defined some secondary metrics that attempt to get a better undertanding for why models perform well (or not):
+- *Order complexity*: To which extent is the model able to successfully orchestrate complex moves, combining forces of multiple units, either through convoys or offensive supports. Extra bonus for aligning moves with an ally. It says something about the models ability to plan and execute complex activities.
+- *Offensive vs. defensive orders*: This is the ratio between offensive action (moves and associated supports) and defensive action (hold and defensive support). Offensive moves require more creativity as the model has to define a goal (e.g. capture a supply center) and find a way to achieve it. The right defensive strategy is needed to avoid losing supply centers in the rear when all the units are on the attack.
+- *Success rate*: Planning complex offensive action is good, but only when the orders go through as intended one is successful. Does a skirmish end as a victory, a tie or a defeat? A high success rate depends on a model's ability to take the opposing powers' expected moves into consideration when planning its own moves. 
+
+#### Order complexity
+
+Complexity measures how much an order depends on other units and powers. It is worked out from the submitted orders only, not from how the turn resolved.
+
+- **SIMPLE (LOW):** an independent `MOVE` or `HOLD`. One unit acts alone, with no cross-power coordination.
+- **MEDIUM:** a move that coordinates exactly two units of the same power. That is a `MOVE` with one `SUPPORT` (offensive or defensive), or a `CONVOY_MOVE` with one `CONVOY_TRANSPORT`.
+- **HIGH:** either of these:
+  - the move coordinates more than two units, such as a `MOVE` with two `SUPPORT`s, a `CONVOY_MOVE` with two or more `CONVOY_TRANSPORT`s, or a `SUPPORT` supporting another `SUPPORT`;
+  - the move involves cross-power collaboration, meaning a unit of another power supports or convoys it, or a unit of its power supports or convoys another power's unit. A lone `MOVE` supported by a foreign unit is therefore HIGH.
+
+Every order in a coordinated group gets the group's level. A move and its supports share one level, and so do a convoyed move and its convoy transports. A support of a default hold still counts as MEDIUM.
+
+| Model | Orders | SIMPLE | MEDIUM | HIGH | MEDIUM + HIGH |
+|---|---|---|---|---|---|
+| Claude Opus 5.5 | 724 | 48% | 17% | 34% | 52% |
+| GPT-6.1 Terra | 863 | 56% | 25% | 19% | 44% |
+| Claude Sonnet 5.5 | 393 | 66% | 24% | 10% | 34% |
+| GPT-6 Sol | 700 | 68% | 21% | 11% | 32% |
+| GLM-5.3 | 804 | 73% | 14% | 13% | 27% |
+| Kimi K2.6 | 498 | 74% | 24% | 2% | 26% |
+| Qwen3 32B (unscored) | 139 | 86% | 3% | 11% | 14% |
+| Mistral Large 4 | 363 | 87% | 12% | 1% | 13% |
+| Claude Haiku 5.5 | 438 | 90% | 10% | 0% | 10% |
+| Gemma 4 31B | 371 | 92% | 2% | 6% | 8% |
+| Gemma 4 26B | 325 | 99% | 1% | 1% | 1% |
+
+#### Offensive vs. Defensive
+Share of each model's movement-phase orders by intent. OFFENSIVE orders move a
+unit to a new location (`MOVE`, `CONVOY_MOVE`, `CONVOY_TRANSPORT`, support of a move). DEFENSIVE
+orders keep a unit in place (`HOLD`, support of a hold).
+
+| Model | Orders | OFFENSIVE | DEFENSIVE |
+|---|---|---|---|
+| Mistral Large 4 | 363 | 40% | 60% |
+| GPT-6 Sol | 700 | 33% | 67% |
+| GLM-5.3 | 804 | 30% | 70% |
+| Claude Opus 5.5 | 724 | 29% | 71% |
+| GPT-6.1 Terra | 863 | 29% | 71% |
+| Qwen3 32B (unscored) | 139 | 28% | 72% |
+| Kimi K2.6 | 498 | 25% | 75% |
+| Claude Sonnet 5.5 | 393 | 23% | 77% |
+| Gemma 4 31B | 371 | 16% | 84% |
+| Gemma 4 26B | 325 | 13% | 87% |
+| Claude Haiku 5.5 | 438 | 7% | 93% |
+
+#### Move success rate
+
+Share of each model's moves (`MOVE` and `CONVOY_MOVE`) that succeeded, by the complexity of the
+move group, with succeeded/total in brackets. System-default orders are excluded. Rows are in the
+same order as the table above. HIGH moves are rare, because most HIGH orders are supports, so
+read those cells with care.
+
+| Model | SIMPLE | MEDIUM | HIGH | All moves |
+|---|---|---|---|---|
+| Claude Haiku 5.5 | 83% (24/29) | 100% (1/1) | – | 83% (25/30) |
+| GPT-6 Sol | 79% (144/183) | 83% (15/18) | 100% (3/3) | 79% (162/204) |
+| Claude Opus 5.5 | 74% (91/123) | 89% (16/18) | 100% (12/12) | 78% (119/153) |
+| Mistral Large 4 | 77% (92/120) | 23% (3/13) | 50% (1/2) | 71% (96/135) |
+| GPT-6.1 Terra | 68% (105/155) | 81% (25/31) | 72% (13/18) | 70% (143/204) |
+| Kimi K2.6 | 70% (50/71) | 52% (13/25) | 100% (1/1) | 66% (64/97) |
+| GLM-5.3 | 61% (63/103) | 65% (26/40) | 42% (11/26) | 59% (100/169) |
+| Gemma 4 26B | 56% (22/39) | 100% (1/1) | – | 57% (23/40) |
+| Claude Sonnet 5.5 | 53% (32/60) | 64% (7/11) | 67% (2/3) | 55% (41/74) |
+| Gemma 4 31B | 45% (20/44) | 67% (2/3) | 43% (3/7) | 46% (25/54) |
+| Qwen3 32B (unscored) | 19% (6/32) | 0% (0/2) | – | 18% (6/34) |
+
+**Lesson 1**: AI Agents are able to play complex boards game like Diplomacy. The good models genuinely master the game, playing it much like humans would. Poor models only barely handle the basics, and often end up with a high degree of defensive moves as they lack the creativity to play the offensive game.
+
+A successful model combines a high-degree of high or medium complexity orders (>30%) with a high move success rate (>70%). GPT-6.1 Terra, Claude Opus 5.5 and GPT-6 Sol all are very similar in those metrics. A disappointing outlier was Claude Sonnet 5.5, which had a promising 34% of high or medium complexity orders, but where a meager 55% move success rate lead to the second-to-last spot. 
+
+Further research should go into investigating how the thinking effort impacts game performance. Documentation is scarce. Trial and error seems to be the name of the game.
+
 ### Cost analysis
 
-Playing Diplomacy with 7 powers and a narrator, paying by the token via ordinary API pricing, is prohibitively expensive. Combined, the 6 games came out at about $200 for tokens + change for the AWS cloud native services. The cheapest game was $24, the most expensive $42.
+Playing Diplomacy with 7 powers and a narrator and paying by the token via ordinary API pricing, is prohibitively expensive. Combined, the 6 games came out at about $200 for tokens + change for the AWS cloud native services. The cheapest game was $24, the most expensive one stopped at $42.
 
-The biggest cost-driver are the input tokens. Most models end up with an average context size of 75'000 to 150'000 tokens. With 150 to 200 calls per game, that means that some models consume more than 25 million input tokens per game. The $42-game consumed more than 126 million input tokens. Luckily about 90% are cached, reducing the bill substantially. Output tokens on the other hand are less of an issue with between 20'000 and 200'000 tokens, per power, per game.
+The biggest cost-driver are the input tokens. Most models end up with an average context size of 75'000 to 150'000 tokens. With 150 to 200 calls per game, that means that some models consume more than 25 million input tokens per game. The $42-game consumed more than 126 million input tokens! Luckily about 90% are cached, reducing the bill substantially. Output tokens on the other hand are less of an issue with between 20'000 and 200'000 tokens, per power, per game.
 
-**Lesson 1**: Agentic AI is expensive. Combining a moderate context size with frequent agent calls turns out to be costly, something that caching only partially offsets.  
+**Lesson 2**: Agentic AI is expensive. Combining a moderate context size with frequent agent calls turns out to be costly, something that caching only partially offsets.
 
-### Model performance
+Further research should go into investigating how a smaller context window, or alternatively a more active memory management, impacts game performance.
+
+### Other observations
+
+This experiment was a small one. 
+
+The results are tainted by the fact that some models poor performers. Powers neighbouring a weak power will immediately benefit from it, and this could have skewed the results in my experiment. The effecrt probably explains why Italy was such a strong power in the game. Italy has a lot of neighbours, which in a normal game is a disadvantage, but if on average two of these are poor performance, it will open up the game, and the disadvantage quickly turns in to an advantage.
 
 
 
 ## Conclusion
  
-The clear winner is GPT-6.1 Terra. It has the higest score and comes with a cost that is about 1/5th of Claude Opus 5.5, the runner-up, who on the other hand was the only model that managed to secure a sole victory. It won Game 3 as France after 12 years.
+The clear winner is GPT-6.1 Terra. It has the higest score and comes with a cost that is about 1/5th of Claude Opus 5.5, the runner-up, who on the other hand was the only model that managed to secure a sole victory as it won Game 3 as France after 12 years. It is also interesting to see that only the top 4 models genuinely master the game.
 
-It is also interesting to see that only the top 4 models genuinely handle the game. A model like Claude Haiku 5.5 is a master of the defensive, and will typically take part in the initial land-grab, but then turn defensive and attempt to ride out the storm. Surprisingly weak was Claude Sonnet 5.5 - scoring worse than Haiku.

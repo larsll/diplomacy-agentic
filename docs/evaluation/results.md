@@ -132,3 +132,67 @@ catalog's prices, and runs about 1% above the `totalSpendUsd` counter.
 - Per-request latency isn't stored in the frames, so latency isn't reported.
 - Costs cover the power seats only. The Narrator's cost ($0.10–$0.21 per game) isn't included, so
   the games' `totalSpendUsd` figures above are higher than the sum of their seats.
+
+### Order complexity mix
+
+Share of each model's movement-phase orders by complexity, over its seats (see
+[ADR 0010](../adr/0010-end-of-game-scoring-and-move-classification.md); SIMPLE is the `LOW` value).
+Rows are sorted by MEDIUM + HIGH, highest first. System-default orders are excluded, and
+percentages are rounded, so MEDIUM + HIGH can differ by 1 from the sum of the rounded columns.
+
+| Model | Orders | SIMPLE | MEDIUM | HIGH | MEDIUM + HIGH |
+|---|---|---|---|---|---|
+| Claude Opus 5.5 | 724 | 48% | 17% | 34% | 52% |
+| GPT-6.1 Terra | 863 | 56% | 25% | 19% | 44% |
+| Claude Sonnet 5.5 | 393 | 66% | 24% | 10% | 34% |
+| GPT-6 Sol | 700 | 68% | 21% | 11% | 32% |
+| GLM-5.3 | 804 | 73% | 14% | 13% | 27% |
+| Kimi K2.6 | 498 | 74% | 24% | 2% | 26% |
+| Qwen3 32B (unscored) | 139 | 86% | 3% | 11% | 14% |
+| Mistral Large 4 | 363 | 87% | 12% | 1% | 13% |
+| Claude Haiku 5.5 | 438 | 90% | 10% | 0% | 10% |
+| Gemma 4 31B | 371 | 92% | 2% | 6% | 8% |
+| Gemma 4 26B | 325 | 99% | 1% | 1% | 1% |
+
+### Move success by complexity
+
+Share of each model's moves (`MOVE` and `CONVOY_MOVE`) that succeeded, by the complexity of the
+move group, with succeeded/total in brackets. System-default orders are excluded. Rows are in the
+same order as the table above. HIGH moves are rare, because most HIGH orders are supports, so
+read those cells with care.
+
+| Model | SIMPLE | MEDIUM | HIGH | All moves |
+|---|---|---|---|---|
+| Claude Opus 5.5 | 74% (91/123) | 89% (16/18) | 100% (12/12) | 78% (119/153) |
+| GPT-6.1 Terra | 68% (105/155) | 81% (25/31) | 72% (13/18) | 70% (143/204) |
+| Claude Sonnet 5.5 | 53% (32/60) | 64% (7/11) | 67% (2/3) | 55% (41/74) |
+| GPT-6 Sol | 79% (144/183) | 83% (15/18) | 100% (3/3) | 79% (162/204) |
+| GLM-5.3 | 61% (63/103) | 65% (26/40) | 42% (11/26) | 59% (100/169) |
+| Kimi K2.6 | 70% (50/71) | 52% (13/25) | 100% (1/1) | 66% (64/97) |
+| Qwen3 32B (unscored) | 19% (6/32) | 0% (0/2) | – | 18% (6/34) |
+| Mistral Large 4 | 77% (92/120) | 23% (3/13) | 50% (1/2) | 71% (96/135) |
+| Claude Haiku 5.5 | 83% (24/29) | 100% (1/1) | – | 83% (25/30) |
+| Gemma 4 31B | 45% (20/44) | 67% (2/3) | 43% (3/7) | 46% (25/54) |
+| Gemma 4 26B | 56% (22/39) | 100% (1/1) | – | 57% (23/40) |
+
+### Order intent: offensive vs defensive
+
+Share of each model's movement-phase orders by intent (see
+[ADR 0010](../adr/0010-end-of-game-scoring-and-move-classification.md)). OFFENSIVE orders move a
+unit to a new location (`MOVE`, `CONVOY_MOVE`, `CONVOY_TRANSPORT`, support of a move). DEFENSIVE
+orders keep a unit in place (`HOLD`, support of a hold). Orders with unknown intent are ignored (the
+data has none), as are system-default orders. Rows are in the same order as the tables above.
+
+| Model | Orders | OFFENSIVE | DEFENSIVE |
+|---|---|---|---|
+| Claude Opus 5.5 | 724 | 29% | 71% |
+| GPT-6.1 Terra | 863 | 29% | 71% |
+| Claude Sonnet 5.5 | 393 | 23% | 77% |
+| GPT-6 Sol | 700 | 33% | 67% |
+| GLM-5.3 | 804 | 30% | 70% |
+| Kimi K2.6 | 498 | 25% | 75% |
+| Qwen3 32B (unscored) | 139 | 28% | 72% |
+| Mistral Large 4 | 363 | 40% | 60% |
+| Claude Haiku 5.5 | 438 | 7% | 93% |
+| Gemma 4 31B | 371 | 16% | 84% |
+| Gemma 4 26B | 325 | 13% | 87% |

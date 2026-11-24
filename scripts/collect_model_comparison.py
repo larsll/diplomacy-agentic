@@ -41,6 +41,7 @@ DEFAULT_UNSCORED_MODELS = ("qwen.qwen3-32b",)
 
 MOVEMENT_TYPES = frozenset({"HOLD", "MOVE", "SUPPORT", "CONVOY_MOVE", "CONVOY_TRANSPORT"})
 MOVER_TYPES = frozenset({"MOVE", "CONVOY_MOVE"})
+COMPLEXITY_LEVELS = ("Low", "Medium", "High")
 DEGRADED_REASONS = (
     "ILLEGAL_ORDER",
     "MALFORMED_OUTPUT",
@@ -91,8 +92,11 @@ SEAT_COLUMNS = (
     "mediumOrders",
     "highOrders",
     "mediumHighShare",
+    "offensiveOrders",
+    "defensiveOrders",
     "moves",
     "movesSucceeded",
+    *(f"moves{level}{suffix}" for level in COMPLEXITY_LEVELS for suffix in ("", "Succeeded")),
     "supports",
     "supportsCut",
 )
@@ -263,9 +267,15 @@ def _order_stats(frames: Iterable[Mapping[str, Any]]) -> dict[str, Counter[str]]
                 continue
             counter["movement"] += 1
             counter[f"complexity:{record.get('complexity')}"] += 1
+            counter[f"classification:{record.get('classification')}"] += 1
             if record["type"] in MOVER_TYPES:
                 counter["moves"] += 1
-                counter["movesSucceeded"] += result.startswith("succeeded")
+                succeeded = result.startswith("succeeded")
+                counter["movesSucceeded"] += succeeded
+                level = str(record.get("complexity", "")).capitalize()
+                if level in COMPLEXITY_LEVELS:
+                    counter[f"moves{level}"] += 1
+                    counter[f"moves{level}Succeeded"] += succeeded
             if record["type"] == "SUPPORT":
                 counter["supports"] += 1
                 counter["supportsCut"] += result.startswith("support cut")
@@ -333,8 +343,15 @@ def build_seat_rows(
             "mediumOrders": medium,
             "highOrders": high,
             "mediumHighShare": round((medium + high) / movement, 4) if movement else "",
+            "offensiveOrders": seat_orders["classification:OFFENSIVE"],
+            "defensiveOrders": seat_orders["classification:DEFENSIVE"],
             "moves": seat_orders["moves"],
             "movesSucceeded": seat_orders["movesSucceeded"],
+            **{
+                f"moves{level}{suffix}": seat_orders[f"moves{level}{suffix}"]
+                for level in COMPLEXITY_LEVELS
+                for suffix in ("", "Succeeded")
+            },
             "supports": seat_orders["supports"],
             "supportsCut": seat_orders["supportsCut"],
         }

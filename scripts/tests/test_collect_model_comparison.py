@@ -73,9 +73,9 @@ def _frames() -> list[dict[str, Any]]:
         }},
         {"SK": "FRAME#00008", "type": "RESOLUTION", "phase": phase, "payload": [
             {"type": "MOVE", "power": "FRANCE", "attributedTo": "AGENT",
-             "complexity": "LOW", "result": "succeeded"},
+             "complexity": "LOW", "classification": "OFFENSIVE", "result": "succeeded"},
             {"type": "SUPPORT", "power": "FRANCE", "attributedTo": "AGENT",
-             "complexity": "HIGH", "result": "support cut"},
+             "complexity": "HIGH", "classification": "DEFENSIVE", "result": "support cut"},
             {"type": "HOLD", "power": "GERMANY", "attributedTo": "SYSTEM_DEFAULT",
              "complexity": "LOW", "result": "held"},
             {"type": "BUILD", "power": "FRANCE", "attributedTo": "AGENT", "result": "built"},
@@ -120,6 +120,9 @@ def test_seat_rows_count_usage_degraded_and_orders_per_seat() -> None:
     assert france["scored"] is True
     assert (france["movementOrders"], france["highOrders"], france["mediumHighShare"]) == (2, 1, 0.5)
     assert (france["moves"], france["movesSucceeded"], france["supportsCut"]) == (1, 1, 1)
+    assert (france["offensiveOrders"], france["defensiveOrders"]) == (1, 1)
+    assert (france["movesLow"], france["movesLowSucceeded"]) == (1, 1)
+    assert (france["movesMedium"], france["movesHigh"], france["movesHighSucceeded"]) == (0, 0, 0)
 
     assert germany["scored"] is False
     assert germany["eliminated"] is True
