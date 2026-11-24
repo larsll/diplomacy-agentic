@@ -3051,6 +3051,7 @@ def test_negotiation_safety_net_degrades_unexpected_error(monkeypatch: pytest.Mo
             "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
             "gameId": "game-123",
             "power": "FRANCE",
+            "round": 2,
             "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
             "config": {"timing": {"modelCallTimeoutSeconds": 90}},
         },
@@ -3062,6 +3063,7 @@ def test_negotiation_safety_net_degrades_unexpected_error(monkeypatch: pytest.Mo
     assert frame["type"] == "DEGRADED_EVENT"
     assert frame["payload"]["reason"] == "UNEXPECTED_ERROR"
     assert frame["payload"]["fallback"] == "SKIP"
+    assert frame["payload"]["round"] == 2
 
 
 def test_narrator_safety_net_degrades_unexpected_error(monkeypatch: pytest.MonkeyPatch) -> None:
