@@ -104,7 +104,7 @@ date turns.
 | Phase header | yes | yes | yes | yes | yes | yes | yes | no |
 | Phase instruction | yes | yes (shorter) | yes | rejection reason | yes | yes (count, locations) | yes (what resolved, what follows) | yes (welcome or recap) |
 | Message cap note | yes | yes | no | no | no | no | no | no |
-| Inbox | yes | yes | final round only | final round only | no | no | no | no |
+| New messages (inbox) | none yet | previous round only | final negotiation round only | final negotiation round only | no | no | no | no |
 | Season narration recap | yes | no | no | no | no | no | no | no |
 | Order results, all powers | if diary not recorded | no | no | no | yes | yes | yes | yes |
 | Board | if diary not recorded | no | no | yes | yes | yes | yes | yes |
