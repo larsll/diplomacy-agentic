@@ -498,11 +498,35 @@ def test_board_is_rendered_as_text_not_json() -> None:
         "Supply centers:\n"
         "  ENGLAND (2): Belgium, London\n"
         "Dislodged units (must retreat or disband):\n"
-        "  FRANCE: ARMY/Paris, retreat options: Gascony, Picardy\n"
-        "Pending adjustments (+ builds, - disbands):\n"
-        "  ENGLAND: +2\n"
-        "  FRANCE: -1"
+        "  FRANCE: ARMY/Paris, retreat options: Gascony, Picardy"
     )
+    assert "Pending adjustments" not in board
+
+
+def test_negotiation_round_one_separates_the_recap_from_the_inbox() -> None:
+    event = {"phase": "negotiate", "round": 1, "gameState": _RESOLVED_STATE, "narration": "Recap."}
+
+    for diary_recorded in (True, False):
+        text = _render_turn_context({**event, "diaryRecorded": diary_recorded})
+        assert "(none)\n\nThe announcer's recap" in text
+
+
+def test_builds_prompt_skips_results_and_board_the_diary_already_showed() -> None:
+    event = {
+        "phase": "builds",
+        "gameState": _RESOLVED_STATE,
+        "requiredCount": 1,
+        "diaryRecorded": True,
+    }
+
+    shown = _render_turn_context(event)
+    resent = _render_turn_context({**event, "diaryRecorded": False})
+    retried = _render_turn_context({**event, "retryReason": "Illegal build."})
+
+    assert "unchanged since the resolved game state in your latest diary prompt" in shown
+    assert "Burgundy" not in shown
+    assert "FRANCE: ARMY/Burgundy" in resent
+    assert "FRANCE: ARMY/Burgundy" in retried
 
 
 def test_negotiation_round_one_skips_the_board_the_diary_already_showed() -> None:
@@ -1401,6 +1425,7 @@ def test_diary_runtime_truncation_accounts_usage_and_retries(
     frames = Mock()
     monkeypatch.setattr("agents.harness_bridge.client.invoke_runtime_once", runtime_call)
     monkeypatch.setattr("agents.runtime_bridge.usage.account_invocation_costs", account)
+    monkeypatch.setattr("agents.harness_bridge.diary._send_confirmation", Mock())
     monkeypatch.setattr("agents.harness_bridge.diary.write_frames", frames)
     monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", frames)
 
@@ -2413,6 +2438,11 @@ def test_diary_turn_handler_writes_diary_entry_frame_on_success(
     )
 
     assert result == {"written": True}
+    # The diary call is closed with a success toolResult, not left to read "Tool was interrupted".
+    confirmation = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
+    tool_result = confirmation[1]["content"][0]["toolResult"]
+    assert tool_result["status"] == "success"
+    assert tool_result["content"][0]["text"] == "Diary recorded."
     frame = write_frames_mock.call_args.args[1][0]
     assert frame["type"] == "DIARY_ENTRY"
     assert frame["payload"] == {
@@ -2473,6 +2503,7 @@ def test_diary_turn_handler_retries_then_succeeds(monkeypatch: pytest.MonkeyPatc
     ]
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.diary._send_confirmation", Mock())
     monkeypatch.setattr("agents.harness_bridge.diary.write_frames", write_frames_mock)
     monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
@@ -2577,6 +2608,7 @@ def test_diary_turn_handler_rejects_degenerate_summary_then_succeeds(
     ]
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.diary._send_confirmation", Mock())
     monkeypatch.setattr("agents.harness_bridge.diary.write_frames", write_frames_mock)
     monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
 
