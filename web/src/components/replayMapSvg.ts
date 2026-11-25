@@ -206,6 +206,20 @@ export function renderReplayMapSvg(
 const UNIT_RADIUS = 13;
 const ARROW_HEAD_LENGTH = 12;
 const ARROW_HEAD_HALF_WIDTH = 5;
+const MARKER_HEAD_HALF_SIZE = 5;
+const LIGHT_OUTLINE_MIX = new Map(
+  (
+    [
+      ["ENGLAND", 0.2],
+      ["GERMANY", 0.4],
+    ] as const
+  ).flatMap(([power, ratio]) => {
+    const background = POWER_COLORS[power]?.background;
+    return background ? [[background, ratio] as const] : [];
+  }),
+);
+// Butt caps keep the dash gaps open.
+const DASHED_ORDER_LINE = { "stroke-width": 3.5, "stroke-dasharray": "6 4", "stroke-linecap": "butt" };
 
 function stripCoast(name: string): string {
   return name.replace(/ (North |South |East )?Coast$/, "");
@@ -271,15 +285,19 @@ function buildOrdersOverlay(
     if (order.type === "HOLD") {
       continue;
     } else if (order.type === "CONVOY_TRANSPORT") {
-      const to = order.source ? pointFor(order.source, "ARMY") : undefined;
-      if (!to) continue;
-      node.appendChild(line(createElement, from, to, { "stroke-width": 2, "stroke-dasharray": "2 5" }));
+      // The convoy runs from the convoyed army, through this fleet, to the army's destination.
+      const origin = order.source ? pointFor(order.source, "ARMY") : undefined;
+      const to = order.destination ? pointFor(order.destination, "ARMY") : undefined;
+      if (!origin || !to) continue;
+      node.appendChild(line(createElement, origin, from, DASHED_ORDER_LINE));
+      appendArrow(createElement, node, from, to, stroke, DASHED_ORDER_LINE, "circle");
     } else if (order.type === "SUPPORT") {
       const supportedMoves = order.destination && order.destination !== order.source;
       // A supported move points at the move's destination, a supported hold at the held unit.
       const to = pointFor((supportedMoves ? order.destination : order.source) ?? "", undefined);
       if (!to) continue;
-      appendArrow(createElement, node, from, to, stroke, { "stroke-width": 2, "stroke-dasharray": "7 4" });
+      // A square head marks defensive (hold) support.
+      appendArrow(createElement, node, from, to, stroke, DASHED_ORDER_LINE, supportedMoves ? "arrow" : "square");
     } else {
       const to = order.destination ? pointFor(order.destination, unitType) : undefined;
       if (!to) continue;
@@ -293,6 +311,9 @@ function buildOrdersOverlay(
 
 // Pieces, rings and arrows share one scheme: the team colour, outlined in a darker shade of it.
 function outlineColor(background: string): string {
+  // Dark powers get a lighter outline, since a darker one would vanish into the fill.
+  const lightMix = LIGHT_OUTLINE_MIX.get(background);
+  if (lightMix !== undefined) return mixColor(background, "#ffffff", lightMix);
   return mixColor(background, "#000000", 0.3);
 }
 
@@ -304,7 +325,7 @@ function outlineOf(node: Element, color: string): Element {
   outline.querySelectorAll("line, circle, polygon").forEach((child) => {
     const width = Number(child.getAttribute("stroke-width") ?? 1);
     child.setAttribute("stroke-width", String(width + 3));
-    if (child.tagName === "polygon") child.setAttribute("fill", color);
+    if (child.hasAttribute("fill")) child.setAttribute("fill", color);
   });
   return outline;
 }
@@ -336,6 +357,7 @@ function appendArrow(
   to: MapPoint,
   color: string,
   attributes: Record<string, string | number>,
+  head: "arrow" | "square" | "circle" = "arrow",
 ) {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
@@ -344,6 +366,31 @@ function appendArrow(
   const ux = dx / length;
   const uy = dy / length;
   const tip = { x: to.x - ux * (UNIT_RADIUS + 2), y: to.y - uy * (UNIT_RADIUS + 2) };
+  if (head !== "arrow") {
+    const half = MARKER_HEAD_HALF_SIZE;
+    const center = { x: tip.x - ux * half, y: tip.y - uy * half };
+    parent.appendChild(line(createElement, from, center, attributes));
+    if (head === "circle") {
+      parent.appendChild(
+        shape(createElement, "circle", { cx: center.x, cy: center.y, r: half, fill: color, "stroke-width": 1 }),
+      );
+      return;
+    }
+    const corners = [
+      { x: center.x + ux * half - uy * half, y: center.y + uy * half + ux * half },
+      { x: center.x + ux * half + uy * half, y: center.y + uy * half - ux * half },
+      { x: center.x - ux * half + uy * half, y: center.y - uy * half - ux * half },
+      { x: center.x - ux * half - uy * half, y: center.y - uy * half + ux * half },
+    ];
+    parent.appendChild(
+      shape(createElement, "polygon", {
+        points: corners.map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" "),
+        fill: color,
+        "stroke-width": 1,
+      }),
+    );
+    return;
+  }
   const base = { x: tip.x - ux * ARROW_HEAD_LENGTH, y: tip.y - uy * ARROW_HEAD_LENGTH };
   parent.appendChild(line(createElement, from, base, attributes));
   const points = [
