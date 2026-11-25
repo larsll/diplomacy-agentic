@@ -31,7 +31,7 @@ import ScoreStatisticsPanel, {
 } from "../components/scoreStatisticsPanel";
 import { FrameTabs } from "../components/replayParts";
 import type { TurnTabId } from "../components/replayFrameHelpers";
-import { dislodgedForTab, ordersForTab, withRetreatingUnits } from "../components/replayMapOrders";
+import { adjustmentsForTab, dislodgedForTab, ordersForTab, withRetreatingUnits } from "../components/replayMapOrders";
 import TurnNavigator from "../components/turnNavigator";
 import GameConfigModal from "../components/gameConfigModal";
 import { PowerModelProvider } from "../components/powerBadge";
@@ -632,10 +632,17 @@ function CompletedGameGrid({
     [activeDetailTab, selectedFrames],
   );
 
-  const mapBoard = useMemo(
-    () => (selectedTurn?.board ? withRetreatingUnits(selectedTurn.board) : null),
-    [selectedTurn],
+  const mapAdjustments = useMemo(
+    () => adjustmentsForTab(activeDetailTab, selectedFrames),
+    [activeDetailTab, selectedFrames],
   );
+
+  // New units are not on the starting board yet, so they are added for the map to mark.
+  const mapBoard = useMemo(() => {
+    if (!selectedTurn?.board) return null;
+    const { board, retreating } = withRetreatingUnits(selectedTurn.board);
+    return { board: { ...board, units: [...board.units, ...mapAdjustments.builtUnits] }, retreating };
+  }, [selectedTurn, mapAdjustments]);
 
   const mapDislodged = useMemo(
     () => [...dislodgedForTab(activeDetailTab, selectedFrames), ...(mapBoard?.retreating ?? [])],
@@ -699,7 +706,7 @@ function CompletedGameGrid({
       </Container>
 
       <Container header={<Header variant="h2">Map</Header>} fitHeight={true}>
-        <ReplayMap board={mapBoard?.board} orders={mapOrders} dislodged={mapDislodged} />
+        <ReplayMap board={mapBoard?.board} orders={mapOrders} dislodged={mapDislodged} adjustments={mapAdjustments} />
       </Container>
 
       <Container header={<Header variant="h2">Details</Header>} fitHeight={true}>

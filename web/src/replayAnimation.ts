@@ -6,9 +6,11 @@
 
 import type { Frame } from "./api";
 import {
+  adjustmentsForTab,
   dislodgedForTab,
   ordersForTab,
   withRetreatingUnits,
+  type AdjustmentMarks,
   type MapOrder,
   type UnitRef,
 } from "./components/replayMapOrders";
@@ -19,6 +21,7 @@ export interface AnimationFrame {
   board: BoardPayload;
   orders: MapOrder[];
   dislodged: UnitRef[];
+  adjustments?: AdjustmentMarks;
 }
 
 type Step = "start" | "orders" | "adjudicated" | "result";
@@ -81,6 +84,20 @@ export function buildAnimationFrames(frames: Frame[]): AnimationFrame[] {
     }
 
     const next = boards[index + 1];
+
+    // New units pop with a burst and disbanded units shrink to a ring, before the clean board follows.
+    if (/-ADJUSTMENTS?$/.test(phase)) {
+      const { built, builtUnits, disbanded } = adjustmentsForTab("cleanup", phaseFrames);
+      if (built.length > 0 || disbanded.length > 0) {
+        pictures.push({
+          label: animationLabel(phase, "adjudicated"),
+          board: { ...board, units: [...board.units, ...builtUnits] },
+          orders: [],
+          dislodged: [],
+          adjustments: { built, disbanded },
+        });
+      }
+    }
     if (next) {
       // Units dislodged this phase are still on the board, awaiting the retreat phase.
       const { board: resultBoard, retreating: awaitingRetreat } = withRetreatingUnits(next.board);

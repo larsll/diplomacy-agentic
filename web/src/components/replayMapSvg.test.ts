@@ -147,6 +147,36 @@ describe("renderReplayMapSvg", () => {
     expect(france[1]).toBeLessThan(germany[1]);
   });
 
+  it("draws a disbanded unit 75% transparent and a built unit with an aura", () => {
+    const board: BoardPayload = {
+      phase: "1901-WINTER-ADJUSTMENT",
+      units: [
+        { power: "FRANCE", type: "ARMY", location: "Paris" },
+        { power: "GERMANY", type: "ARMY", location: "Berlin" },
+      ],
+      supplyCenters: {},
+    };
+    const { svgMarkup } = renderReplayMapSvg(board, TEMPLATE, [], [], {
+      built: [{ power: "GERMANY", location: "Berlin" }],
+      disbanded: [{ power: "FRANCE", location: "Paris" }],
+    });
+    const unitMarkup = (power: string) =>
+      svgMarkup
+        .split("<title>")
+        .find((part) => part.startsWith(`${power} `))!
+        .split("<title>")[0];
+    const france = unitMarkup("FRANCE");
+    const germany = unitMarkup("GERMANY");
+
+    expect(svgMarkup).toContain('opacity="0.25"><title>FRANCE');
+    expect(svgMarkup).not.toContain('opacity="0.25"><title>GERMANY');
+    expect(france).not.toContain('fill="none"');
+    expect(france).toContain(">A</text>");
+    expect(germany).toContain('fill="#fde047"');
+    expect(germany).not.toContain("<line");
+    expect(germany).toContain(">A</text>");
+  });
+
   it("reports unplaced units and strips executable SVG content", () => {
     const hostileTemplate = prepareReplayMapTemplate(
       '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><a href="javascript:alert(1)">x</a><g id="A_PAR" onclick="alert(1)"><circle cx="10" cy="20" r="1"/></g><g id="PAR_SC"><path fill="#000000" d="M0 0h1v1H0z"/></g><style>@import url(https://example.com)</style></svg>',

@@ -121,7 +121,13 @@ async function main() {
 
   const pngs: Buffer[] = [];
   for (const picture of pictures) {
-    const { svgMarkup } = renderReplayMapSvg(picture.board, template, picture.orders, picture.dislodged);
+    const { svgMarkup } = renderReplayMapSvg(
+      picture.board,
+      template,
+      picture.orders,
+      picture.dislodged,
+      picture.adjustments,
+    );
     pngs.push(await composePicture(picture, svgMarkup));
   }
 
