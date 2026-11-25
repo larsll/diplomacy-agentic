@@ -216,6 +216,47 @@ export async function getShowcaseGames(): Promise<ShowcaseGame[]> {
   return ((await response.json()) as { games: ShowcaseGame[] }).games;
 }
 
+/** [succeeded, total] */
+type MoveCount = [number, number];
+
+export interface ShowcaseModelStats {
+  provider: string;
+  modelId: string;
+  displayName: string;
+  scored: boolean;
+  seats: number;
+  meanHts: number;
+  minHts: number;
+  maxHts: number;
+  costUsd: number;
+  costPerSeatUsd: number;
+  eliminated: number;
+  degradedQuality: number;
+  orders: number;
+  simpleShare: number;
+  mediumShare: number;
+  highShare: number;
+  offensiveShare: number;
+  defensiveShare: number;
+  moves: { low: MoveCount; medium: MoveCount; high: MoveCount; all: MoveCount };
+  seatResults: { game: number; power: string; finalSupplyCenters: number; hts: number; winner: boolean }[];
+}
+
+export interface ShowcaseStats {
+  models: ShowcaseModelStats[];
+  powerBaselines: Record<string, number>;
+  finalSupplyCenters: {
+    game: number;
+    powers: Record<string, { finalSupplyCenters: number; winner: boolean; model: string }>;
+  }[];
+}
+
+export async function getShowcaseStats(): Promise<ShowcaseStats> {
+  const response = await fetch(`${import.meta.env.BASE_URL}data/stats.json`);
+  if (!response.ok) throw new Error(`Could not load the model statistics (${response.status}).`);
+  return (await response.json()) as ShowcaseStats;
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (STATIC_DATA) return staticRequest<T>(path);
   if (!BASE_URL) throw new Error("VITE_API_BASE_URL must be configured.");

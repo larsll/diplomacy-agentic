@@ -7,7 +7,8 @@ import Link from "@cloudscape-design/components/link";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import { useNavigate } from "react-router-dom";
 
-import { getShowcaseGames, type ShowcaseGame } from "../api";
+import { getShowcaseGames, getShowcaseStats, type ShowcaseGame, type ShowcaseStats } from "../api";
+import ShowcaseResults from "../components/showcaseResults";
 
 const END_REASON_LABELS: Record<string, string> = {
   TURN_LIMIT: "Turn limit reached",
@@ -21,12 +22,15 @@ function capitalise(power: string): string {
 export default function Showcase() {
   const navigate = useNavigate();
   const [games, setGames] = useState<ShowcaseGame[] | null>(null);
+  const [stats, setStats] = useState<ShowcaseStats | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     getShowcaseGames()
       .then(setGames)
       .catch((reason) => setError(reason instanceof Error ? reason.message : "Unable to load the games."));
+    // The tables are optional: the games stay usable if the statistics are missing.
+    getShowcaseStats().then(setStats).catch(() => undefined);
   }, []);
 
   if (error) return <Alert type="error">{error}</Alert>;
@@ -87,6 +91,7 @@ export default function Showcase() {
           ],
         }}
       />
+      {stats && games ? <ShowcaseResults stats={stats} gameCount={games.length} /> : null}
     </SpaceBetween>
   );
 }

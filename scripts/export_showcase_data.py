@@ -4,6 +4,7 @@ Reads the raw per-game dumps written by `scripts.collect_model_comparison` and w
 files the SPA's static mode (`VITE_STATIC_DATA=1`) fetches instead of calling the API:
 
     <output>/index.json                 front-page entries, one per game
+    <output>/stats.json                 model comparison metrics, computed from seats.csv
     <output>/config.json                model catalog, as served by GET /config
     <output>/games/<id>/game.json       game detail, as served by GET /games/<id>
     <output>/games/<id>/frames.json     every frame, as served by GET /games/<id>/frames
@@ -15,9 +16,11 @@ Usage: PYTHONPATH=lib python -m scripts.export_showcase_data
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import re
 import shutil
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +59,99 @@ def _write_json(path: Path, value: object) -> None:
 
 def public_catalog(catalog: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{key: entry[key] for key in CATALOG_FIELDS if key in entry} for entry in catalog]
+
+
+def _int(row: dict[str, str], column: str) -> int:
+    return int(row[column] or 0)
+
+
+def _share(part: int, whole: int) -> float:
+    return part / whole if whole else 0.0
+
+
+def _total(rows: list[dict[str, str]], column: str) -> int:
+    return sum(_int(row, column) for row in rows)
+
+
+def model_stats(seats: list[dict[str, str]], catalog: list[dict[str, Any]]) -> dict[str, Any]:
+    """Per-model metrics as in docs/evaluation/results.md.
+
+    HTS is a seat's final supply centres minus the mean for its power over every seat (unscored
+    seats included). A model's score is the mean over its seats.
+    """
+    labels = {(entry["provider"], entry["modelId"]): entry["displayName"] for entry in catalog}
+    by_power: dict[str, list[int]] = defaultdict(list)
+    for seat in seats:
+        by_power[seat["power"]].append(_int(seat, "finalSupplyCenters"))
+    baseline = {power: sum(values) / len(values) for power, values in by_power.items()}
+
+    by_model: dict[tuple[str, str], list[dict[str, str]]] = defaultdict(list)
+    for seat in seats:
+        by_model[(seat["provider"], seat["modelId"])].append(seat)
+
+    models = []
+    for (provider, model_id), rows in by_model.items():
+        hts = [_int(row, "finalSupplyCenters") - baseline[row["power"]] for row in rows]
+        # The collector already leaves system-default orders out of movementOrders.
+        orders = _total(rows, "movementOrders")
+        medium = _total(rows, "mediumOrders")
+        high = _total(rows, "highOrders")
+        cost = sum(float(row["costUsd"]) for row in rows)
+        models.append(
+            {
+                "provider": provider,
+                "modelId": model_id,
+                "displayName": labels.get((provider, model_id), model_id),
+                "scored": all(row["scored"] == "True" for row in rows),
+                "seats": len(rows),
+                "meanHts": sum(hts) / len(hts),
+                "minHts": min(hts),
+                "maxHts": max(hts),
+                "costUsd": cost,
+                "costPerSeatUsd": cost / len(rows),
+                "eliminated": sum(row["eliminated"] == "True" for row in rows),
+                "degradedQuality": _total(rows, "degradedQuality"),
+                "orders": orders,
+                "simpleShare": _share(orders - medium - high, orders),
+                "mediumShare": _share(medium, orders),
+                "highShare": _share(high, orders),
+                "offensiveShare": _share(_total(rows, "offensiveOrders"), orders),
+                "defensiveShare": _share(_total(rows, "defensiveOrders"), orders),
+                # [succeeded, total] per move-group complexity.
+                "moves": {
+                    "low": [_total(rows, "movesLowSucceeded"), _total(rows, "movesLow")],
+                    "medium": [_total(rows, "movesMediumSucceeded"), _total(rows, "movesMedium")],
+                    "high": [_total(rows, "movesHighSucceeded"), _total(rows, "movesHigh")],
+                    "all": [_total(rows, "movesSucceeded"), _total(rows, "moves")],
+                },
+                "seatResults": [
+                    {
+                        "game": _int(row, "game"),
+                        "power": row["power"],
+                        "finalSupplyCenters": _int(row, "finalSupplyCenters"),
+                        "hts": score,
+                        "winner": row["winner"] == "True",
+                    }
+                    for row, score in zip(rows, hts, strict=True)
+                ],
+            }
+        )
+    models.sort(key=lambda model: (-model["meanHts"], model["displayName"]))
+
+    games: dict[int, dict[str, Any]] = defaultdict(dict)
+    for seat in seats:
+        games[_int(seat, "game")][seat["power"]] = {
+            "finalSupplyCenters": _int(seat, "finalSupplyCenters"),
+            "winner": seat["winner"] == "True",
+            "model": labels.get((seat["provider"], seat["modelId"]), seat["modelId"]),
+        }
+    return {
+        "models": models,
+        "powerBaselines": dict(sorted(baseline.items())),
+        "finalSupplyCenters": [
+            {"game": number, "powers": powers} for number, powers in sorted(games.items())
+        ],
+    }
 
 
 def game_detail(game_id: str, meta: dict[str, Any]) -> dict[str, Any]:
@@ -135,6 +231,12 @@ def export(raw_dir: Path, output: Path) -> list[dict[str, Any]]:
         entries.append(index_entry(number, game_id, raw["meta"], catalog))
 
     _write_json(output / "index.json", {"games": entries})
+    seats_csv = raw_dir.parent / "seats.csv"
+    if seats_csv.exists():
+        with seats_csv.open(encoding="utf-8", newline="") as seats_file:
+            _write_json(
+                output / "stats.json", model_stats(list(csv.DictReader(seats_file)), catalog)
+            )
     providers = sorted({entry["provider"] for entry in catalog})
     _write_json(
         output / "config.json",
