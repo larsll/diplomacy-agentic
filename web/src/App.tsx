@@ -7,15 +7,16 @@ import Spinner from "@cloudscape-design/components/spinner";
 import TopNavigation from "@cloudscape-design/components/top-navigation";
 import SideNavigation from "@cloudscape-design/components/side-navigation";
 import { Component, Suspense, lazy, type ReactNode, useEffect, useState } from "react";
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { BrowserRouter, HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
-import { ensureAuthenticated, getUserRole, signOut } from "./auth";
+import { STATIC_DATA, ensureAuthenticated, getUserRole, signOut } from "./auth";
 import { SplitPanelProvider } from "./SplitPanelProvider";
 import { useSplitPanel } from "./splitPanelContext";
 const NewGame = lazy(() => import("./pages/NewGame"));
 const GamesList = lazy(() => import("./pages/GamesList"));
 const Replay = lazy(() => import("./pages/Replay"));
 const Scoreboard = lazy(() => import("./pages/Scoreboard"));
+const Showcase = lazy(() => import("./pages/Showcase"));
 
 class RouteErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
   state = { hasError: false };
@@ -93,10 +94,14 @@ function Shell() {
   return (
     <>
       <TopNavigation
-        identity={{ href: "/", title: "AI Diplomacy" }}
-        utilities={[{ type: "button", text: "Sign out", onClick: signOut }]}
+        identity={{ href: "/", title: "AI Diplomacy", onFollow: (event) => {
+          event.preventDefault();
+          navigate("/");
+        } }}
+        utilities={STATIC_DATA ? [] : [{ type: "button", text: "Sign out", onClick: signOut }]}
       />
       <AppLayout
+        navigationHide={STATIC_DATA}
         navigation={
           <SideNavigation
             activeHref={window.location.pathname}
@@ -120,8 +125,8 @@ function Shell() {
           <RouteErrorBoundary key={routeKey}>
             <Suspense fallback={<Spinner size="large" />}>
               <Routes>
-                <Route path="/" element={<Home />} />
-                <Route path="/games" element={<GamesList />} />
+                <Route path="/" element={STATIC_DATA ? <Showcase /> : <Home />} />
+                <Route path="/games" element={STATIC_DATA ? <Navigate to="/" replace /> : <GamesList />} />
                 <Route path="/games/:gameId" element={<Replay />} />
                 <Route path="/games/:gameId/scoreboard" element={<Scoreboard />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
@@ -143,11 +148,13 @@ export default function App() {
 
   if (!authenticated) return <Spinner size="large" />;
 
+  // Hash routes keep static hosting (GitHub Pages) free of server-side rewrites.
+  const Router = STATIC_DATA ? HashRouter : BrowserRouter;
   return (
-    <BrowserRouter>
+    <Router>
       <SplitPanelProvider>
         <Shell />
       </SplitPanelProvider>
-    </BrowserRouter>
+    </Router>
   );
 }

@@ -1,4 +1,4 @@
-import { getIdToken, redirectToLogin } from "./auth";
+import { STATIC_DATA, getIdToken, redirectToLogin } from "./auth";
 
 /** Raised when the API reports the session as unauthorized (HTTP 401). */
 export class UnauthorizedError extends Error {
@@ -179,7 +179,45 @@ export interface CostEstimate {
 // always ends with "/").
 const BASE_URL = (import.meta.env.VITE_API_BASE_URL as string)?.replace(/\/+$/, "");
 
+// Static builds read the JSON written by scripts/export_showcase_data.py; the page URL never
+// changes (hash routing), so a relative path resolves from any route.
+async function staticRequest<T>(path: string): Promise<T> {
+  const frames = /^\/games\/([^/?]+)\/frames/.exec(path);
+  const game = /^\/games\/([^/?]+)$/.exec(path);
+  const file = frames
+    ? `games/${frames[1]}/frames.json`
+    : game
+      ? `games/${game[1]}/game.json`
+      : path === "/config"
+        ? "config.json"
+        : null;
+  if (!file) throw new Error(`${path} is not available in the static showcase.`);
+  const response = await fetch(`${import.meta.env.BASE_URL}data/${file}`);
+  if (!response.ok) throw new Error(`Could not load ${file} (${response.status}).`);
+  return (await response.json()) as T;
+}
+
+export interface ShowcaseGame {
+  number: number;
+  gameId: string;
+  status: string;
+  endReason: string;
+  winners: string[];
+  turnCount: number | null;
+  createdAt: string;
+  endedAt: string;
+  /** Model display name per power. */
+  models: Record<string, string>;
+}
+
+export async function getShowcaseGames(): Promise<ShowcaseGame[]> {
+  const response = await fetch(`${import.meta.env.BASE_URL}data/index.json`);
+  if (!response.ok) throw new Error(`Could not load the game index (${response.status}).`);
+  return ((await response.json()) as { games: ShowcaseGame[] }).games;
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  if (STATIC_DATA) return staticRequest<T>(path);
   if (!BASE_URL) throw new Error("VITE_API_BASE_URL must be configured.");
   const token = getIdToken();
   const response = await fetch(`${BASE_URL}${path}`, {
