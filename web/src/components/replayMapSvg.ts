@@ -1,5 +1,5 @@
 import { ARMY_MARKERS, FLEET_MARKERS, POWER_COLORS, SUPPLY_CENTER_MARKERS } from "../replayMapData";
-import type { MapOrder, UnitRef } from "./replayMapOrders";
+import type { AdjustmentMarks, MapOrder, UnitRef } from "./replayMapOrders";
 
 export type BoardPayload = {
   phase: string;
@@ -110,6 +110,7 @@ export function renderReplayMapSvg(
   template: PreparedReplayMapTemplate,
   orders: MapOrder[] = [],
   dislodged: UnitRef[] = [],
+  adjustments: AdjustmentMarks = { built: [], disbanded: [] },
 ): RenderedReplayMap {
   // Render in place on the shared template so the map is only ever parsed once. Supply-center
   // tints from the previous render are reset first so a power that no longer holds a center stops
@@ -145,6 +146,9 @@ export function renderReplayMapSvg(
   );
   const isDislodged = (unit: { power: string; location: string }) =>
     dislodgedUnits.has(unitKey(unit.power, unit.location));
+  const builtUnits = new Set(adjustments.built.map((unit) => unitKey(unit.power, unit.location)));
+  const disbandedUnits = new Set(adjustments.disbanded.map((unit) => unitKey(unit.power, unit.location)));
+  const isBuilt = (unit: { power: string; location: string }) => builtUnits.has(unitKey(unit.power, unit.location));
   const markerOf = (unit: { type: string; location: string }) =>
     unit.type === "ARMY" ? ARMY_MARKERS[unit.location] : FLEET_MARKERS[unit.location];
   const markerUse = new Map<string, number>();
@@ -163,6 +167,8 @@ export function renderReplayMapSvg(
   );
   const drawOrder = [...board.units].sort(compareUnits);
   drawOrder.sort((left, right) => Number(isDislodged(right)) - Number(isDislodged(left)));
+  // New units are drawn last so their burst is not covered by a neighbour.
+  drawOrder.sort((left, right) => Number(isBuilt(left)) - Number(isBuilt(right)));
   for (const unit of drawOrder) {
     const markerId = markerOf(unit);
     const point = markerId ? template.unitPositions[markerId] : undefined;
@@ -175,15 +181,22 @@ export function renderReplayMapSvg(
     const group = createElement("g");
     // Nudge a dislodged unit off the unit sharing its marker so both discs stay visible.
     const shift = stacked.has(unitKey(unit.power, unit.location)) ? -STACK_OFFSET : 0;
+    const built = isBuilt(unit);
     group.setAttribute("transform", `translate(${point.x + shift} ${point.y + shift})`);
 
     const title = createElement("title");
     title.textContent = `${unit.power} ${unit.type === "ARMY" ? "A" : "F"} at ${unit.location}`;
     group.appendChild(title);
 
+    // A dislodged unit loses its solid fill (it is striped); a disbanded one is 75% transparent.
+    const hollow = isDislodged(unit);
+    if (disbandedUnits.has(unitKey(unit.power, unit.location))) group.setAttribute("opacity", "0.25");
+
+    if (built) group.appendChild(shape(createElement, "circle", { r: 20, fill: "#fde047", "fill-opacity": 0.65 }));
+
     const circle = createElement("circle");
     circle.setAttribute("r", "13");
-    circle.setAttribute("fill", palette.background);
+    circle.setAttribute("fill", hollow ? "none" : palette.background);
     circle.setAttribute("stroke", outlineColor(palette.background));
     // A unit ordered to hold gets a thicker, dashed outline instead of a separate ring.
     const holding = holdingUnits.has(unitKey(unit.power, unit.location));
@@ -191,20 +204,19 @@ export function renderReplayMapSvg(
     if (holding) circle.setAttribute("stroke-dasharray", "5 3");
     group.appendChild(circle);
 
-    // A dislodged unit is striped with its outline colour, drawn under the letter.
+    // A dislodged unit is striped with its own colour, drawn under the letter.
     if (isDislodged(unit)) {
-      const outline = outlineColor(palette.background);
       const patternId = `REPLAY_STRIPES_${unit.power}`;
       if (!stripePatterns.has(patternId)) {
         stripePatterns.add(patternId);
-        overlay.appendChild(stripePattern(createElement, patternId, outline));
+        overlay.appendChild(stripePattern(createElement, patternId, palette.background));
       }
       group.appendChild(shape(createElement, "circle", { r: 13, fill: `url(#${patternId})` }));
     }
 
     const text = createElement("text");
     text.setAttribute("y", "1");
-    text.setAttribute("fill", palette.color);
+    text.setAttribute("fill", hollow ? outlineColor(palette.background) : palette.color);
     text.setAttribute("font-family", "system-ui, sans-serif");
     text.setAttribute("font-size", "11");
     text.setAttribute("font-weight", "700");
@@ -226,6 +238,7 @@ export function renderReplayMapSvg(
 }
 
 const UNIT_RADIUS = 13;
+
 const STACK_OFFSET = 8;
 const ARROW_HEAD_LENGTH = 12;
 const ARROW_HEAD_HALF_WIDTH = 5;
@@ -256,7 +269,7 @@ function stripePattern(createElement: (name: string) => Element, id: string, col
     height: 5,
     patternTransform: "rotate(45)",
   });
-  pattern.appendChild(shape(createElement, "rect", { width: 2.5, height: 5, fill: color, opacity: 0.7 }));
+  pattern.appendChild(shape(createElement, "rect", { width: 2.5, height: 5, fill: color }));
   return pattern;
 }
 
@@ -384,19 +397,19 @@ export function renderLegendSampleSvg(kind: LegendSampleKind): string {
     const group = shape(createElement, "g", { transform: `translate(${LEGEND_WIDTH / 2} ${LEGEND_HEIGHT / 2})` });
     const disc = shape(createElement, "circle", {
       r: UNIT_RADIUS,
-      fill: LEGEND_COLOR,
+      fill: kind === "dislodged" ? "none" : LEGEND_COLOR,
       stroke: outline,
       "stroke-width": kind === "hold" ? 3 : 1.5,
     });
     if (kind === "hold") disc.setAttribute("stroke-dasharray", "5 3");
     group.appendChild(disc);
     if (kind === "dislodged") {
-      svg.appendChild(stripePattern(createElement, "LEGEND_STRIPES", outline));
+      svg.appendChild(stripePattern(createElement, "LEGEND_STRIPES", LEGEND_COLOR));
       group.appendChild(shape(createElement, "circle", { r: UNIT_RADIUS, fill: "url(#LEGEND_STRIPES)" }));
     }
     const text = shape(createElement, "text", {
       y: 1,
-      fill: "#ffffff",
+      fill: kind === "dislodged" ? outline : "#ffffff",
       "font-family": "system-ui, sans-serif",
       "font-size": 11,
       "font-weight": 700,

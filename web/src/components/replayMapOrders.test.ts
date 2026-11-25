@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import type { Frame } from "../api";
-import { dislodgedForTab, isSuccessfulOrder, ordersForTab, withRetreatingUnits } from "./replayMapOrders";
+import {
+  adjustmentsForTab,
+  dislodgedForTab,
+  isSuccessfulOrder,
+  ordersForTab,
+  withRetreatingUnits,
+} from "./replayMapOrders";
 import type { BoardPayload } from "./replayMapSvg";
 
 function frame(type: string, payload: unknown): Frame {
@@ -136,5 +142,41 @@ describe("withRetreatingUnits", () => {
     const board = { phase: "1901-SPRING-MOVEMENT", units: [], supplyCenters: {} } as unknown as BoardPayload;
 
     expect(withRetreatingUnits(board).retreating).toEqual([]);
+  });
+});
+
+describe("adjustmentsForTab", () => {
+  const submitted = frame("ORDER_SUBMITTED", {
+    power: "GERMANY",
+    orders: [
+      { type: "BUILD", location: "Kiel Coast", unitType: "FLEET" },
+      { type: "DISBAND", location: "Serbia" },
+    ],
+  });
+  const resolution = frame("RESOLUTION", [
+    { type: "BUILD", location: "Kiel Coast", unitType: "FLEET", power: "GERMANY", result: "succeeded" },
+    { type: "BUILD", location: "Berlin", unitType: "ARMY", power: "GERMANY", result: "failed" },
+    { type: "DISBAND", location: "Serbia", power: "TURKEY", result: "disbanded" },
+    { type: "WAIVE", power: "GERMANY", result: "blocked, no unoccupied home supply center" },
+  ]);
+
+  it("collects carried-out builds and disbands on the adjudication tab and ignores waived builds", () => {
+    expect(adjustmentsForTab("cleanup", [submitted, resolution])).toEqual({
+      built: [{ power: "GERMANY", location: "Kiel Coast" }],
+      builtUnits: [{ power: "GERMANY", location: "Kiel Coast", type: "FLEET" }],
+      disbanded: [{ power: "TURKEY", location: "Serbia" }],
+    });
+  });
+
+  it("collects the requested builds and disbands on the orders tab, owned by the submitting power", () => {
+    expect(adjustmentsForTab("orders", [submitted, resolution])).toEqual({
+      built: [{ power: "GERMANY", location: "Kiel Coast" }],
+      builtUnits: [{ power: "GERMANY", location: "Kiel Coast", type: "FLEET" }],
+      disbanded: [{ power: "GERMANY", location: "Serbia" }],
+    });
+  });
+
+  it("marks nothing on other tabs", () => {
+    expect(adjustmentsForTab(null, [submitted, resolution]).builtUnits).toEqual([]);
   });
 });

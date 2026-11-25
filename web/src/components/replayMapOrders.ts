@@ -92,6 +92,40 @@ export function withRetreatingUnits(board: BoardPayload): { board: BoardPayload;
   };
 }
 
+export interface AdjustmentMarks {
+  built: UnitRef[];
+  disbanded: UnitRef[];
+}
+
+export type BuiltUnit = UnitRef & { type: string };
+
+const NO_ADJUSTMENTS: AdjustmentMarks & { builtUnits: BuiltUnit[] } = { built: [], builtUnits: [], disbanded: [] };
+
+/**
+ * Builds and disbands to mark on the map: those requested on "Orders", and those carried out on
+ * "Adjudication" (including forced civil-disorder disbands).
+ */
+export function adjustmentsForTab(
+  tab: TurnTabId | null,
+  frames: Frame[],
+): AdjustmentMarks & { builtUnits: BuiltUnit[] } {
+  if (tab !== "orders" && tab !== "cleanup") return NO_ADJUSTMENTS;
+  const requested = tab === "orders";
+  const builtUnits: BuiltUnit[] = [];
+  const disbanded: UnitRef[] = [];
+  for (const record of requested ? submittedRecords(frames) : resolvedRecords(frames)) {
+    const power = String(record.power ?? "");
+    const location = String(record.location ?? "");
+    if (record.type === "BUILD" && (requested || record.result === "succeeded")) {
+      builtUnits.push({ power, location, type: record.unitType === "FLEET" ? "FLEET" : "ARMY" });
+    } else if (record.type === "DISBAND" && (requested || record.result === "disbanded")) {
+      disbanded.push({ power, location });
+    }
+  }
+  if (builtUnits.length === 0 && disbanded.length === 0) return NO_ADJUSTMENTS;
+  return { built: builtUnits.map(({ power, location }) => ({ power, location })), builtUnits, disbanded };
+}
+
 /** Units the engine dislodged this phase; only known once adjudication has run. */
 export function dislodgedForTab(tab: TurnTabId | null, frames: Frame[]): UnitRef[] {
   if (tab !== "cleanup") return [];
@@ -100,8 +134,8 @@ export function dislodgedForTab(tab: TurnTabId | null, frames: Frame[]): UnitRef
     .map((record) => ({ power: String(record.power ?? ""), location: String(record.location ?? "") }));
 }
 
-function submittedOrders(frames: Frame[]): MapOrder[] {
-  const orders: MapOrder[] = [];
+function submittedRecords(frames: Frame[]): Record<string, unknown>[] {
+  const records: Record<string, unknown>[] = [];
   for (const frame of frames) {
     const payload = asRecord(frame.payload);
     if (!payload) continue;
@@ -110,11 +144,18 @@ function submittedOrders(frames: Frame[]): MapOrder[] {
     const power = typeof payload.power === "string" ? payload.power : "";
     if (!Array.isArray(payload.orders)) continue;
     for (const entry of payload.orders) {
-      const order = toMapOrder(entry, power);
-      if (order) orders.push(order);
+      const record = asRecord(entry);
+      if (record) records.push({ power, ...record });
     }
   }
-  return orders;
+  return records;
+}
+
+function submittedOrders(frames: Frame[]): MapOrder[] {
+  return submittedRecords(frames).flatMap((record) => {
+    const order = toMapOrder(record, "");
+    return order ? [order] : [];
+  });
 }
 
 function resolvedRecords(frames: Frame[]): Record<string, unknown>[] {

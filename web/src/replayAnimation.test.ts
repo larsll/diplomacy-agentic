@@ -80,6 +80,35 @@ describe("buildAnimationFrames", () => {
     expect(result.board.units[0].location).toBe("Burgundy");
   });
 
+  it("draws builds and disbands in a single adjustment Results picture before the clean board", () => {
+    const frames = [
+      frame(1, "BOARD_STATE", WINTER, {
+        ...board(WINTER, "Paris"),
+        units: [{ power: "FRANCE", type: "ARMY", location: "Paris" }],
+      }),
+      frame(2, "RESOLUTION", WINTER, [
+        { type: "BUILD", location: "Brest Coast", unitType: "FLEET", power: "FRANCE", result: "succeeded" },
+        { type: "DISBAND", location: "Paris", power: "FRANCE", result: "disbanded" },
+        { type: "WAIVE", power: "GERMANY", result: "blocked, no unoccupied home supply center" },
+      ]),
+      frame(3, "BOARD_STATE", "1902-SPRING-MOVEMENT", board("1902-SPRING-MOVEMENT", "Brest Coast")),
+    ];
+
+    const pictures = buildAnimationFrames(frames);
+
+    expect(pictures.map((picture) => picture.label)).toEqual([
+      "1901 | Winter | Adjustments | Start",
+      "1901 | Winter | Adjustments | Results",
+      "1901 | Winter | Adjustments | Positions",
+    ]);
+    expect(pictures[1].board.units.map((unit) => unit.location)).toEqual(["Paris", "Brest Coast"]);
+    expect(pictures[1].adjustments).toEqual({
+      built: [{ power: "FRANCE", location: "Brest Coast" }],
+      disbanded: [{ power: "FRANCE", location: "Paris" }],
+    });
+    expect(pictures[2].adjustments).toBeUndefined();
+  });
+
   it("skips steps with nothing to draw and the result of the last phase", () => {
     const winterOnly = [FRAMES[7]];
     expect(buildAnimationFrames(winterOnly).map((picture) => picture.label)).toEqual(["1901 | Winter | Adjustments | Start"]);
