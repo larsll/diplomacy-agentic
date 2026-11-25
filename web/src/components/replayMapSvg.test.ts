@@ -129,6 +129,24 @@ describe("renderReplayMapSvg", () => {
     expect(renderReplayMapSvg(OPENING_BOARD, TEMPLATE).svgMarkup).not.toContain("REPLAY_ORDERS");
   });
 
+  it("draws a dislodged unit under, and offset from, the unit that took its place", () => {
+    const board: BoardPayload = {
+      phase: "1901-FALL-RETREAT",
+      units: [
+        { power: "FRANCE", type: "ARMY", location: "Paris" },
+        { power: "GERMANY", type: "ARMY", location: "Paris" },
+      ],
+      supplyCenters: {},
+    };
+    const { svgMarkup } = renderReplayMapSvg(board, TEMPLATE, [], [{ power: "FRANCE", location: "Paris" }]);
+    const translates = [...svgMarkup.matchAll(/<g transform="translate\(([\d.-]+) ([\d.-]+)\)"><title>(\w+) /g)];
+
+    expect(translates.map((match) => match[3])).toEqual(["FRANCE", "GERMANY"]);
+    const [france, germany] = translates.map((match) => [Number(match[1]), Number(match[2])]);
+    expect(france[0]).toBeLessThan(germany[0]);
+    expect(france[1]).toBeLessThan(germany[1]);
+  });
+
   it("reports unplaced units and strips executable SVG content", () => {
     const hostileTemplate = prepareReplayMapTemplate(
       '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><a href="javascript:alert(1)">x</a><g id="A_PAR" onclick="alert(1)"><circle cx="10" cy="20" r="1"/></g><g id="PAR_SC"><path fill="#000000" d="M0 0h1v1H0z"/></g><style>@import url(https://example.com)</style></svg>',

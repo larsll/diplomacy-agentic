@@ -56,13 +56,13 @@ describe("parsePhase", () => {
 
   it("maps MOVEMENT/RETREAT/ADJUSTMENT to readable step labels", () => {
     expect(parsePhase("1901-SPRING-MOVEMENT")?.label).toBe(
-      "1901 Spring — Orders",
+      "1901 Spring — Movement",
     );
     expect(parsePhase("1901-SPRING-RETREAT")?.label).toBe(
-      "1901 Spring — Retreats",
+      "1901 Spring — Retreat",
     );
     expect(parsePhase("1901-WINTER-ADJUSTMENT")?.label).toBe(
-      "1901 Winter — Adjustments",
+      "1901 Winter — Adjustment",
     );
   });
 
@@ -275,7 +275,7 @@ describe("latestPhaseInfo", () => {
       frame({ sequence: "1", phase: "1901-SPRING-MOVEMENT", type: "NARRATION" }),
       frame({ sequence: "2", phase: "1901-SPRING-MOVEMENT", type: "BOARD_STATE" }),
     ];
-    expect(latestPhaseInfo(frames)?.label).toBe("1901 Spring — Orders");
+    expect(latestPhaseInfo(frames)?.label).toBe("1901 Spring — Movement");
   });
 
   it("returns null when there are no frames", () => {
@@ -501,7 +501,7 @@ describe("groupByPhase", () => {
     expect(groups[0].degraded).toBe(2);
     expect(groups[0].hasNarration).toBe(true);
     expect(groups[0].board).toEqual(BOARD);
-    expect(groups[0].label).toBe("1901 Spring — Orders");
+    expect(groups[0].label).toBe("1901 Spring — Movement");
     expect(groups[1].frameCount).toBe(1);
   });
 

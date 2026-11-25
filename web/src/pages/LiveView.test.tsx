@@ -263,7 +263,7 @@ describe("live replay", () => {
     expect(tabs.findTabLinkById("narrator")?.getElement().textContent).toBe("Narrator");
     expect(container.textContent?.match(/Fall briefing/g)).toHaveLength(1);
     expect(container.textContent).not.toContain("Spring briefing");
-    await click("1901 Spring — Orders");
+    await click("1901 Spring — Movement");
     expect(container.textContent?.match(/Spring briefing/g)).toHaveLength(1);
     expect(container.textContent).not.toContain("Fall briefing");
   });
@@ -303,7 +303,7 @@ describe("live replay", () => {
       selectedPhase: FALL, board: fallBoard, phaseFrames: fall, cumulativeFrames: [...spring, ...fall],
     });
 
-    await click("1901 Spring — Orders");
+    await click("1901 Spring — Movement");
     expect(scoreProps()).toMatchObject({
       selectedPhase: SPRING, board: BOARD, phaseFrames: spring, cumulativeFrames: spring,
     });
@@ -336,7 +336,7 @@ describe("live replay", () => {
       frame(2, FALL, "BOARD_STATE", { ...BOARD, phase: FALL }),
     ]);
     expect(scoreProps().selectedPhase).toBe(FALL);
-    await click("1901 Spring — Orders");
+    await click("1901 Spring — Movement");
     expect(panelContent).toBeNull();
     await click("Follow live");
     expect(scoreProps().selectedPhase).toBe(FALL);

@@ -192,7 +192,7 @@ destroy:						## Destroy all stacks for `namespace` (default: dev)
 
 ##@ Local development
 
-.PHONY: local.api local.web local.web-local-api
+.PHONY: local.api local.web local.web-local-api export.animation
 local.api: venv						## Run the API Lambda handlers locally (needs Data/Orchestration deployed to `namespace`)
 	$(VENV_PYTHON) -m scripts.local_api_server --stage $(namespace)
 
@@ -201,6 +201,11 @@ local.web:						## Run the web SPA locally against the deployed API Gateway
 
 local.web-local-api:					## Run the web SPA locally against `local.api` instead of API Gateway
 	cd web && npm run dev:local
+
+export.animation: venv					## Export a game's map as an animated WebP — usage: make export.animation gameId=<id> [output=game-animation.webp]
+	@test -n "$(gameId)" || { echo "gameId is required: make export.animation gameId=<id>"; exit 1; }
+	$(VENV_PYTHON) -m scripts.export_game_frames --stage $(namespace) --game-id $(gameId) --output $(CURDIR)/frames-$(gameId).json
+	cd web && npm run export:animation -- --frames $(CURDIR)/frames-$(gameId).json --output $(CURDIR)/$(or $(output),game-animation.webp)
 
 ##@ Cleanup
 

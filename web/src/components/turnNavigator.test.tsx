@@ -27,8 +27,8 @@ describe("turn grouping", () => {
   });
 
   it("drops the year from the label and falls back to the raw phase", () => {
-    expect(turnLabel("1901-FALL-MOVEMENT")).toBe("Fall — Orders");
-    expect(turnLabel("1901-WINTER-ADJUSTMENT")).toBe("Winter — Adjustments");
+    expect(turnLabel("1901-FALL-MOVEMENT")).toBe("Fall — Movement");
+    expect(turnLabel("1901-WINTER-ADJUSTMENT")).toBe("Winter — Adjustment");
     expect(turnLabel("SETUP")).toBe("SETUP");
   });
 });
@@ -38,8 +38,8 @@ describe("TurnNavigator", () => {
 
   it("opens only the selected turn's year and summarizes notable events on collapsed years", () => {
     render(<TurnNavigator turns={TURNS} selectedPhase="1902-FALL-RETREAT" onSelectPhase={vi.fn()} />);
-    expect(screen.getByText("Fall — Retreats")).toBeInTheDocument();
-    expect(screen.queryByText("Winter — Adjustments")).not.toBeInTheDocument();
+    expect(screen.getByText("Fall — Retreat")).toBeInTheDocument();
+    expect(screen.queryByText("Winter — Adjustment")).not.toBeInTheDocument();
     expect(screen.getByRole("img", { name: "2 degraded" })).toBeInTheDocument();
   });
 
@@ -48,7 +48,7 @@ describe("TurnNavigator", () => {
     const onSelectPhase = vi.fn();
     render(<TurnNavigator turns={TURNS} selectedPhase="1902-SPRING-MOVEMENT" onSelectPhase={onSelectPhase} />);
 
-    await user.click(screen.getByText("Fall — Retreats"));
+    await user.click(screen.getByText("Fall — Retreat"));
     expect(onSelectPhase).toHaveBeenLastCalledWith("1902-FALL-RETREAT");
     await user.click(screen.getByRole("button", { name: "Previous turn" }));
     expect(onSelectPhase).toHaveBeenLastCalledWith("1901-WINTER-ADJUSTMENT");
@@ -59,16 +59,16 @@ describe("TurnNavigator", () => {
   it("shows the degraded summary beside a collapsed year and can expand and collapse all years", async () => {
     const user = userEvent.setup();
     render(<TurnNavigator turns={TURNS} selectedPhase="1902-SPRING-MOVEMENT" onSelectPhase={vi.fn()} />);
-    expect(screen.queryByText("Winter — Adjustments")).not.toBeInTheDocument();
+    expect(screen.queryByText("Winter — Adjustment")).not.toBeInTheDocument();
     expect(screen.getAllByRole("img", { name: "2 degraded" })).toHaveLength(1);
 
     await user.click(screen.getByRole("button", { name: "Expand all years" }));
-    expect(screen.getByText("Winter — Adjustments")).toBeInTheDocument();
+    expect(screen.getByText("Winter — Adjustment")).toBeInTheDocument();
     // The count now sits on the 1901 fall turn instead of on the year.
     expect(screen.getAllByRole("img", { name: "2 degraded" })).toHaveLength(1);
 
     await user.click(screen.getByRole("button", { name: "Collapse all years" }));
-    expect(screen.queryByText("Winter — Adjustments")).not.toBeInTheDocument();
+    expect(screen.queryByText("Winter — Adjustment")).not.toBeInTheDocument();
     expect(screen.getAllByRole("img", { name: "2 degraded" })).toHaveLength(1);
   });
 
@@ -76,11 +76,11 @@ describe("TurnNavigator", () => {
     const user = userEvent.setup();
     const onSelectPhase = vi.fn();
     render(<TurnNavigator turns={TURNS} selectedPhase="1902-SPRING-MOVEMENT" onSelectPhase={onSelectPhase} />);
-    expect(screen.queryByText("Winter — Adjustments")).not.toBeInTheDocument();
+    expect(screen.queryByText("Winter — Adjustment")).not.toBeInTheDocument();
 
     await user.click(screen.getByText("1901"));
     expect(onSelectPhase).toHaveBeenCalledWith("1901-SPRING-MOVEMENT");
-    expect(screen.getByText("Winter — Adjustments")).toBeInTheDocument();
+    expect(screen.getByText("Winter — Adjustment")).toBeInTheDocument();
   });
 
   it("disables stepping past the first and last turn", () => {

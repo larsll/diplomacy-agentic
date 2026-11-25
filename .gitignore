@@ -35,3 +35,7 @@ build.config
 web/.env
 web/.env.local
 web/.env.*.local
+
+# Output of `make export.animation`
+frames-*.json
+game-animation.webp
