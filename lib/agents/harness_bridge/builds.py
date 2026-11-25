@@ -8,6 +8,7 @@ from typing import Any
 from agents.adapter_types import AgentMalformedOutputError, AgentTimeoutError
 from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
+from orchestration.negotiation_context import diary_recorded
 
 from ._common import _log_event
 from .client import _invoke_once
@@ -192,6 +193,7 @@ def _confirm_build_forfeiture(
         timeout_s=event["config"]["timing"]["modelCallTimeoutSeconds"],
         tool_calls=tool_calls,
         submit_orders_tool_id=submit_orders_call["id"],
+        error_detail=error_detail,
         warnings=order_warnings,
         model_invocations=model_invocations,
     )
@@ -254,8 +256,18 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
         return _write_builds_blocked(game_id, power, phase, required_count)
     retry_limit = event["config"]["timing"]["orderRetryLimit"]
     timeout_s = event["config"]["timing"]["modelCallTimeoutSeconds"]
+    already_shown = diary_recorded(game_id, power, phase)
     messages: list[dict[str, Any]] = [
-        {"role": "user", "content": [{"text": _render_turn_context({**event, "phase": "builds"})}]}
+        {
+            "role": "user",
+            "content": [
+                {
+                    "text": _render_turn_context(
+                        {**event, "phase": "builds", "diaryRecorded": already_shown}
+                    )
+                }
+            ],
+        }
     ]
     model_invocations: list[RuntimeModelInvocation] = ModelInvocationLog()
 
@@ -425,6 +437,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 timeout_s=timeout_s,
                 tool_calls=tool_calls,
                 submit_orders_tool_id=submit_orders_call["id"],
+                error_detail=error_detail,
                 warnings=order_warnings,
                 model_invocations=model_invocations,
             )

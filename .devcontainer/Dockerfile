@@ -9,6 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3.14 \
     python3.14-venv \
     python3.14-dev \
+    bash-completion \
     unzip \
     curl \
     jq \

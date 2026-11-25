@@ -277,6 +277,17 @@ describe("live replay", () => {
     expect(container.textContent).not.toContain("no briefing is available");
   });
 
+  it("shows a negotiation failure that has no round next to round-tagged messages", async () => {
+    await renderView([
+      frame(1, SPRING, "MESSAGE", { from: "FRANCE", to: "ITALY", body: "Hello", round: 1 }),
+      frame(2, SPRING, "DEGRADED_EVENT", {
+        stage: "NEGOTIATION", power: "ENGLAND", reason: "MALFORMED_OUTPUT", fallback: "SKIP",
+      }),
+    ]);
+    expect(container.textContent).toContain("Round 1");
+    expect(container.textContent?.match(/degraded \(MALFORMED_OUTPUT\)/g)).toHaveLength(1);
+  });
+
   it("bounds historical score and statistics to the expanded phase and follows live again", async () => {
     const spring = [
       frame(1, SPRING, "BOARD_STATE", BOARD),

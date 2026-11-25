@@ -646,6 +646,26 @@ describe.each(["dev", "prod"] as const)("%s game initialization workflow", (name
     expect(ordersTurnActions).toEqual(
       expect.arrayContaining(["dynamodb:Query", "dynamodb:BatchWriteItem"]),
     );
+    // BuildsTurn checks whether the diary was already shown, which queries the frames table.
+    const buildsTurnPolicy = Object.values(
+      orchestrationTemplate.findResources("AWS::IAM::Policy") as Record<
+        string,
+        {
+          Properties: {
+            Roles?: { Ref?: string }[];
+            PolicyDocument: { Statement: { Action: string | string[] }[] };
+          };
+        }
+      >,
+    ).find((policy) =>
+      policy.Properties.Roles?.some((role) => role.Ref?.startsWith("BuildsTurnServiceRole")),
+    );
+    const buildsTurnActions = (buildsTurnPolicy?.Properties.PolicyDocument.Statement ?? []).flatMap(
+      (statement) => statement.Action,
+    );
+    expect(buildsTurnActions).toEqual(
+      expect.arrayContaining(["dynamodb:Query", "dynamodb:BatchWriteItem"]),
+    );
     orchestrationTemplate.hasResourceProperties("AWS::StepFunctions::StateMachine", {
       LoggingConfiguration: {
         Level: "ALL",

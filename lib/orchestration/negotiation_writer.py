@@ -160,6 +160,7 @@ def _validate_send_messages(power: str, message_input: Any, remaining_budget: in
             "If you have nothing to say this round, call end_negotiation instead."
         )
     messages = message_input["messages"]
+    messages[:] = [message for message in messages if not _is_placeholder_message(message)]
     if not messages:
         return (
             "send_messages 'messages' array must not be empty. If you have nothing to say "
@@ -178,8 +179,10 @@ def _validate_send_messages(power: str, message_input: Any, remaining_budget: in
         recipient = _RECIPIENT_ALIASES.get(str(recipient_value), recipient_value)
         body = message_map.get("body")
         if recipient not in POWERS | {"PUBLIC"} or recipient == power:
-            return f"messages[{index}] has an invalid recipient: {recipient_value!r}." + (
-                _message_shape_hint(index, message_map)
+            return (
+                f"messages[{index}] has an invalid recipient: {recipient_value!r}. 'to' must be "
+                f"one of: {', '.join(sorted(POWERS - {power}))}, PUBLIC."
+                + _message_shape_hint(index, message_map)
             )
         if not isinstance(body, str) or not body.strip():
             return f"messages[{index}] must have a non-empty 'body'." + (
@@ -189,6 +192,18 @@ def _validate_send_messages(power: str, message_input: Any, remaining_budget: in
         message_map["to"] = recipient
         messages[index] = message_map
     return None
+
+
+def _is_placeholder_message(message: Any) -> bool:
+    """True for a junk entry with no recipient and no body, e.g. {"to": "", "body": ""}.
+
+    Observed in game 040994d5: England's model prefixed real messages with such an entry.
+    """
+    if not isinstance(message, Mapping) or "to" not in message or set(message) - {"to", "body"}:
+        return False
+    recipient = str(message.get("to") or "").strip(" :")
+    body = message.get("body")
+    return not recipient and (body is None or (isinstance(body, str) and not body.strip()))
 
 
 def _message_shape_hint(index: int, message: Mapping[str, Any]) -> str:

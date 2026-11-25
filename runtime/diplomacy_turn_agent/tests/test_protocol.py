@@ -596,6 +596,52 @@ def test_truncation_returns_usage_but_never_partial_tool_calls(
     assert response["modelInvocations"][0]["inputTokens"] == 21430
 
 
+def test_tool_call_is_returned_when_the_history_shrank_during_the_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class ShrinkingAgent:
+        messages: list[dict[str, object]] = [
+            {"role": "user", "content": [{"text": str(index)}]} for index in range(4)
+        ]
+
+        async def stream_async(
+            self, prompt: object, **_: object
+        ) -> AsyncIterator[dict[str, object]]:
+            self.messages[:] = [
+                {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "toolUse": {
+                                "toolUseId": "tool-1",
+                                "name": "diary_entry",
+                                "input": {"summary": "s", "plan": "p"},
+                            }
+                        }
+                    ],
+                }
+            ]
+            yield {"event": {"metadata": {"usage": {"inputTokens": 1, "outputTokens": 1}}}}
+
+    monkeypatch.setattr(main, "get_or_create_agent", lambda *_: ShrinkingAgent())
+    request = parse_request(
+        {
+            "schemaVersion": SCHEMA_VERSION,
+            "logicalTurnId": "diary",
+            "role": "ITALY",
+            "stage": "TURN",
+            "actorId": "actor",
+            "prompt": "Record diary.",
+        }
+    )
+
+    response = json.loads(asyncio.run(main._run_turn(request, "session")))
+
+    assert response["toolCalls"] == [
+        {"id": "tool-1", "name": "diary_entry", "input": {"summary": "s", "plan": "p"}}
+    ]
+
+
 def test_real_strands_stream_preserves_truncated_usage_and_can_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

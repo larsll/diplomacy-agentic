@@ -185,6 +185,56 @@ def test_empty_send_messages_input_error_points_to_end_negotiation() -> None:
     assert "call end_negotiation instead" in tool_result.text
 
 
+def test_empty_placeholder_message_entries_are_dropped() -> None:
+    # Game 040994d5: England's model prefixed real messages with {"to": "", "body": ""}.
+    result = evaluate_negotiation_turn(
+        "ENGLAND",
+        "1903-FALL-MOVEMENT",
+        1,
+        "2026-11-25T07:38:21Z",
+        [
+            {
+                "id": "tool-1",
+                "name": "send_messages",
+                "input": {
+                    "messages": [
+                        {"to": "", "body": ""},
+                        {"to": ":", "body": ""},
+                        {"to": "FRANCE", "body": "Still interested?"},
+                    ]
+                },
+            }
+        ],
+        8,
+    )
+
+    assert result.all_valid
+    assert [frame["payload"]["to"] for frame in result.frames] == ["FRANCE"]
+
+
+def test_placeholder_only_or_bodied_blank_recipient_is_still_rejected() -> None:
+    only_placeholder = evaluate_negotiation_turn(
+        "ENGLAND",
+        "1903-FALL-MOVEMENT",
+        1,
+        "2026-11-25T07:38:21Z",
+        [{"id": "t", "name": "send_messages", "input": {"messages": [{"to": "", "body": ""}]}}],
+        8,
+    )
+    with_body = evaluate_negotiation_turn(
+        "ENGLAND",
+        "1903-FALL-MOVEMENT",
+        1,
+        "2026-11-25T07:38:21Z",
+        [{"id": "t", "name": "send_messages", "input": {"messages": [{"to": "", "body": "Hi"}]}}],
+        8,
+    )
+
+    assert not only_placeholder.all_valid
+    assert not with_body.all_valid
+    assert "invalid recipient" in with_body.tool_results[0].text
+
+
 def test_build_pass_frame_records_the_ignored_tools() -> None:
     frame = build_pass_frame(
         "FRANCE",
@@ -239,7 +289,9 @@ def test_negotiation_writer_rejects_invalid_recipient(monkeypatch: Any) -> None:
     monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
     monkeypatch.setenv("GAMES_TABLE_NAME", "games")
 
-    with pytest.raises(ValueError, match="invalid recipient"):
+    with pytest.raises(
+        ValueError, match=r"invalid recipient.*Valid recipients|invalid recipient.*one of: .*PUBLIC"
+    ):
         lambda_handler(
             {
                 "gameId": "game-123",

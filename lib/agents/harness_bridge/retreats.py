@@ -168,6 +168,7 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
                 timeout_s=timeout_s,
                 tool_calls=tool_calls,
                 submit_orders_tool_id=submit_orders_call["id"],
+                error_detail=error_detail,
                 model_invocations=model_invocations,
             )
             if salvaged is not None:

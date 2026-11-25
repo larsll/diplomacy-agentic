@@ -6,6 +6,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 # Keys rendered by _render_game_state or deliberately omitted (phase is in the prompt header).
+# adjustmentCounts is the last applied Winter adjustment (not pending); only the diary reads it.
 _HANDLED_STATE_KEYS = {
     "map",
     "phase",
@@ -23,7 +24,7 @@ def _render_game_state(state: Mapping[str, Any]) -> str:
     lines: list[str] = []
     units: dict[str, list[str]] = {}
     for unit in state.get("units") or []:
-        units.setdefault(unit["power"], []).append(f"{unit['type']}/{unit['location']}")
+        units.setdefault(unit["power"], []).append(f"{unit['type']} at {unit['location']}")
     if units:
         lines.append("Units:")
         lines += [f"  {power}: {', '.join(items)}" for power, items in sorted(units.items())]
@@ -41,12 +42,9 @@ def _render_game_state(state: Mapping[str, Any]) -> str:
         for unit in dislodged:
             options = ", ".join(unit.get("retreatOptions") or []) or "none"
             lines.append(
-                f"  {unit['power']}: {unit['type']}/{unit['location']}, retreat options: {options}"
+                f"  {unit['power']}: {unit['type']} at {unit['location']}, "
+                f"retreat options: {options}"
             )
-    counts = state.get("adjustmentCounts") or {}
-    if counts:
-        lines.append("Pending adjustments (+ builds, - disbands):")
-        lines += [f"  {power}: {count:+d}" for power, count in sorted(counts.items())]
     # Keys the engine adds later are passed through rather than silently dropped.
     for key in sorted(set(state) - _HANDLED_STATE_KEYS):
         lines.append(f"{key}: {json.dumps(state[key], sort_keys=True, separators=(',', ':'))}")
@@ -57,6 +55,12 @@ def _phase_header(state: Mapping[str, Any], label: str) -> str:
     """Open a prompt with its game phase so the year window can date it without parsing state."""
     phase = state.get("phase")
     return f"{phase} {label}. " if phase else ""
+
+
+_UNCHANGED_SINCE_DIARY = (
+    "\n\nThe board and the previous phase's results are unchanged "
+    "since the resolved game state in your latest diary prompt."
+)
 
 
 def _render_turn_context(event: Mapping[str, Any]) -> str:
@@ -89,8 +93,8 @@ def _render_turn_context(event: Mapping[str, Any]) -> str:
     # sportscaster recap a viewer just read. Resending it every round would only burn tokens.
     narration = event.get("narration")
     narration_block = (
-        f"The announcer's recap of the season that just ended (public - shared with every "
-        f"power):\n{narration}\n\n"
+        f"\n\nThe announcer's recap of the season that just ended (public - shared with every "
+        f"power):\n{narration}"
         if narration
         else ""
     )
@@ -101,10 +105,7 @@ def _render_turn_context(event: Mapping[str, Any]) -> str:
     if round_number > 1:
         board_state = ""
     elif event.get("diaryRecorded"):
-        board_state = (
-            narration_block + "\n\nThe board and the previous phase's results are unchanged "
-            "since the resolved game state in your latest diary prompt."
-        )
+        board_state = narration_block + _UNCHANGED_SINCE_DIARY
     else:
         board_state = (
             narration_block
@@ -223,7 +224,7 @@ def _follows_winter_adjustment(state: Mapping[str, Any]) -> bool:
 
 
 def _describe_order_outcome(outcome: Mapping[str, Any]) -> str:
-    """One order as `POWER: UNIT/Location TYPE ... (result)`, naming the supported/convoyed unit."""
+    """One order as `POWER: UNIT at Location TYPE ... (result)`, naming the supported unit."""
     power = outcome.get("power")
     order_type = outcome.get("type")
     result = outcome.get("result")
@@ -231,7 +232,7 @@ def _describe_order_outcome(outcome: Mapping[str, Any]) -> str:
         return f"  {power}: {outcome.get('count')} unused build(s) ({result})"
     unit = outcome.get("location")
     if outcome.get("unitType"):
-        unit = f"{outcome['unitType']}/{unit}"
+        unit = f"{outcome['unitType']} at {unit}"
     source = outcome.get("source")
     destination = outcome.get("destination")
     if order_type == "SUPPORT" and source:
@@ -243,7 +244,11 @@ def _describe_order_outcome(outcome: Mapping[str, Any]) -> str:
         order = f"{order_type} -> {destination}"
     else:
         order = str(order_type)
-    default_note = "; no order submitted" if outcome.get("attributedTo") == "SYSTEM_DEFAULT" else ""
+    default_note = (
+        "; default applied, no valid order was received"
+        if outcome.get("attributedTo") == "SYSTEM_DEFAULT"
+        else ""
+    )
     return f"  {power}: {unit} {order} ({result}{default_note})"
 
 
@@ -302,6 +307,9 @@ def _render_builds_context(event: Mapping[str, Any]) -> str:
             f"Your previous submission was rejected: {retry_reason} Call submit_orders again "
             "with a corrected, fully legal set of build/disband orders."
         )
+    # The Winter diary already showed these results and this board; resend them only on a retry.
+    if event.get("diaryRecorded") and not retry_reason:
+        return f"{header}{notice}{_UNCHANGED_SINCE_DIARY}"
     outcomes = _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
     return (
         f"{header}{notice}{outcomes}\n\nCurrent authoritative game state:\n"
@@ -393,7 +401,8 @@ def _describe_adjustment_result(event: Mapping[str, Any]) -> str:
             "next Winter."
         )
     else:
-        reason = f" You chose not to use {waive.get('count')} build(s)."
+        # A rejected sheet looks the same as a chosen forfeit here, so do not claim it was chosen.
+        reason = f" {waive.get('count')} build(s) went unused."
     return (
         note
         + reason
@@ -415,7 +424,7 @@ def _previous_season_label(phase: str) -> str:
     year = int(match.group(1))
     current = match.group(2)
     if current == "SPRING":
-        return f"Winter {year - 1}"
+        return f"Fall {year - 1} (and the Winter {year - 1} adjustment that followed it)"
     if current == "FALL":
         return f"Spring {year}"
     return f"Fall {year}"
@@ -433,11 +442,19 @@ def _render_narrate_context(event: Mapping[str, Any]) -> str:
         )
     else:
         recap_season = _previous_season_label(phase)
+        # Only Fall movement changes centers; the model otherwise credits them to Winter.
+        year_end_note = (
+            "The results below list the Fall orders first, then the Winter builds and disbands: "
+            "credit captures to Fall, and state builds exactly as listed.\n\n"
+            if re.match(r"^\d+-SPRING", phase)
+            else ""
+        )
         intro = (
             f"The season that just ended is {recap_season}. A new season is about to begin. "
             "Call narrate with a sportscaster-style recap of the season that just ended "
             "(an overview, one entry per country, forward-looking opportunities, and an "
             "updated running summary), written for a general audience watching the game unfold.\n\n"
+            + year_end_note
         )
     outcomes = _describe_state_outcomes(event["gameState"])
     return (
