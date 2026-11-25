@@ -31,6 +31,7 @@ def _safety_net(
     degrade: Callable[..., dict[str, Any]],
     *,
     requires_power: bool = True,
+    degrade_extras: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> Callable[[dict[str, Any], Any], dict[str, Any]]:
     """Wrap a turn handler so an uncaught exception degrades the turn instead of 500-ing.
 
@@ -82,7 +83,8 @@ def _safety_net(
                 level, message = logging.ERROR, "Unexpected error degrading turn to fallback"
             _log_event(level, message, gameId=game_id, power=power, phase=phase, error=repr(error))
             if requires_power:
-                return degrade(game_id, power, phase, reason, detail)
+                extras = degrade_extras(event) if degrade_extras else {}
+                return degrade(game_id, power, phase, reason, detail, **extras)
             previous_summary = event.get("previousSummary") or ""
             return degrade(game_id, phase, reason, previous_summary, detail)
 
@@ -142,6 +144,7 @@ def _write_negotiation_degraded(
     reason: str,
     detail: str = "",
     model_invocations: list[RuntimeModelInvocation] | None = None,
+    round_number: int | None = None,
 ) -> dict[str, Any]:
     _log_event(
         logging.WARNING,
@@ -165,6 +168,7 @@ def _write_negotiation_degraded(
                     "fallback": "SKIP",
                     "stage": "NEGOTIATION",
                     "detail": detail,
+                    **({"round": round_number} if round_number is not None else {}),
                     **({"tokenUsage": usage} if (usage := _token_usage(model_invocations)) else {}),
                 },
             }

@@ -429,6 +429,7 @@ export class OrchestrationStack extends StageStack {
               fallback: "SKIP",
               stage: "NEGOTIATION",
               "detail.$": "$.error.Cause",
+              "round.$": "$.round",
             },
           },
           infraFailure: infraFailureTelemetry(),

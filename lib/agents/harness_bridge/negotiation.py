@@ -70,7 +70,12 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
             )
         except AgentTimeoutError:
             return _write_negotiation_degraded(
-                game_id, power, phase, "TIMEOUT", model_invocations=model_invocations
+                game_id,
+                power,
+                phase,
+                "TIMEOUT",
+                model_invocations=model_invocations,
+                round_number=round_number,
             )
         except AgentMalformedOutputError as error:
             if attempt == _MAX_TOOL_CORRECTION_ATTEMPTS:
@@ -81,6 +86,7 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
                     "MALFORMED_OUTPUT",
                     str(error),
                     model_invocations=model_invocations,
+                    round_number=round_number,
                 )
             messages = _continue_messages(
                 messages, _no_tool_use_correction_message(str(error)), stateless=stateless
@@ -127,6 +133,7 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
                 "MALFORMED_OUTPUT",
                 detail,
                 model_invocations=model_invocations,
+                round_number=round_number,
             )
         # The Harness/strands session doesn't reliably persist the assistant's toolUse turn
         # before this immediately-following invoke, so it must be replayed alongside the

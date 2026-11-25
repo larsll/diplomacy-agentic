@@ -73,7 +73,11 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
 # Public Lambda entry points (referenced by name in cdk/lib/orchestration-stack.ts). Each is the
 # underscore-prefixed core above wrapped in the safety net, so an unexpected error degrades the
 # turn instead of 500-ing and being mislabelled TIMEOUT by the Step Functions States.ALL catch.
-negotiation_turn_handler = _safety_net(_negotiation_turn_handler, _write_negotiation_degraded)
+negotiation_turn_handler = _safety_net(
+    _negotiation_turn_handler,
+    _write_negotiation_degraded,
+    degrade_extras=lambda event: {"round_number": event.get("round", 1)},
+)
 orders_turn_handler = _safety_net(_orders_turn_handler, _write_orders_degraded)
 retreats_turn_handler = _safety_net(_retreats_turn_handler, _write_retreats_degraded)
 builds_turn_handler = _safety_net(_builds_turn_handler, _write_builds_degraded)
