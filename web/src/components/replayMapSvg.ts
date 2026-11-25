@@ -243,7 +243,7 @@ function unitKey(power: string, location: string): string {
 
 function buildOrdersOverlay(
   board: BoardPayload,
-  template: PreparedReplayMapTemplate,
+  template: Pick<PreparedReplayMapTemplate, "unitPositions">,
   orders: MapOrder[],
   createElement: (name: string) => Element,
 ): Element {
@@ -307,6 +307,82 @@ function buildOrdersOverlay(
     group.appendChild(node);
   }
   return group;
+}
+
+export type LegendSampleKind = "move" | "supportMove" | "supportHold" | "convoy" | "hold" | "dislodged";
+
+const LEGEND_WIDTH = 120;
+const LEGEND_HEIGHT = 30;
+const LEGEND_COLOR = "#4b5563";
+const LEGEND_BOARD: BoardPayload = { phase: "", units: [], supplyCenters: {} };
+// The target unit's centre sits past the right edge: heads stop a disc radius short of it.
+const LEGEND_TAIL = { x: 4, y: 15 };
+const LEGEND_TARGET = { x: LEGEND_WIDTH - 6 + UNIT_RADIUS + 2, y: 15 };
+const LEGEND_ORDER_SAMPLES: Record<
+  "move" | "supportMove" | "supportHold" | "convoy",
+  { orders: MapOrder[]; positions: Record<string, MapPoint> }
+> = {
+  move: {
+    orders: [{ type: "MOVE", location: "Paris", destination: "Burgundy", power: "" }],
+    positions: { A_PAR: LEGEND_TAIL, A_BUR: LEGEND_TARGET },
+  },
+  supportMove: {
+    orders: [{ type: "SUPPORT", location: "Marseilles", source: "Paris", destination: "Burgundy", power: "" }],
+    positions: { A_MAR: LEGEND_TAIL, A_BUR: LEGEND_TARGET },
+  },
+  supportHold: {
+    orders: [{ type: "SUPPORT", location: "Marseilles", source: "Paris", power: "" }],
+    positions: { A_MAR: LEGEND_TAIL, A_PAR: LEGEND_TARGET },
+  },
+  convoy: {
+    orders: [{ type: "CONVOY_TRANSPORT", location: "North Sea", source: "Liverpool", destination: "Norway", power: "" }],
+    positions: { A_LVP: LEGEND_TAIL, F_NTH: { x: LEGEND_WIDTH / 2, y: 15 }, A_NWY: LEGEND_TARGET },
+  },
+};
+
+/** A small standalone SVG showing one order or unit marking, drawn with the map's own styles. */
+export function renderLegendSampleSvg(kind: LegendSampleKind): string {
+  const createElement = (name: string) => document.createElementNS(SVG_NS, name);
+  const svg = shape(createElement, "svg", {
+    xmlns: SVG_NS,
+    viewBox: `0 0 ${LEGEND_WIDTH} ${LEGEND_HEIGHT}`,
+    width: LEGEND_WIDTH,
+    height: LEGEND_HEIGHT,
+    "aria-hidden": "true",
+  });
+
+  if (kind === "hold" || kind === "dislodged") {
+    const outline = outlineColor(LEGEND_COLOR);
+    const group = shape(createElement, "g", { transform: `translate(${LEGEND_WIDTH / 2} ${LEGEND_HEIGHT / 2})` });
+    const disc = shape(createElement, "circle", {
+      r: UNIT_RADIUS,
+      fill: LEGEND_COLOR,
+      stroke: outline,
+      "stroke-width": kind === "hold" ? 3 : 1.5,
+    });
+    if (kind === "hold") disc.setAttribute("stroke-dasharray", "5 3");
+    group.appendChild(disc);
+    if (kind === "dislodged") {
+      svg.appendChild(stripePattern(createElement, "LEGEND_STRIPES", outline));
+      group.appendChild(shape(createElement, "circle", { r: UNIT_RADIUS, fill: "url(#LEGEND_STRIPES)" }));
+    }
+    const text = shape(createElement, "text", {
+      y: 1,
+      fill: "#ffffff",
+      "font-family": "system-ui, sans-serif",
+      "font-size": 11,
+      "font-weight": 700,
+      "text-anchor": "middle",
+      "dominant-baseline": "middle",
+    });
+    text.textContent = "A";
+    group.appendChild(text);
+    svg.appendChild(group);
+  } else {
+    const sample = LEGEND_ORDER_SAMPLES[kind];
+    svg.appendChild(buildOrdersOverlay(LEGEND_BOARD, { unitPositions: sample.positions }, sample.orders, createElement));
+  }
+  return new XMLSerializer().serializeToString(svg);
 }
 
 // Pieces, rings and arrows share one scheme: the team colour, outlined in a darker shade of it.

@@ -1,7 +1,9 @@
 import Box from "@cloudscape-design/components/box";
+import Button from "@cloudscape-design/components/button";
 import { useEffect, useMemo, useState } from "react";
 
 import diplomacyMapAssetUrl from "../assets/diplomacy.svg";
+import MapLegendModal from "./mapLegendModal";
 import type { MapOrder, UnitRef } from "./replayMapOrders";
 import { prepareReplayMapTemplate, renderReplayMapSvg, type BoardPayload } from "./replayMapSvg";
 
@@ -19,6 +21,7 @@ export default function ReplayMap({
 }) {
   const [svgTemplate, setSvgTemplate] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [showLegend, setShowLegend] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -72,6 +75,12 @@ export default function ReplayMap({
           Unplaced on map: {renderedMap.missing.join(", ")}
         </Box>
       ) : null}
+      <Box float="right">
+        <Button variant="inline-link" onClick={() => setShowLegend(true)}>
+          Map legend
+        </Button>
+      </Box>
+      <MapLegendModal visible={showLegend} onClose={() => setShowLegend(false)} />
     </Box>
   );
 }
