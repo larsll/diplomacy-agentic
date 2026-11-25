@@ -227,9 +227,9 @@ function seasonName(season: Season): string {
 
 const STEP_LABEL: Record<string, string> = {
   NEGOTIATION: "Negotiation",
-  MOVEMENT: "Orders",
-  RETREAT: "Retreats",
-  ADJUSTMENT: "Adjustments",
+  MOVEMENT: "Movement",
+  RETREAT: "Retreat",
+  ADJUSTMENT: "Adjustment",
 };
 
 /**

@@ -143,8 +143,28 @@ export function renderReplayMapSvg(
   const holdingUnits = new Set(
     orders.filter((order) => order.type === "HOLD").map((order) => unitKey(order.power, order.location)),
   );
-  for (const unit of [...board.units].sort(compareUnits)) {
-    const markerId = unit.type === "ARMY" ? ARMY_MARKERS[unit.location] : FLEET_MARKERS[unit.location];
+  const isDislodged = (unit: { power: string; location: string }) =>
+    dislodgedUnits.has(unitKey(unit.power, unit.location));
+  const markerOf = (unit: { type: string; location: string }) =>
+    unit.type === "ARMY" ? ARMY_MARKERS[unit.location] : FLEET_MARKERS[unit.location];
+  const markerUse = new Map<string, number>();
+  for (const unit of board.units) {
+    const markerId = markerOf(unit);
+    if (markerId) markerUse.set(markerId, (markerUse.get(markerId) ?? 0) + 1);
+  }
+  // A unit dislodged this turn is drawn first, so the unit that took its place covers it.
+  const stacked = new Set(
+    board.units.flatMap((unit) => {
+      const markerId = markerOf(unit);
+      return markerId && isDislodged(unit) && (markerUse.get(markerId) ?? 0) > 1
+        ? [unitKey(unit.power, unit.location)]
+        : [];
+    }),
+  );
+  const drawOrder = [...board.units].sort(compareUnits);
+  drawOrder.sort((left, right) => Number(isDislodged(right)) - Number(isDislodged(left)));
+  for (const unit of drawOrder) {
+    const markerId = markerOf(unit);
     const point = markerId ? template.unitPositions[markerId] : undefined;
     if (!markerId || !point) {
       missing.push(`${unit.type} ${unit.location}`);
@@ -153,7 +173,9 @@ export function renderReplayMapSvg(
 
     const palette = POWER_COLORS[unit.power] ?? { background: "#4b5563", color: "#ffffff" };
     const group = createElement("g");
-    group.setAttribute("transform", `translate(${point.x} ${point.y})`);
+    // Nudge a dislodged unit off the unit sharing its marker so both discs stay visible.
+    const shift = stacked.has(unitKey(unit.power, unit.location)) ? -STACK_OFFSET : 0;
+    group.setAttribute("transform", `translate(${point.x + shift} ${point.y + shift})`);
 
     const title = createElement("title");
     title.textContent = `${unit.power} ${unit.type === "ARMY" ? "A" : "F"} at ${unit.location}`;
@@ -170,7 +192,7 @@ export function renderReplayMapSvg(
     group.appendChild(circle);
 
     // A dislodged unit is striped with its outline colour, drawn under the letter.
-    if (dislodgedUnits.has(unitKey(unit.power, unit.location))) {
+    if (isDislodged(unit)) {
       const outline = outlineColor(palette.background);
       const patternId = `REPLAY_STRIPES_${unit.power}`;
       if (!stripePatterns.has(patternId)) {
@@ -195,7 +217,7 @@ export function renderReplayMapSvg(
   }
 
   // Order arrows go under the unit discs so each disc stays readable at the arrow's tail.
-  if (orders.length > 0) template.svg.appendChild(buildOrdersOverlay(board, template, orders, createElement));
+  if (orders.length > 0) template.svg.appendChild(buildOrdersOverlay(board, template, orders, createElement, stacked));
   template.svg.appendChild(overlay);
   template.svg.setAttribute("role", "img");
   template.svg.setAttribute("aria-label", `Diplomacy board for ${board.phase}`);
@@ -204,6 +226,7 @@ export function renderReplayMapSvg(
 }
 
 const UNIT_RADIUS = 13;
+const STACK_OFFSET = 8;
 const ARROW_HEAD_LENGTH = 12;
 const ARROW_HEAD_HALF_WIDTH = 5;
 const MARKER_HEAD_HALF_SIZE = 5;
@@ -246,6 +269,7 @@ function buildOrdersOverlay(
   template: Pick<PreparedReplayMapTemplate, "unitPositions">,
   orders: MapOrder[],
   createElement: (name: string) => Element,
+  stackedUnits: ReadonlySet<string> = new Set(),
 ): Element {
   const unitTypes = new Map(
     board.units.map((unit) => [`${unit.power}|${stripCoast(unit.location)}`, unit.type] as const),
@@ -268,8 +292,12 @@ function buildOrdersOverlay(
 
   for (const order of orders) {
     const unitType = order.unitType ?? unitTypes.get(`${order.power}|${stripCoast(order.location)}`);
-    const from = pointFor(order.location, unitType);
-    if (!from) continue;
+    const base = pointFor(order.location, unitType);
+    if (!base) continue;
+    // An order from a dislodged unit starts at its offset disc, not at the victor's.
+    const from = stackedUnits.has(unitKey(order.power, order.location))
+      ? { x: base.x - STACK_OFFSET, y: base.y - STACK_OFFSET }
+      : base;
 
     const color = POWER_COLORS[order.power];
     const stroke = color?.background ?? "#4b5563";
@@ -386,7 +414,7 @@ export function renderLegendSampleSvg(kind: LegendSampleKind): string {
 }
 
 // Pieces, rings and arrows share one scheme: the team colour, outlined in a darker shade of it.
-function outlineColor(background: string): string {
+export function outlineColor(background: string): string {
   // Dark powers get a lighter outline, since a darker one would vanish into the fill.
   const lightMix = LIGHT_OUTLINE_MIX.get(background);
   if (lightMix !== undefined) return mixColor(background, "#ffffff", lightMix);

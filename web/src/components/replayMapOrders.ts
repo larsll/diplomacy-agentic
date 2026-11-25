@@ -1,5 +1,6 @@
 import type { Frame } from "../api";
 import type { TurnTabId } from "./replayFrameHelpers";
+import type { BoardPayload } from "./replayMapSvg";
 
 export interface MapOrder {
   type: string;
@@ -35,12 +36,60 @@ export function isSuccessfulOrder(order: Pick<MapOrder, "type" | "result">): boo
 
 /**
  * Orders to draw on the map for the selected detail tab: every submitted order on "Orders", only
- * the orders that took effect on "Adjudication", and nothing elsewhere.
+ * the orders that took effect on "Adjudication" (minus supports and convoys for moves that did
+ * not), and nothing elsewhere.
  */
 export function ordersForTab(tab: TurnTabId | null, frames: Frame[]): MapOrder[] {
   if (tab === "orders") return submittedOrders(frames);
-  if (tab === "cleanup") return resolvedOrders(frames).filter(isSuccessfulOrder);
+  if (tab === "cleanup") {
+    const resolved = resolvedOrders(frames);
+    return resolved.filter(isSuccessfulOrder).filter((order) => !assistsFailedMove(order, resolved));
+  }
   return [];
+}
+
+const MOVE_TYPES = new Set(["MOVE", "CONVOY_MOVE"]);
+
+function stripCoast(name: string): string {
+  return name.replace(/ (North |South |East )?Coast$/, "");
+}
+
+/** A support or convoy "given" for a move that bounced or was not carried out assisted nothing. */
+function assistsFailedMove(order: MapOrder, resolved: MapOrder[]): boolean {
+  if ((order.type !== "SUPPORT" && order.type !== "CONVOY_TRANSPORT") || !order.source || !order.destination) {
+    return false;
+  }
+  const source = stripCoast(order.source);
+  const destination = stripCoast(order.destination);
+  if (source === destination) return false;
+  const supported = resolved.find(
+    (candidate) =>
+      MOVE_TYPES.has(candidate.type) &&
+      stripCoast(candidate.location) === source &&
+      candidate.destination !== undefined &&
+      stripCoast(candidate.destination) === destination,
+  );
+  return supported !== undefined && !isSuccessfulOrder(supported);
+}
+
+/**
+ * In a retreat phase the BOARD_STATE lists dislodged units apart from `units`, which already holds
+ * the units that took their place. They are added back (to be drawn striped) so each retreat arrow
+ * starts at a disc of its own colour.
+ */
+export function withRetreatingUnits(board: BoardPayload): { board: BoardPayload; retreating: UnitRef[] } {
+  const listed = (board as { dislodged?: unknown }).dislodged;
+  const retreating = Array.isArray(listed)
+    ? listed.flatMap((entry: Record<string, unknown> | null) =>
+        typeof entry?.power === "string" && typeof entry.type === "string" && typeof entry.location === "string"
+          ? [{ power: entry.power, type: entry.type, location: entry.location }]
+          : [],
+      )
+    : [];
+  return {
+    board: { ...board, units: [...board.units, ...retreating] },
+    retreating: retreating.map(({ power, location }) => ({ power, location })),
+  };
 }
 
 /** Units the engine dislodged this phase; only known once adjudication has run. */

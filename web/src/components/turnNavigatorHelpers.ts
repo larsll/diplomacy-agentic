@@ -41,7 +41,7 @@ export function groupTurnsByYear(turns: NavigatorTurn[]): YearGroup[] {
   return groups;
 }
 
-/** "1901-FALL-MOVEMENT" → "Fall — Orders" (the year is already shown by the group). */
+/** "1901-FALL-MOVEMENT" → "Fall — Movement" (the year is already shown by the group). */
 export function turnLabel(phase: string): string {
   const info = parsePhase(phase);
   return info ? info.label.slice(String(info.year).length + 1) : phase;
