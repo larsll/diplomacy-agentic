@@ -1,8 +1,10 @@
 import Box from "@cloudscape-design/components/box";
+import Button from "@cloudscape-design/components/button";
 import { useEffect, useMemo, useState } from "react";
 
 import diplomacyMapAssetUrl from "../assets/diplomacy.svg";
-import type { MapOrder, UnitRef } from "./replayMapOrders";
+import MapLegendModal from "./mapLegendModal";
+import type { AdjustmentMarks, MapOrder, UnitRef } from "./replayMapOrders";
 import { prepareReplayMapTemplate, renderReplayMapSvg, type BoardPayload } from "./replayMapSvg";
 
 let diplomacyMapSvgPromise: Promise<string> | null = null;
@@ -12,13 +14,16 @@ export default function ReplayMap({
   board,
   orders,
   dislodged,
+  adjustments,
 }: {
   board: BoardPayload | undefined;
   orders?: MapOrder[];
   dislodged?: UnitRef[];
+  adjustments?: AdjustmentMarks;
 }) {
   const [svgTemplate, setSvgTemplate] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [showLegend, setShowLegend] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -40,8 +45,8 @@ export default function ReplayMap({
 
   const template = useMemo(() => (svgTemplate ? prepareReplayMapTemplate(svgTemplate) : null), [svgTemplate]);
   const renderedMap = useMemo(
-    () => (board && template ? renderReplayMapSvg(board, template, orders, dislodged) : null),
-    [board, template, orders, dislodged],
+    () => (board && template ? renderReplayMapSvg(board, template, orders, dislodged, adjustments) : null),
+    [board, template, orders, dislodged, adjustments],
   );
 
   if (!board) return null;
@@ -72,6 +77,12 @@ export default function ReplayMap({
           Unplaced on map: {renderedMap.missing.join(", ")}
         </Box>
       ) : null}
+      <Box float="right">
+        <Button variant="inline-link" onClick={() => setShowLegend(true)}>
+          Map legend
+        </Button>
+      </Box>
+      <MapLegendModal visible={showLegend} onClose={() => setShowLegend(false)} />
     </Box>
   );
 }

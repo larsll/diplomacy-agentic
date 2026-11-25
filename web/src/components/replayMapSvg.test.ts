@@ -78,13 +78,18 @@ const COASTAL_BOARD: BoardPayload = {
   },
 };
 
+const ORDERS_BOARD: BoardPayload = {
+  ...OPENING_BOARD,
+  units: [...OPENING_BOARD.units, { power: "ENGLAND", type: "FLEET", location: "North Sea" }],
+};
+
 const ORDERS: MapOrder[] = [
   { type: "MOVE", location: "Paris", destination: "Burgundy", power: "FRANCE" },
   { type: "SUPPORT", location: "Marseilles", source: "Paris", destination: "Burgundy", power: "FRANCE" },
   { type: "MOVE", location: "Munich", destination: "Burgundy", power: "GERMANY" },
   { type: "MOVE", location: "Kiel Coast", destination: "Denmark", power: "GERMANY", unitType: "FLEET" },
-  { type: "MOVE", location: "London Coast", destination: "North Sea", power: "ENGLAND" },
-  { type: "CONVOY_TRANSPORT", location: "London Coast", source: "Liverpool", destination: "Norway", power: "ENGLAND" },
+  { type: "CONVOY_MOVE", location: "Liverpool", destination: "Norway", power: "ENGLAND" },
+  { type: "CONVOY_TRANSPORT", location: "North Sea", source: "Liverpool", destination: "Norway", power: "ENGLAND" },
   { type: "HOLD", location: "Rome", power: "ITALY" },
   { type: "MOVE", location: "Moscow", destination: "Livonia", power: "RUSSIA" },
   { type: "SUPPORT", location: "Warsaw", source: "Moscow", destination: "Livonia", power: "RUSSIA" },
@@ -106,22 +111,70 @@ describe("renderReplayMapSvg", () => {
   });
 
   it("matches the checked-in order arrows snapshot", () => {
-    expectSnapshot("replay-map-orders.png", OPENING_BOARD, ORDERS, DISLODGED);
+    expectSnapshot("replay-map-orders.png", ORDERS_BOARD, ORDERS, DISLODGED);
   });
 
   it("draws one element per placeable order and skips unplaceable ones", () => {
-    const rendered = renderReplayMapSvg(OPENING_BOARD, TEMPLATE, [
+    const rendered = renderReplayMapSvg(ORDERS_BOARD, TEMPLATE, [
       ...ORDERS,
       { type: "MOVE", location: "Paris", destination: "Atlantis", power: "FRANCE" },
     ]);
     const types = [...rendered.svgMarkup.matchAll(/data-order-type="(\w+)"/g)].map((match) => match[1]);
     expect(types).toEqual(ORDERS.filter((order) => order.type !== "HOLD").map((order) => order.type));
-    const striped = renderReplayMapSvg(OPENING_BOARD, TEMPLATE, ORDERS, DISLODGED).svgMarkup;
+    const striped = renderReplayMapSvg(ORDERS_BOARD, TEMPLATE, ORDERS, DISLODGED).svgMarkup;
     expect(striped.match(/fill="url\(#REPLAY_STRIPES_\w+\)"/g)).toHaveLength(2);
     expect(striped.match(/<pattern id="REPLAY_STRIPES_/g)).toHaveLength(2);
     // Holds dash the unit's own outline rather than adding a ring.
-    expect(rendered.svgMarkup.match(/stroke-dasharray="5 3"/g)).toHaveLength(1);
+    expect(rendered.svgMarkup.match(/<circle[^>]*stroke-dasharray="5 3"/g)).toHaveLength(1);
     expect(renderReplayMapSvg(OPENING_BOARD, TEMPLATE).svgMarkup).not.toContain("REPLAY_ORDERS");
+  });
+
+  it("draws a dislodged unit under, and offset from, the unit that took its place", () => {
+    const board: BoardPayload = {
+      phase: "1901-FALL-RETREAT",
+      units: [
+        { power: "FRANCE", type: "ARMY", location: "Paris" },
+        { power: "GERMANY", type: "ARMY", location: "Paris" },
+      ],
+      supplyCenters: {},
+    };
+    const { svgMarkup } = renderReplayMapSvg(board, TEMPLATE, [], [{ power: "FRANCE", location: "Paris" }]);
+    const translates = [...svgMarkup.matchAll(/<g transform="translate\(([\d.-]+) ([\d.-]+)\)"><title>(\w+) /g)];
+
+    expect(translates.map((match) => match[3])).toEqual(["FRANCE", "GERMANY"]);
+    const [france, germany] = translates.map((match) => [Number(match[1]), Number(match[2])]);
+    expect(france[0]).toBeLessThan(germany[0]);
+    expect(france[1]).toBeLessThan(germany[1]);
+  });
+
+  it("draws a disbanded unit 75% transparent and a built unit with an aura", () => {
+    const board: BoardPayload = {
+      phase: "1901-WINTER-ADJUSTMENT",
+      units: [
+        { power: "FRANCE", type: "ARMY", location: "Paris" },
+        { power: "GERMANY", type: "ARMY", location: "Berlin" },
+      ],
+      supplyCenters: {},
+    };
+    const { svgMarkup } = renderReplayMapSvg(board, TEMPLATE, [], [], {
+      built: [{ power: "GERMANY", location: "Berlin" }],
+      disbanded: [{ power: "FRANCE", location: "Paris" }],
+    });
+    const unitMarkup = (power: string) =>
+      svgMarkup
+        .split("<title>")
+        .find((part) => part.startsWith(`${power} `))!
+        .split("<title>")[0];
+    const france = unitMarkup("FRANCE");
+    const germany = unitMarkup("GERMANY");
+
+    expect(svgMarkup).toContain('opacity="0.25"><title>FRANCE');
+    expect(svgMarkup).not.toContain('opacity="0.25"><title>GERMANY');
+    expect(france).not.toContain('fill="none"');
+    expect(france).toContain(">A</text>");
+    expect(germany).toContain('fill="#fde047"');
+    expect(germany).not.toContain("<line");
+    expect(germany).toContain(">A</text>");
   });
 
   it("reports unplaced units and strips executable SVG content", () => {

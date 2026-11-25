@@ -1,5 +1,5 @@
 import { ARMY_MARKERS, FLEET_MARKERS, POWER_COLORS, SUPPLY_CENTER_MARKERS } from "../replayMapData";
-import type { MapOrder, UnitRef } from "./replayMapOrders";
+import type { AdjustmentMarks, MapOrder, UnitRef } from "./replayMapOrders";
 
 export type BoardPayload = {
   phase: string;
@@ -110,6 +110,7 @@ export function renderReplayMapSvg(
   template: PreparedReplayMapTemplate,
   orders: MapOrder[] = [],
   dislodged: UnitRef[] = [],
+  adjustments: AdjustmentMarks = { built: [], disbanded: [] },
 ): RenderedReplayMap {
   // Render in place on the shared template so the map is only ever parsed once. Supply-center
   // tints from the previous render are reset first so a power that no longer holds a center stops
@@ -143,8 +144,33 @@ export function renderReplayMapSvg(
   const holdingUnits = new Set(
     orders.filter((order) => order.type === "HOLD").map((order) => unitKey(order.power, order.location)),
   );
-  for (const unit of [...board.units].sort(compareUnits)) {
-    const markerId = unit.type === "ARMY" ? ARMY_MARKERS[unit.location] : FLEET_MARKERS[unit.location];
+  const isDislodged = (unit: { power: string; location: string }) =>
+    dislodgedUnits.has(unitKey(unit.power, unit.location));
+  const builtUnits = new Set(adjustments.built.map((unit) => unitKey(unit.power, unit.location)));
+  const disbandedUnits = new Set(adjustments.disbanded.map((unit) => unitKey(unit.power, unit.location)));
+  const isBuilt = (unit: { power: string; location: string }) => builtUnits.has(unitKey(unit.power, unit.location));
+  const markerOf = (unit: { type: string; location: string }) =>
+    unit.type === "ARMY" ? ARMY_MARKERS[unit.location] : FLEET_MARKERS[unit.location];
+  const markerUse = new Map<string, number>();
+  for (const unit of board.units) {
+    const markerId = markerOf(unit);
+    if (markerId) markerUse.set(markerId, (markerUse.get(markerId) ?? 0) + 1);
+  }
+  // A unit dislodged this turn is drawn first, so the unit that took its place covers it.
+  const stacked = new Set(
+    board.units.flatMap((unit) => {
+      const markerId = markerOf(unit);
+      return markerId && isDislodged(unit) && (markerUse.get(markerId) ?? 0) > 1
+        ? [unitKey(unit.power, unit.location)]
+        : [];
+    }),
+  );
+  const drawOrder = [...board.units].sort(compareUnits);
+  drawOrder.sort((left, right) => Number(isDislodged(right)) - Number(isDislodged(left)));
+  // New units are drawn last so their burst is not covered by a neighbour.
+  drawOrder.sort((left, right) => Number(isBuilt(left)) - Number(isBuilt(right)));
+  for (const unit of drawOrder) {
+    const markerId = markerOf(unit);
     const point = markerId ? template.unitPositions[markerId] : undefined;
     if (!markerId || !point) {
       missing.push(`${unit.type} ${unit.location}`);
@@ -153,15 +179,24 @@ export function renderReplayMapSvg(
 
     const palette = POWER_COLORS[unit.power] ?? { background: "#4b5563", color: "#ffffff" };
     const group = createElement("g");
-    group.setAttribute("transform", `translate(${point.x} ${point.y})`);
+    // Nudge a dislodged unit off the unit sharing its marker so both discs stay visible.
+    const shift = stacked.has(unitKey(unit.power, unit.location)) ? -STACK_OFFSET : 0;
+    const built = isBuilt(unit);
+    group.setAttribute("transform", `translate(${point.x + shift} ${point.y + shift})`);
 
     const title = createElement("title");
     title.textContent = `${unit.power} ${unit.type === "ARMY" ? "A" : "F"} at ${unit.location}`;
     group.appendChild(title);
 
+    // A dislodged unit loses its solid fill (it is striped); a disbanded one is 75% transparent.
+    const hollow = isDislodged(unit);
+    if (disbandedUnits.has(unitKey(unit.power, unit.location))) group.setAttribute("opacity", "0.25");
+
+    if (built) group.appendChild(shape(createElement, "circle", { r: 20, fill: "#fde047", "fill-opacity": 0.65 }));
+
     const circle = createElement("circle");
     circle.setAttribute("r", "13");
-    circle.setAttribute("fill", palette.background);
+    circle.setAttribute("fill", hollow ? "none" : palette.background);
     circle.setAttribute("stroke", outlineColor(palette.background));
     // A unit ordered to hold gets a thicker, dashed outline instead of a separate ring.
     const holding = holdingUnits.has(unitKey(unit.power, unit.location));
@@ -169,20 +204,19 @@ export function renderReplayMapSvg(
     if (holding) circle.setAttribute("stroke-dasharray", "5 3");
     group.appendChild(circle);
 
-    // A dislodged unit is striped with its outline colour, drawn under the letter.
-    if (dislodgedUnits.has(unitKey(unit.power, unit.location))) {
-      const outline = outlineColor(palette.background);
+    // A dislodged unit is striped with its own colour, drawn under the letter.
+    if (isDislodged(unit)) {
       const patternId = `REPLAY_STRIPES_${unit.power}`;
       if (!stripePatterns.has(patternId)) {
         stripePatterns.add(patternId);
-        overlay.appendChild(stripePattern(createElement, patternId, outline));
+        overlay.appendChild(stripePattern(createElement, patternId, palette.background));
       }
       group.appendChild(shape(createElement, "circle", { r: 13, fill: `url(#${patternId})` }));
     }
 
     const text = createElement("text");
     text.setAttribute("y", "1");
-    text.setAttribute("fill", palette.color);
+    text.setAttribute("fill", hollow ? outlineColor(palette.background) : palette.color);
     text.setAttribute("font-family", "system-ui, sans-serif");
     text.setAttribute("font-size", "11");
     text.setAttribute("font-weight", "700");
@@ -195,7 +229,7 @@ export function renderReplayMapSvg(
   }
 
   // Order arrows go under the unit discs so each disc stays readable at the arrow's tail.
-  if (orders.length > 0) template.svg.appendChild(buildOrdersOverlay(board, template, orders, createElement));
+  if (orders.length > 0) template.svg.appendChild(buildOrdersOverlay(board, template, orders, createElement, stacked));
   template.svg.appendChild(overlay);
   template.svg.setAttribute("role", "img");
   template.svg.setAttribute("aria-label", `Diplomacy board for ${board.phase}`);
@@ -204,8 +238,24 @@ export function renderReplayMapSvg(
 }
 
 const UNIT_RADIUS = 13;
+
+const STACK_OFFSET = 8;
 const ARROW_HEAD_LENGTH = 12;
 const ARROW_HEAD_HALF_WIDTH = 5;
+const MARKER_HEAD_HALF_SIZE = 5;
+const LIGHT_OUTLINE_MIX = new Map(
+  (
+    [
+      ["ENGLAND", 0.2],
+      ["GERMANY", 0.4],
+    ] as const
+  ).flatMap(([power, ratio]) => {
+    const background = POWER_COLORS[power]?.background;
+    return background ? [[background, ratio] as const] : [];
+  }),
+);
+// Butt caps keep the dash gaps open.
+const DASHED_ORDER_LINE = { "stroke-width": 3.5, "stroke-dasharray": "6 4", "stroke-linecap": "butt" };
 
 function stripCoast(name: string): string {
   return name.replace(/ (North |South |East )?Coast$/, "");
@@ -219,7 +269,7 @@ function stripePattern(createElement: (name: string) => Element, id: string, col
     height: 5,
     patternTransform: "rotate(45)",
   });
-  pattern.appendChild(shape(createElement, "rect", { width: 2.5, height: 5, fill: color, opacity: 0.7 }));
+  pattern.appendChild(shape(createElement, "rect", { width: 2.5, height: 5, fill: color }));
   return pattern;
 }
 
@@ -229,9 +279,10 @@ function unitKey(power: string, location: string): string {
 
 function buildOrdersOverlay(
   board: BoardPayload,
-  template: PreparedReplayMapTemplate,
+  template: Pick<PreparedReplayMapTemplate, "unitPositions">,
   orders: MapOrder[],
   createElement: (name: string) => Element,
+  stackedUnits: ReadonlySet<string> = new Set(),
 ): Element {
   const unitTypes = new Map(
     board.units.map((unit) => [`${unit.power}|${stripCoast(unit.location)}`, unit.type] as const),
@@ -254,8 +305,12 @@ function buildOrdersOverlay(
 
   for (const order of orders) {
     const unitType = order.unitType ?? unitTypes.get(`${order.power}|${stripCoast(order.location)}`);
-    const from = pointFor(order.location, unitType);
-    if (!from) continue;
+    const base = pointFor(order.location, unitType);
+    if (!base) continue;
+    // An order from a dislodged unit starts at its offset disc, not at the victor's.
+    const from = stackedUnits.has(unitKey(order.power, order.location))
+      ? { x: base.x - STACK_OFFSET, y: base.y - STACK_OFFSET }
+      : base;
 
     const color = POWER_COLORS[order.power];
     const stroke = color?.background ?? "#4b5563";
@@ -271,15 +326,19 @@ function buildOrdersOverlay(
     if (order.type === "HOLD") {
       continue;
     } else if (order.type === "CONVOY_TRANSPORT") {
-      const to = order.source ? pointFor(order.source, "ARMY") : undefined;
-      if (!to) continue;
-      node.appendChild(line(createElement, from, to, { "stroke-width": 2, "stroke-dasharray": "2 5" }));
+      // The convoy runs from the convoyed army, through this fleet, to the army's destination.
+      const origin = order.source ? pointFor(order.source, "ARMY") : undefined;
+      const to = order.destination ? pointFor(order.destination, "ARMY") : undefined;
+      if (!origin || !to) continue;
+      node.appendChild(line(createElement, origin, from, DASHED_ORDER_LINE));
+      appendArrow(createElement, node, from, to, stroke, DASHED_ORDER_LINE, "circle");
     } else if (order.type === "SUPPORT") {
       const supportedMoves = order.destination && order.destination !== order.source;
       // A supported move points at the move's destination, a supported hold at the held unit.
       const to = pointFor((supportedMoves ? order.destination : order.source) ?? "", undefined);
       if (!to) continue;
-      appendArrow(createElement, node, from, to, stroke, { "stroke-width": 2, "stroke-dasharray": "7 4" });
+      // A square head marks defensive (hold) support.
+      appendArrow(createElement, node, from, to, stroke, DASHED_ORDER_LINE, supportedMoves ? "arrow" : "square");
     } else {
       const to = order.destination ? pointFor(order.destination, unitType) : undefined;
       if (!to) continue;
@@ -291,8 +350,87 @@ function buildOrdersOverlay(
   return group;
 }
 
+export type LegendSampleKind = "move" | "supportMove" | "supportHold" | "convoy" | "hold" | "dislodged";
+
+const LEGEND_WIDTH = 120;
+const LEGEND_HEIGHT = 30;
+const LEGEND_COLOR = "#4b5563";
+const LEGEND_BOARD: BoardPayload = { phase: "", units: [], supplyCenters: {} };
+// The target unit's centre sits past the right edge: heads stop a disc radius short of it.
+const LEGEND_TAIL = { x: 4, y: 15 };
+const LEGEND_TARGET = { x: LEGEND_WIDTH - 6 + UNIT_RADIUS + 2, y: 15 };
+const LEGEND_ORDER_SAMPLES: Record<
+  "move" | "supportMove" | "supportHold" | "convoy",
+  { orders: MapOrder[]; positions: Record<string, MapPoint> }
+> = {
+  move: {
+    orders: [{ type: "MOVE", location: "Paris", destination: "Burgundy", power: "" }],
+    positions: { A_PAR: LEGEND_TAIL, A_BUR: LEGEND_TARGET },
+  },
+  supportMove: {
+    orders: [{ type: "SUPPORT", location: "Marseilles", source: "Paris", destination: "Burgundy", power: "" }],
+    positions: { A_MAR: LEGEND_TAIL, A_BUR: LEGEND_TARGET },
+  },
+  supportHold: {
+    orders: [{ type: "SUPPORT", location: "Marseilles", source: "Paris", power: "" }],
+    positions: { A_MAR: LEGEND_TAIL, A_PAR: LEGEND_TARGET },
+  },
+  convoy: {
+    orders: [{ type: "CONVOY_TRANSPORT", location: "North Sea", source: "Liverpool", destination: "Norway", power: "" }],
+    positions: { A_LVP: LEGEND_TAIL, F_NTH: { x: LEGEND_WIDTH / 2, y: 15 }, A_NWY: LEGEND_TARGET },
+  },
+};
+
+/** A small standalone SVG showing one order or unit marking, drawn with the map's own styles. */
+export function renderLegendSampleSvg(kind: LegendSampleKind): string {
+  const createElement = (name: string) => document.createElementNS(SVG_NS, name);
+  const svg = shape(createElement, "svg", {
+    xmlns: SVG_NS,
+    viewBox: `0 0 ${LEGEND_WIDTH} ${LEGEND_HEIGHT}`,
+    width: LEGEND_WIDTH,
+    height: LEGEND_HEIGHT,
+    "aria-hidden": "true",
+  });
+
+  if (kind === "hold" || kind === "dislodged") {
+    const outline = outlineColor(LEGEND_COLOR);
+    const group = shape(createElement, "g", { transform: `translate(${LEGEND_WIDTH / 2} ${LEGEND_HEIGHT / 2})` });
+    const disc = shape(createElement, "circle", {
+      r: UNIT_RADIUS,
+      fill: kind === "dislodged" ? "none" : LEGEND_COLOR,
+      stroke: outline,
+      "stroke-width": kind === "hold" ? 3 : 1.5,
+    });
+    if (kind === "hold") disc.setAttribute("stroke-dasharray", "5 3");
+    group.appendChild(disc);
+    if (kind === "dislodged") {
+      svg.appendChild(stripePattern(createElement, "LEGEND_STRIPES", LEGEND_COLOR));
+      group.appendChild(shape(createElement, "circle", { r: UNIT_RADIUS, fill: "url(#LEGEND_STRIPES)" }));
+    }
+    const text = shape(createElement, "text", {
+      y: 1,
+      fill: kind === "dislodged" ? outline : "#ffffff",
+      "font-family": "system-ui, sans-serif",
+      "font-size": 11,
+      "font-weight": 700,
+      "text-anchor": "middle",
+      "dominant-baseline": "middle",
+    });
+    text.textContent = "A";
+    group.appendChild(text);
+    svg.appendChild(group);
+  } else {
+    const sample = LEGEND_ORDER_SAMPLES[kind];
+    svg.appendChild(buildOrdersOverlay(LEGEND_BOARD, { unitPositions: sample.positions }, sample.orders, createElement));
+  }
+  return new XMLSerializer().serializeToString(svg);
+}
+
 // Pieces, rings and arrows share one scheme: the team colour, outlined in a darker shade of it.
-function outlineColor(background: string): string {
+export function outlineColor(background: string): string {
+  // Dark powers get a lighter outline, since a darker one would vanish into the fill.
+  const lightMix = LIGHT_OUTLINE_MIX.get(background);
+  if (lightMix !== undefined) return mixColor(background, "#ffffff", lightMix);
   return mixColor(background, "#000000", 0.3);
 }
 
@@ -304,7 +442,7 @@ function outlineOf(node: Element, color: string): Element {
   outline.querySelectorAll("line, circle, polygon").forEach((child) => {
     const width = Number(child.getAttribute("stroke-width") ?? 1);
     child.setAttribute("stroke-width", String(width + 3));
-    if (child.tagName === "polygon") child.setAttribute("fill", color);
+    if (child.hasAttribute("fill")) child.setAttribute("fill", color);
   });
   return outline;
 }
@@ -336,6 +474,7 @@ function appendArrow(
   to: MapPoint,
   color: string,
   attributes: Record<string, string | number>,
+  head: "arrow" | "square" | "circle" = "arrow",
 ) {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
@@ -344,6 +483,31 @@ function appendArrow(
   const ux = dx / length;
   const uy = dy / length;
   const tip = { x: to.x - ux * (UNIT_RADIUS + 2), y: to.y - uy * (UNIT_RADIUS + 2) };
+  if (head !== "arrow") {
+    const half = MARKER_HEAD_HALF_SIZE;
+    const center = { x: tip.x - ux * half, y: tip.y - uy * half };
+    parent.appendChild(line(createElement, from, center, attributes));
+    if (head === "circle") {
+      parent.appendChild(
+        shape(createElement, "circle", { cx: center.x, cy: center.y, r: half, fill: color, "stroke-width": 1 }),
+      );
+      return;
+    }
+    const corners = [
+      { x: center.x + ux * half - uy * half, y: center.y + uy * half + ux * half },
+      { x: center.x + ux * half + uy * half, y: center.y + uy * half - ux * half },
+      { x: center.x - ux * half + uy * half, y: center.y - uy * half - ux * half },
+      { x: center.x - ux * half - uy * half, y: center.y - uy * half + ux * half },
+    ];
+    parent.appendChild(
+      shape(createElement, "polygon", {
+        points: corners.map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" "),
+        fill: color,
+        "stroke-width": 1,
+      }),
+    );
+    return;
+  }
   const base = { x: tip.x - ux * ARROW_HEAD_LENGTH, y: tip.y - uy * ARROW_HEAD_LENGTH };
   parent.appendChild(line(createElement, from, base, attributes));
   const points = [
