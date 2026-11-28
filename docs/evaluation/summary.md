@@ -34,19 +34,21 @@ The agent framework was configured to keep the previous 5 years of agent interac
 
 ### The contenders
 
-| Tier | Model | Provider |
-|---|---|---|
-| Frontier-High | Claude Opus 5.5 | Amazon Bedrock |
-| Frontier-Medium | Claude Sonnet 5.5 | Amazon Bedrock |
-| Frontier-High | OpenAI GPT-6 Sol | Amazon Bedrock |
-| Frontier-Medium | OpenAI GPT-6.1 Terra | Amazon Bedrock |
-| Mid | Mistral Large 4 | Ollama Cloud |
-| Mid | Claude Haiku 5.5 | Amazon Bedrock |
-| Mid | Moonshot Kimi K2.6 | Ollama Cloud |
-| Mid | Z.AI GLM-5.3 | Ollama Cloud |
-| Small/open | Google Gemma 4 31B | Amazon Bedrock (Mantle) |
-| Small/open | Google Gemma 4 26B A4B | Amazon Bedrock (Mantle) |
-| Unscored (games 1–2 only) | Qwen3 32B | Amazon Bedrock (Mantle) |
+- **Claude**
+  - Anthropic Claude Opus 5.5: Frontier-High, Amazon Bedrock
+  - Anthropic Claude Sonnet 5.5: Frontier-Medium, Amazon Bedrock
+  - Anthropic Claude Haiku 5.5: Mid, Amazon Bedrock
+- **GPT**
+  - OpenAI GPT-6 Sol: Frontier-High, Amazon Bedrock
+  - OpenAI GPT-6.1 Terra: Frontier-Medium, Amazon Bedrock
+- **Google**
+  - Google Gemma 4 31B: Small/open, Amazon Bedrock (Mantle)
+  - Google Gemma 4 26B A4B: Small/open, Amazon Bedrock (Mantle)
+- **Others**
+  - Mistral Large 4: Mid, Ollama Cloud
+  - Moonshot Kimi K2.6: Mid, Ollama Cloud
+  - Z.AI GLM-5.3: Mid, Ollama Cloud
+  - Qwen3 32B: Unscored (games 1–2 only), Amazon Bedrock (Mantle)
 
 ### Model assignments
 
@@ -191,17 +193,23 @@ The biggest cost driver is input tokens. Most models end up with an average cont
 
 **Lesson 2**: Agentic AI is expensive. Combining a large context size with frequent agent calls turns out to be costly, something that caching only partially offsets.
 
-Further research should go into investigating how a smaller context window, or alternatively a more active memory management, impacts game performance.
+*Post evaluation I did look into this in-depth, and uncovered several issues with how the messages were sent to each agent. The board state was provided to the agents too frequently, and the context was filled with duplicated information. This was made worse as the state was provided as JSON rather than plain text which further drove up the token usage. After fixing those issues the input token usage was reduced with about 30%.*
 
 ### Other observations
 
-This experiment was a small one. 
+* This experiment was a small one. Statistical significant results would require more data. Furthermore, the results are tainted by the fact that some models are really poor performers. Powers neighbouring a weak power will immediately benefit from it, and this could have skewed the results in my experiment. The effect probably explains why Italy was such a strong power in the game: Italy has a lot of neighbours, which in a normal game is a disadvantage, but if on average two of these are poor performers, it will open up the game, and the disadvantage quickly turns into an advantage.
 
-The results are tainted by the fact that some models are poor performers. Powers neighbouring a weak power will immediately benefit from it, and this could have skewed the results in my experiment. The effect probably explains why Italy was such a strong power in the game. Italy has a lot of neighbours, which in a normal game is a disadvantage, but if on average two of these are poor performers, it will open up the game, and the disadvantage quickly turns into an advantage.
+* Playing only strong models will likely change the dynamics of the game significantly. It will make it harder concquer through a solid Board Game alone, and a good diplomatic game will be critical.
 
-
+* OpenAI has policies in place that at times block the requests as a policy violation -- this is frequently seen when asking for the diary entry when an OpenAI model plays Russia. Geopolitics I assume.
 
 ## Conclusion
  
-The clear winner is GPT-6.1 Terra. It has the highest score and comes with a cost that is about 1/5th of Claude Opus 5.5, the runner-up, who on the other hand was the only model that managed to secure a sole victory as it won Game 3 as France after 12 years. It is also interesting to see that only the top 4 models genuinely master the game.
+The winner is GPT-6.1 Terra. It has the highest score and with a cost that is only about 1/5th of the runner-up, Claude Opus 5.5 it is impressive. Opus 5.5on the other hand was the only model that managed to secure a solo victory as it won Game 3 as France after 12 years. It is genuinely exciting to see how the frontier models are able to play the game as it was thought to be played - game-play that combines a smart Social Game with an advanced Board Game. Long-term planning, alliances, backstabbing; they can do it all.
 
+At the other end of the scale the smaller models are disappointing. More often than not the models take part in the initial 1901 land-grab, but beyond that they turn passive, not able to make any coherent offensive moves.
+
+## References
+
+* Source code is available on GitHub (https://github.com/larsll/diplomacy-agentic)
+* Results from the experiment are available on GitHub Pages (...)
