@@ -29,6 +29,11 @@ at the repo root documents the common commands (`make help`).
 Bugs and features are tracked as GitHub issues; decisions, validation evidence, and follow-up work
 are recorded in pull request descriptions rather than in a standalone progress log.
 
+## License
+
+This project is released under the [MIT License](LICENSE). Vendored third-party code keeps its
+own license; see Credits below.
+
 ## Credits
 
 - [pydip](https://github.com/taparkins/pydip) by Aric Parkinson (MIT License). Forked into
