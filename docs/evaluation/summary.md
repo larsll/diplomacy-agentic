@@ -4,7 +4,7 @@ Rumors have it that AGI is just around the corner. Is it true? Are Large Languag
 
 ## Introduction
 
-Diplomacy is a classic strategy board game. It was first released in the early 60's and set Europe in 1901 with seven powers - Austria, England, France, Germany, Italy, Russia and Turkey - lined up against each other. Unlike most strategy games, it is not a "war game" in the traditional sense; it is a social and psychological game where social skills like negotiation and persuasion are as equally important as moving the pieces on the board.
+Diplomacy is a classic strategy board game. It was first released in 1959 and set Europe in 1901 with seven powers - Austria, England, France, Germany, Italy, Russia and Turkey - lined up against each other. Unlike most strategy games, it is not a "war game" in the traditional sense; it is a social and psychological game where social skills like negotiation and persuasion are as equally important as moving the pieces on the board.
 
 Compared to other games a few things stand out:
 - Simple mechanics: All units have the same strength. Every unit moves one field per phase. To win a battle units must provide each other with offensive or defensive support. 2 attackers beat 1 defender, 3 defenders beat 2 attackers and so on. You can have as many units as you control supply centers.
@@ -26,11 +26,13 @@ The game itself was developed as an AWS cloud-native application using Amazon Be
 
 11 models were called upon to play each other across 6 games of up to 15 years. Each game was crafted to have a balanced set of powers (based on their tier). Across games each model should have the opportunity to play different powers as some powers are traditionally seen as strong and others as weaker - primarily based on the position on the map. 
 
-The models were picked to get a mix of frontier models and smaller open models (20B-30B range). All models were available on Amazon Bedrock or Ollama Cloud. The extreme-frontier models (Claude Fable and GPT-6 Astra) were excluded in this round due to expected high cost. Poor game compatibility put some candidates out of the race before it started: GPT-OSS 120B was disqualified due to poor tool use capabilities causing excessive retries and Grok 4.7 was disqualified due to frequent timeouts. Qwen3 32B was left out as the 32k context proved too limiting.
+The models were picked to get a mix of commercial frontier models (Anthropic, OpenAI), open frontier models (Mistral, Moonshot, Z.AI) and smaller open models (25B-35B range). All models were available on Amazon Bedrock (including Bedrock Mantle) or Ollama Cloud. The extreme-frontier models (Claude Fable and GPT-6 Astra) were excluded in this round due to expected high cost. Poor game compatibility put some candidates out of the race before it started: GPT-OSS 120B was disqualified due to poor tool use capabilities causing excessive retries and Grok 4.7 was disqualified due to frequent timeouts. Qwen3 32B was left out after two games as the 32k context proved too limiting.
 
 Early tests showed that all models knew the basics of the game without any instructions — the game is old, and its rules were likely part of the training data — but some models had a 'faded memory' so it was decided to provide all models with a comprehensive system prompt which included the rules of the game as well as an adjacency map telling the models which provinces are adjacent to each other. The models were not told that the game would terminate after 15 years if there was no winner. 
 
 The agent framework was configured to keep the previous 5 years of agent interaction in context, beyond that only an agent-written per-phase diary was kept. The models were configured to use medium (or similar) thinking effort where this was configurable. 
+
+To make the game exciting for an end-user watching there is also the Narrator which will create a summary of each game at the beginning of a turn, commenting on the action and predicting what is up next!
 
 ### The contenders
 
@@ -42,13 +44,13 @@ The agent framework was configured to keep the previous 5 years of agent interac
   - OpenAI GPT-6 Sol: Frontier-High, Amazon Bedrock
   - OpenAI GPT-6.1 Terra: Frontier-Medium, Amazon Bedrock
 - **Google**
-  - Google Gemma 4 31B: Small/open, Amazon Bedrock (Mantle)
-  - Google Gemma 4 26B A4B: Small/open, Amazon Bedrock (Mantle)
+  - Google Gemma 4 31B: Small, Amazon Bedrock (Mantle)
+  - Google Gemma 4 26B A4B: Small, Amazon Bedrock (Mantle)
 - **Others**
   - Mistral Large 4: Mid, Ollama Cloud
   - Moonshot Kimi K2.6: Mid, Ollama Cloud
   - Z.AI GLM-5.3: Mid, Ollama Cloud
-  - Qwen3 32B: Unscored (games 1–2 only), Amazon Bedrock (Mantle)
+  - Qwen3 32B: Small, Amazon Bedrock (Mantle)
 
 ### Model assignments
 
@@ -62,13 +64,15 @@ The agent framework was configured to keep the previous 5 years of agent interac
 | *Russia* | Claude Opus 5.5 | Gemma 4 26B A4B | Claude Sonnet 5.5 | GLM-5.3 | Mistral Large 4 | Gemma 4 31B |
 | *Turkey* | GPT-6 Sol | Kimi K2.6 | Mistral Large 4 | Gemma 4 26B A4B | Claude Haiku 5.5 | Gemma 4 26B A4B |
 
+Notes: Qwen3 32B was dropped on purpose after two games due to poor performance. Gemma 4 31B and 26B have uneven seat counts because game 4 was launched with the wrong Gemma in Turkey.
+
 ## Results
 
 The games were played over the course of a few days, reducing the risk of any model drift. Except for Game 3, which led to a solo victory for France, all other games ran into the time limitation of 15 years.
 
 ### Final supply centers
 
-The final supply-center count per power (🏆 = winner, - = eliminated) provides an overview of how the games ran.
+The final supply-center count per power (🏆 = winner (most SCs at the end of the game), - = eliminated) provides an overview of how the games ran.
 
 | Power | Game 1 | Game 2 | Game 3 | Game 4 | Game 5 | Game 6 | Avg |
 |---|---|---|---|---|---|---|---|
@@ -84,7 +88,7 @@ The final supply-center count per power (🏆 = winner, - = eliminated) provides
 
 To find out which model is the best we need to look at different possible ways of measuring strength. The easiest metric is to see how many supply centers a power gains (or loses) during a game. (All powers start with 3 supply centers, except Russia, which starts with 4.). This metric does not take into consideration that some powers, on average, have an advantage over others, primarily based on the location on the map. It is easier to play if your back is covered by the sea or the edge of the map, than being in the middle, with competing powers on three or four sides.
 
-One approach to compensate for this is the [Hurst Tournament Scoring system](https://diplomaticon.com/2021/10/09/hurst-tournament-scoring-system/). It defines a seat's score as its final SC minus the mean final SC of its power across all six games. A model's score is the mean over its seat's scores.
+One approach to compensate for this is the [Hurst Tournament Scoring system](https://diplomaticon.com/2021/10/09/hurst-tournament-scoring-system/). It defines a seats as its final SC minus the mean final SC of its power across all six games. A model's score is the mean over its seat's scores.
 
 Per-seat HTS scores by model and game (power in brackets). Mean is the HTS score per model. Baselines (mean final SC per power): Austria 3.00, England 6.00, France 7.67, Germany 3.17, Italy 6.67, Russia 5.00, Turkey 2.50.
 
@@ -193,21 +197,23 @@ The biggest cost driver is input tokens. Most models end up with an average cont
 
 **Lesson 2**: Agentic AI is expensive. Combining a large context size with frequent agent calls turns out to be costly, something that caching only partially offsets.
 
-*Post evaluation I did look into this in-depth, and uncovered several issues with how the messages were sent to each agent. The board state was provided to the agents too frequently, and the context was filled with duplicated information. This was made worse as the state was provided as JSON rather than plain text which further drove up the token usage. After fixing those issues the input token usage was reduced with about 30%.*
+*Post evaluation I did look into this in-depth, and uncovered several issues with how the messages were sent to each agent. The board state was provided to the agents too frequently, and the context was filled with duplicated information. This was made worse as the state was provided as JSON rather than plain text which further drove up the token usage. After fixing those issues the input token usage was reduced with about 30%. Games were not re-run.*
 
 ### Other observations
 
-* This experiment was a small one. Statistical significant results would require more data. Furthermore, the results are tainted by the fact that some models are really poor performers. Powers neighbouring a weak power will immediately benefit from it, and this could have skewed the results in my experiment. The effect probably explains why Italy was such a strong power in the game: Italy has a lot of neighbours, which in a normal game is a disadvantage, but if on average two of these are poor performers, it will open up the game, and the disadvantage quickly turns into an advantage.
+* This experiment was a small one. Statistically significant results would require more data. Furthermore, the results are tainted by the fact that some models are really poor performers. Powers neighbouring a weak power will immediately benefit from it, and this could have skewed the results in my experiment. The effect probably explains why Italy was such a strong power in the game: Italy has a lot of neighbours, which in a normal game is a disadvantage, but if on average two of these are poor performers, it will open up the game, and the disadvantage quickly turns into an advantage.
 
-* Playing only strong models will likely change the dynamics of the game significantly. It will make it harder concquer through a solid Board Game alone, and a good diplomatic game will be critical.
+* Playing only strong models will likely change the dynamics of the game significantly. It will make it harder to conquer through a solid Board Game alone, and a good diplomatic game will be critical.
 
-* OpenAI has policies in place that at times block the requests as a policy violation -- this is frequently seen when asking for the diary entry when an OpenAI model plays Russia. Geopolitics I assume.
+* OpenAI has policies in place that at times block the requests as a policy violation -- during development it was frequently seen when asking for a diary entry when an OpenAI model played Russia. One can only speculate why.
 
 ## Conclusion
  
-The winner is GPT-6.1 Terra. It has the highest score and with a cost that is only about 1/5th of the runner-up, Claude Opus 5.5 it is impressive. Opus 5.5on the other hand was the only model that managed to secure a solo victory as it won Game 3 as France after 12 years. It is genuinely exciting to see how the frontier models are able to play the game as it was thought to be played - game-play that combines a smart Social Game with an advanced Board Game. Long-term planning, alliances, backstabbing; they can do it all.
+The winner is GPT-6.1 Terra. It has the highest score and with a cost that is only about 1/5th of the runner-up, Claude Opus 5.5 it is impressive. Opus 5.5 on the other hand was the only model that managed to secure a solo victory as it won Game 3 as France after 12 years. It is genuinely exciting to see how the frontier models are able to play the game as it was thought to be played - game-play that combines a smart Social Game with an advanced Board Game. Long-term planning, alliances, backstabbing; they can do it all.
 
 At the other end of the scale the smaller models are disappointing. More often than not the models take part in the initial 1901 land-grab, but beyond that they turn passive, not able to make any coherent offensive moves.
+
+More experiments ahead? I am still interested in seeing how X.AI Grok and DeepSeek V4.1 perform. Also - can a human beat the frontier models?
 
 ## References
 
