@@ -8,7 +8,7 @@ Harness + Memory, and `pydip` for rules-exact adjudication.
 ## Repository layout
 
 - `cdk/` — CDK app (TypeScript): data, engine, agent, orchestration, api, and web stacks.
-- `engine/` — forked/ported `pydip`, the sole authority for order legality and adjudication.
+- `engine/` — forked/ported [pydip](https://github.com/taparkins/pydip), the sole authority for order legality and adjudication.
 - `lib/agents/`, `lib/api/`, `lib/config/`, `lib/orchestration/` — Python Lambda source.
 - `web/` — Cloudscape React SPA (New Game, Replay, Scoreboard).
 - `scripts/` — operational scripts (local API server, smoke game, log/memory inspection).
@@ -26,3 +26,14 @@ at the repo root documents the common commands (`make help`).
 
 Bugs and features are tracked as GitHub issues; decisions, validation evidence, and follow-up work
 are recorded in pull request descriptions rather than in a standalone progress log.
+
+## Credits
+
+- [pydip](https://github.com/taparkins/pydip) by Aric Parkinson (MIT License). Forked into
+  `engine/vendor/pydip/` with its original license retained; see
+  [engine/vendor/pydip/UPSTREAM.md](engine/vendor/pydip/UPSTREAM.md).
+- Board map [`diplomacy.svg`](https://github.com/gsidsid/diplomacy) from gsidsid's
+  `diplomacy` project, vendored at [web/src/assets/diplomacy.svg](web/src/assets/diplomacy.svg)
+  with its labels retyped to `DejaVu Serif`. The upstream README permits reuse: "Don't have time
+  to finish this project right now so feel free to use any of this to bootstrap your own."
+  The project has no formal license file.
