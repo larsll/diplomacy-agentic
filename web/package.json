@@ -15,6 +15,7 @@
     "test": "vitest run",
     "coverage": "vitest run --coverage",
     "export:animation": "tsx scripts/export-game-animation.ts",
+    "export:evaluation-images": "tsx scripts/render-evaluation-images.ts",
     "preview": "vite preview"
   },
   "dependencies": {
