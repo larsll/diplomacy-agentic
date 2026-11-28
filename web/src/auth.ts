@@ -20,9 +20,12 @@ interface CognitoConfig {
   redirectUri: string;
 }
 
+// Static showcase builds (VITE_STATIC_DATA=1) have no backend, hence no sign-in.
+export const STATIC_DATA = import.meta.env.VITE_STATIC_DATA === "1";
+
 // Leaving VITE_COGNITO_* unset targets scripts/local_api_server.py, which has no authorizer.
 function isAuthDisabled(): boolean {
-  return !import.meta.env.VITE_COGNITO_DOMAIN || !import.meta.env.VITE_COGNITO_CLIENT_ID;
+  return STATIC_DATA || !import.meta.env.VITE_COGNITO_DOMAIN || !import.meta.env.VITE_COGNITO_CLIENT_ID;
 }
 
 function config(): CognitoConfig {
@@ -154,6 +157,7 @@ function idTokenGroups(idToken: string): string[] {
  * creator, matching the local fake user's group.
  */
 export function getUserRole(): UserRole | null {
+  if (STATIC_DATA) return "viewer";
   if (isAuthDisabled()) return "creator";
   const idToken = loadSession()?.idToken;
   if (!idToken) return null;
