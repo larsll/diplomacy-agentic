@@ -1,36 +1,36 @@
 # Can LLMs master a strategy board game?
 
-Rumors have it that AGI is just around the corner. Is it true? Are Large Language Models are capable of mastering a complex strategy board game? Can they combine the required long-term strategic thinking with creative problem solving? And what about social interactions? To find out, I brought back a board game from the 60's and let 11 LLMs play.
+Rumors have it that AGI is just around the corner. Is it true? Are Large Language Models capable of mastering a complex strategy board game? Can they combine the required long-term strategic thinking with creative problem solving? And what about social interactions? To find out, I brought back a board game from the 60's and let 11 LLMs play.
 
 ## Introduction
 
-Diplomacy is a classic strategy board game. It was first released in the early 60's, set Europe in 1901 with seven powers - Austria, England, France, Germany, Italy, Russia and Turkey - lined up against each other. Unlike most strategy games, it is not a "war game" in the traditional sense; it is a social and psychological game where social skills like negotiation and persuation are as equally important as moving the pieces on the board.
+Diplomacy is a classic strategy board game. It was first released in the early 60's and set Europe in 1901 with seven powers - Austria, England, France, Germany, Italy, Russia and Turkey - lined up against each other. Unlike most strategy games, it is not a "war game" in the traditional sense; it is a social and psychological game where social skills like negotiation and persuasion are as equally important as moving the pieces on the board.
 
 Compared to other games a few things stand out:
 - Simple mechanics: All units have the same strength. Every unit moves one field per phase. To win a battle units must provide each other with offensive or defensive support. 2 attackers beat 1 defender, 3 defenders beat 2 attackers and so on. You can have as many units as you control supply centers.
 - Negotiations: Before orders are submitted the powers negotiate. New alliances are forged, others are broken. 
-- Zero luck: No dice means no randomness. Fate depends on negotiation, and if your alliance partners end up doing what they promised to do. 
-- Simultaneous movement: Contrary to classical games such as Risk or Civilization, everyting happens in parallel. All orders are written down, revealed and resolved at the same time. 
+- Zero luck: No dice means no randomness. Fate depends on negotiation, and on whether your alliance partners end up doing what they promised. 
+- Simultaneous movement: Unlike classical games such as Risk or Civilization, everything happens in parallel. All orders are written down, revealed and resolved at the same time. 
 
-To win, a player must master both the Social Game - the art of forging and breaking alliances - and the Board Game - the science of optimally moving the pieces on the map. The game is not won on the Board as no power is strong enough to get an upper hand without help of others.  
+To win, a player must master both the Social Game - the art of forging and breaking alliances - and the Board Game - the science of optimally moving the pieces on the map. The game is not won on the Board as no power is strong enough to get the upper hand without the help of others.  
 
 For an LLM-Based AI Agent this is a complex challenge. Can a model combine the mastery of short and long-term Board Game mechanics with the soft-skills required to build and betray alliances? To betray before being betrayed? It will require short, medium and long term strategy together with flawless tactical execution. Mastering the simple game mechanics is not simple, and a single wrong move can destroy an entire game.
 
-So, who will win? Will it be one of the expensive frontier models like GPT-6 Sol or Claude 5.5 Opus, or will a dark-horse emerge?
+So, who will win? Will it be one of the expensive frontier models like GPT-6 Sol or Claude Opus 5.5, or will a dark-horse emerge?
 
-##  Experimental Design
+## Experimental Design
 
 The experiment involved using AI at several levels, and can be framed as "using Agentic AI to develop a software solution that uses a modern Agentic AI framework to allow several Agents to play a strategic board game against each other". 
 
-The game itself was developed as an AWS cloud-native application using Amazon Bedrock Agent Core for managing the agents and Step Functions to manage the overall game-flow. At the core of the solution is an abandoned python library (PyDIP) which would perform the resolution of all the submitted orders according to the rules of the game. It is deterministic, and without AI involvement.
+The game itself was developed as an AWS cloud-native application using Amazon Bedrock Agent Core for managing the agents and Step Functions to manage the overall game-flow. At the core of the solution is an abandoned Python library ([PyDIP](https://github.com/taparkins/pydip)) which performs the resolution of all the submitted orders according to the rules of the game. It is deterministic, and without AI involvement.
 
-11 models were called upon to play each other across 6 games of up to 15 years. Each game was crafted to have a balanced set of powers (based on their tier). Across games each model should have the opportunity to play different powers as some powers are traditionally seen as strong, others as weaker - primarily based on the position on the map. 
+11 models were called upon to play each other across 6 games of up to 15 years. Each game was crafted to have a balanced set of powers (based on their tier). Across games each model should have the opportunity to play different powers as some powers are traditionally seen as strong and others as weaker - primarily based on the position on the map. 
 
-The models were picked to get a mix of frontier models and smaller open models (20B-30B range). All models were available on Amazon Bedrock or Ollama Cloud. The extreme-frontier models (Claude Fable and GPT-6 Astra) were excluded in this round due to expected high cost. Poor game compatibility put some candidates out of the race before it started: GPT-OSS 120B was disqualified due to poor tool use capabilities causing excessive retries and Grok 4.7 was disqualified due to frequent timeouts. Qwen 3 32B was left out as the 32k context proved too limiting.
+The models were picked to get a mix of frontier models and smaller open models (20B-30B range). All models were available on Amazon Bedrock or Ollama Cloud. The extreme-frontier models (Claude Fable and GPT-6 Astra) were excluded in this round due to expected high cost. Poor game compatibility put some candidates out of the race before it started: GPT-OSS 120B was disqualified due to poor tool use capabilities causing excessive retries and Grok 4.7 was disqualified due to frequent timeouts. Qwen3 32B was left out as the 32k context proved too limiting.
 
-Early tests showed that all models knew the basics of the game without any instructions -- the game is old, and its rules were likely part of the training data -- but some models had a 'faded memory' so it was decided to provide all models with a comprehensive system prompt which included the rules of the game as well as an adjacency map telling the models which provinces are adjacent to each other. The models were not told that the game would terminate after 15 years if there was no winner. 
+Early tests showed that all models knew the basics of the game without any instructions — the game is old, and its rules were likely part of the training data — but some models had a 'faded memory' so it was decided to provide all models with a comprehensive system prompt which included the rules of the game as well as an adjacency map telling the models which provinces are adjacent to each other. The models were not told that the game would terminate after 15 years if there was no winner. 
 
-The agent framework was configured to keep the previous 5 years of agent interaction in context, beyond that only an agent-written per-phase diary was kept. The models where configured to use medium (or similar) thinking effort where this was configurable. 
+The agent framework was configured to keep the previous 5 years of agent interaction in context, beyond that only an agent-written per-phase diary was kept. The models were configured to use medium (or similar) thinking effort where this was configurable. 
 
 ### The contenders
 
@@ -80,7 +80,7 @@ The final supply-center count per power (🏆 = winner, - = eliminated) provides
 
 ### Power-adjusted scoring
 
-To find out which model is the best we need to look at different possible ways of measuring strength. The easiest metric is the see how many supply centers a power gains (or loses) during a game. (All powers start with 3 supply centers, the only exception is Russia which starts with 4.). This metric does not take into consideration that some powers, on-average, have advantage over others, primarily based on the location on the map. It is easier to play if your back is covered by the sea or the edge of the map, than being in the middle, with competing powers on three or four sides.
+To find out which model is the best we need to look at different possible ways of measuring strength. The easiest metric is to see how many supply centers a power gains (or loses) during a game. (All powers start with 3 supply centers, except Russia, which starts with 4.). This metric does not take into consideration that some powers, on average, have an advantage over others, primarily based on the location on the map. It is easier to play if your back is covered by the sea or the edge of the map, than being in the middle, with competing powers on three or four sides.
 
 One approach to compensate for this is the [Hurst Tournament Scoring system](https://diplomaticon.com/2021/10/09/hurst-tournament-scoring-system/). It defines a seat's score as its final SC minus the mean final SC of its power across all six games. A model's score is the mean over its seat's scores.
 
@@ -106,10 +106,10 @@ Per-seat HTS scores by model and game (power in brackets). Mean is the HTS score
 
 ### Model performance
 
-Beyond the number of supply centers gained I defined some secondary metrics that attempt to get a better undertanding for why models perform well (or not):
-- *Order complexity*: To which extent is the model able to successfully orchestrate complex moves, combining forces of multiple units, either through convoys or offensive supports. Extra bonus for aligning moves with an ally. It says something about the models ability to plan and execute complex activities.
+Beyond the number of supply centers gained I defined some secondary metrics that attempt to get a better understanding of why models perform well (or not):
+- *Order complexity*: To which extent is the model able to successfully orchestrate complex moves, combining forces of multiple units, either through convoys or offensive supports. Extra bonus for aligning moves with an ally. It says something about the model's ability to plan and execute complex activities.
 - *Offensive vs. defensive orders*: This is the ratio between offensive action (moves and associated supports) and defensive action (hold and defensive support). Offensive moves require more creativity as the model has to define a goal (e.g. capture a supply center) and find a way to achieve it. The right defensive strategy is needed to avoid losing supply centers in the rear when all the units are on the attack.
-- *Success rate*: Planning complex offensive action is good, but only when the orders go through as intended one is successful. Does a skirmish end as a victory, a tie or a defeat? A high success rate depends on a model's ability to take the opposing powers' expected moves into consideration when planning its own moves. 
+- *Success rate*: Planning complex offensive action is good, but it only pays off when the orders go through as intended. Does a skirmish end as a victory, a tie or a defeat? A high success rate depends on a model's ability to take the opposing powers' expected moves into consideration when planning its own moves. 
 
 #### Order complexity
 
@@ -177,19 +177,19 @@ read those cells with care.
 | Gemma 4 31B | 45% (20/44) | 67% (2/3) | 43% (3/7) | 46% (25/54) |
 | Qwen3 32B (unscored) | 19% (6/32) | 0% (0/2) | – | 18% (6/34) |
 
-**Lesson 1**: AI Agents are able to play complex boards game like Diplomacy. The good models genuinely master the game, playing it much like humans would. Poor models only barely handle the basics, and often end up with a high degree of defensive moves as they lack the creativity to play the offensive game.
+**Lesson 1**: AI Agents are able to play complex board games like Diplomacy. The good models genuinely master the game, playing it much like humans would. Poor models only barely handle the basics, and often end up with a high degree of defensive moves as they lack the creativity to play the offensive game.
 
-A successful model combines a high-degree of high or medium complexity orders (>30%) with a high move success rate (>70%). GPT-6.1 Terra, Claude Opus 5.5 and GPT-6 Sol all are very similar in those metrics. A disappointing outlier was Claude Sonnet 5.5, which had a promising 34% of high or medium complexity orders, but where a meager 55% move success rate lead to the second-to-last spot. 
+A successful model combines a high degree of high or medium complexity orders (>30%) with a high move success rate (>70%). GPT-6.1 Terra, Claude Opus 5.5 and GPT-6 Sol all are very similar in those metrics. A disappointing outlier was Claude Sonnet 5.5, which had a promising 34% of high or medium complexity orders, but where a meager 55% move success rate led to the second-to-last spot. 
 
 Further research should go into investigating how the thinking effort impacts game performance. Documentation is scarce. Trial and error seems to be the name of the game.
 
 ### Cost analysis
 
-Playing Diplomacy with 7 powers and a narrator and paying by the token via ordinary API pricing, is prohibitively expensive. Combined, the 6 games came out at about $200 for tokens + change for the AWS cloud native services. The cheapest game was $24, the most expensive one stopped at $42.
+Playing Diplomacy with 7 powers and a narrator and paying by the token via ordinary API pricing is prohibitively expensive. Combined, the 6 games came to about $200 in tokens, plus change for the AWS cloud-native services. The cheapest game was $24, the most expensive one stopped at $42.
 
-The biggest cost-driver are the input tokens. Most models end up with an average context size of 75'000 to 150'000 tokens. With 150 to 200 calls per game, that means that some models consume more than 25 million input tokens per game. The $42-game consumed more than 126 million input tokens! Luckily about 90% are cached, reducing the bill substantially. Output tokens on the other hand are less of an issue with between 20'000 and 200'000 tokens, per power, per game.
+The biggest cost driver is input tokens. Most models end up with an average context size of 75'000 to 150'000 tokens. With 150 to 200 calls per game, that means that some models consume more than 25 million input tokens per game. The $42-game consumed more than 126 million input tokens! Luckily, about 90% are cached, reducing the bill substantially. Output tokens on the other hand are less of an issue with between 20'000 and 200'000 tokens, per power, per game.
 
-**Lesson 2**: Agentic AI is expensive. Combining a moderate context size with frequent agent calls turns out to be costly, something that caching only partially offsets.
+**Lesson 2**: Agentic AI is expensive. Combining a large context size with frequent agent calls turns out to be costly, something that caching only partially offsets.
 
 Further research should go into investigating how a smaller context window, or alternatively a more active memory management, impacts game performance.
 
@@ -197,11 +197,11 @@ Further research should go into investigating how a smaller context window, or a
 
 This experiment was a small one. 
 
-The results are tainted by the fact that some models poor performers. Powers neighbouring a weak power will immediately benefit from it, and this could have skewed the results in my experiment. The effecrt probably explains why Italy was such a strong power in the game. Italy has a lot of neighbours, which in a normal game is a disadvantage, but if on average two of these are poor performance, it will open up the game, and the disadvantage quickly turns in to an advantage.
+The results are tainted by the fact that some models are poor performers. Powers neighbouring a weak power will immediately benefit from it, and this could have skewed the results in my experiment. The effect probably explains why Italy was such a strong power in the game. Italy has a lot of neighbours, which in a normal game is a disadvantage, but if on average two of these are poor performers, it will open up the game, and the disadvantage quickly turns into an advantage.
 
 
 
 ## Conclusion
  
-The clear winner is GPT-6.1 Terra. It has the higest score and comes with a cost that is about 1/5th of Claude Opus 5.5, the runner-up, who on the other hand was the only model that managed to secure a sole victory as it won Game 3 as France after 12 years. It is also interesting to see that only the top 4 models genuinely master the game.
+The clear winner is GPT-6.1 Terra. It has the highest score and comes with a cost that is about 1/5th of Claude Opus 5.5, the runner-up, who on the other hand was the only model that managed to secure a sole victory as it won Game 3 as France after 12 years. It is also interesting to see that only the top 4 models genuinely master the game.
 
