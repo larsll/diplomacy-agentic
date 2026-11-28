@@ -5,6 +5,8 @@ mediated by an orchestrator, with a deterministic engine handling order adjudica
 CDK (TypeScript), Step Functions, Lambda, DynamoDB, Cognito, API Gateway, Amazon Bedrock AgentCore
 Harness + Memory, and `pydip` for rules-exact adjudication.
 
+![Game 3: Claude Opus 5.5 wins as France](docs/evaluation/game3-france-win.webp)
+
 ## Repository layout
 
 - `cdk/` — CDK app (TypeScript): data, engine, agent, orchestration, api, and web stacks.
