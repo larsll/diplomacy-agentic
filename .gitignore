@@ -24,6 +24,8 @@ cdk/lib/*.d.ts
 
 # AWS CDK
 cdk.out/
+# AWS Emulator install and the `emulator` cloud assembly (make test.emulator)
+.emulator/
 # Context cache from lookups (e.g. route53.HostedZone.fromLookup); machine-generated
 # and embeds account/region specifics, so keep it out of the repo.
 cdk/cdk.context.json

@@ -20,5 +20,5 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 python_version = "3.14"
 strict = true
 mypy_path = ["lib"]
-exclude = ["engine/vendor/", "cdk/cdk.out/", "scripts/tests/"]
+exclude = ["engine/vendor/", "cdk/cdk.out/", "scripts/tests/", "^\\.emulator/"]
 ignore_missing_imports = true

@@ -14,6 +14,8 @@ tracked as GitHub issues and pull requests, not in `PLAN.md`/`PROGRESS.md`.
 - CDK: `cd cdk && npm install && npm test && npx cdk synth`
 - Python setup: `python3.14 -m venv .venv`, activate it, then `pip install -r requirements-dev.txt`
 - Python Levels 0-1: `make test.python test.scripts`
+- Orchestration flow tests against AWS Emulator (opt-in, Linux, no AWS credentials or Docker):
+  `make test.emulator`; see `tests/emulator/README.md`.
 - Python quality checks: `make format-check.python`, `make lint.python`, and `make typecheck.python`
   (agents/api/config/orchestration live under `lib/`; `PYTHONPATH=lib` is exported automatically
   by the root Makefile).
@@ -21,7 +23,7 @@ tracked as GitHub issues and pull requests, not in `PLAN.md`/`PROGRESS.md`.
 - Run Python tools by name (`pytest`, `ruff`, `mypy`, `pip`) after `.venv` is activated; VS Code terminals activate the selected workspace environment automatically.
 - In a persistent terminal, activate `.venv` once as a separate command. Run subsequent commands without a `source ... &&` prefix so command auto-approval remains stable.
 - Add `--no-cli-pager` to every `aws` CLI command so agent-run commands never open an interactive pager.
-- Step Functions Local and moto tests require Docker; see `orchestration/tests/README.md` when present.
+- `moto` tests run in-process and need neither Docker nor AWS credentials.
 
 ## Workflow
 - Every fix or feature starts from an up-to-date `main`, on a new branch (never commit directly to

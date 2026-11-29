@@ -36,8 +36,18 @@ const webDomainName = app.node.tryGetContext("webDomainName") as string | undefi
 const externalProviders = parseExternalProvidersContext(
   app.node.tryGetContext("externalProviders"),
 );
+// Optional: -c bundlePythonDependencies=false skips the Docker-based pip bundling of the Python
+// Lambda layers. Only for synth-only uses such as `make emulator.synth`; never deploy the result.
+const bundlePythonDependencies = app.node.tryGetContext("bundlePythonDependencies") !== "false";
 
-new AiDiplomacyStage(app, namespace, { env, namespace, retain, webDomainName, externalProviders });
+new AiDiplomacyStage(app, namespace, {
+  env,
+  namespace,
+  retain,
+  webDomainName,
+  externalProviders,
+  bundlePythonDependencies,
+});
 
 // Lets IAM policies scope access by aws:ResourceTag for resources whose CDK-generated
 // name doesn't include the stack name (e.g. Step Functions state machines).
