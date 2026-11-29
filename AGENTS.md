@@ -14,8 +14,8 @@ tracked as GitHub issues and pull requests, not in `PLAN.md`/`PROGRESS.md`.
 - CDK: `cd cdk && npm install && npm test && npx cdk synth`
 - Python setup: `python3.14 -m venv .venv`, activate it, then `pip install -r requirements-dev.txt`
 - Python Levels 0-1: `make test.python test.scripts`
-- Orchestration flow tests against AWS Emulator (opt-in, Linux, no AWS credentials or Docker):
-  `make test.emulator`; see `tests/emulator/README.md`.
+- Orchestration flow tests against AWS Emulator (Linux, no AWS credentials or Docker; CI job
+  `emulator`): `make test.emulator`; see `tests/emulator/README.md`.
 - Python quality checks: `make format-check.python`, `make lint.python`, and `make typecheck.python`
   (agents/api/config/orchestration live under `lib/`; `PYTHONPATH=lib` is exported automatically
   by the root Makefile).

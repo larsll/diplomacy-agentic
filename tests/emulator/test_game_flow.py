@@ -39,12 +39,14 @@ def _assert_ended_naturally(run: GameRun) -> None:
     assert run.frames[-1]["type"] == "GAME_END"
 
 
-def test_turn_limit_game_completes_and_api_reports_completed(deploy: Deploy) -> None:
+def test_two_year_game_completes_and_api_reports_completed(deploy: Deploy) -> None:
     app = deploy()
-    run = app.play(SHORT_GAME)
+    run = app.play(_config(maxGameTurns=2))
 
     _assert_ended_naturally(run)
     assert run.states_entered()[-1] == "WriteGameEnd"
+    # The year-end path advances the turn counter exactly once before the turn limit ends it.
+    assert run.states_entered().count("IncrementTurn") == 1
     # Every frame got a distinct, gap-free sequence number from the atomic counter.
     assert [frame["SK"] for frame in run.frames] == [
         f"FRAME#{sequence:05d}" for sequence in range(1, len(run.frames) + 1)
@@ -53,7 +55,18 @@ def test_turn_limit_game_completes_and_api_reports_completed(deploy: Deploy) -> 
     assert run.frames[0]["phase"] == "1901-SPRING-MOVEMENT"
     assert not run.frames_of("DEGRADED_EVENT")
     resolved = [frame["phase"] for frame in run.frames_of("RESOLUTION")]
-    assert resolved == ["1901-SPRING-MOVEMENT", "1901-FALL-MOVEMENT", "1901-WINTER-ADJUSTMENT"]
+    assert resolved == [
+        f"{year}-{season}"
+        for year in (1901, 1902)
+        for season in ("SPRING-MOVEMENT", "FALL-MOVEMENT", "WINTER-ADJUSTMENT")
+    ]
+    # The narrator runs before each negotiation: Spring and Fall of both years (Winter has none).
+    assert [frame["phase"] for frame in run.frames_of("NARRATION")] == [
+        "1901-SPRING-MOVEMENT",
+        "1901-FALL-MOVEMENT",
+        "1902-SPRING-MOVEMENT",
+        "1902-FALL-MOVEMENT",
+    ]
     standings = run.frames_of("GAME_END")[0]["payload"]["standings"]
     assert {standing["power"] for standing in standings} == POWERS
 
@@ -68,7 +81,7 @@ def test_turn_limit_game_completes_and_api_reports_completed(deploy: Deploy) -> 
     assert run.meta["status"] == "COMPLETED"
     assert run.meta["stats"]["endReason"] == "TURN_LIMIT"
     assert run.meta["stats"]["frameCount"] == len(run.frames)
-    assert run.meta["stats"]["turnCount"] == 2
+    assert run.meta["stats"]["turnCount"] == 4
 
 
 @pytest.mark.parametrize(("not_ready", "expected_rounds"), [(False, [1]), (True, [1, 2, 3])])
@@ -131,6 +144,21 @@ def test_narrator_infra_failure_clears_narration_and_the_game_continues(deploy: 
     assert not run.frames_of("NARRATION")
 
 
+def test_diary_infra_failure_is_degraded_and_the_game_continues(deploy: Deploy) -> None:
+    run = deploy({"fail": {"DIARY": ["ITALY"]}}).play(SHORT_GAME)
+
+    # ITALY still negotiates and submits orders, so it is not immobilized.
+    _assert_ended_naturally(run)
+    degraded = _degraded(run, "DIARY")
+    # The Spring and Fall diaries, then the Winter builds diary.
+    assert len(degraded) == 3
+    assert {(event["power"], event["reason"], event["fallback"]) for event in degraded} == {
+        ("ITALY", "TIMEOUT", "SKIP")
+    }
+    assert {"WriteDiaryInfraFailure", "WriteBuildsDiaryInfraFailure"} <= set(run.states_entered())
+    assert "ITALY" not in {frame["payload"]["power"] for frame in run.frames_of("DIARY_ENTRY")}
+
+
 def test_immobilized_power_aborts_the_game(deploy: Deploy) -> None:
     every_stage = {stage: ["FRANCE"] for stage in ("NEGOTIATION", "ORDERS", "DIARY")}
     run = deploy({"fail": every_stage}).play(_config(maxImmobilizedSeasons=1))
@@ -163,7 +191,10 @@ def test_exceeding_the_budget_stops_the_game_after_the_season(deploy: Deploy) ->
     assert run.meta["totalSpendUsd"] == 7
 
 
-def test_dislodged_unit_gets_a_retreat_phase(deploy: Deploy) -> None:
+@pytest.mark.parametrize("failing_stage", [None, "RETREATS", "BUILDS"])
+def test_dislodged_unit_gets_a_retreat_phase_and_a_winter_build(
+    deploy: Deploy, failing_stage: str | None
+) -> None:
     move = {"type": "MOVE"}
     scenario = {
         "orders": {
@@ -184,18 +215,32 @@ def test_dislodged_unit_gets_a_retreat_phase(deploy: Deploy) -> None:
             },
         }
     }
-    run = deploy(scenario).play(SHORT_GAME)
+    run = deploy({**scenario, "fail": {failing_stage: ["AUSTRIA"]} if failing_stage else {}}).play(
+        SHORT_GAME
+    )
 
     _assert_ended_naturally(run)
+    # Only the dislodged power retreats, and only AUSTRIA (2 units, 3 centers) adjusts in Winter.
     assert run.states_entered().count("InvokeRetreatTurn") == 1
-    retreat_orders = [
-        frame["payload"]["power"]
-        for frame in run.frames_of("ORDER_SUBMITTED")
-        if frame["phase"] == "1901-FALL-RETREAT"
+    assert run.states_entered().count("InvokeBuildTurn") == 1
+    submitted = {
+        (frame["phase"], frame["payload"]["power"]) for frame in run.frames_of("ORDER_SUBMITTED")
+    }
+    expected_turns = {"RETREATS": "1901-FALL-RETREAT", "BUILDS": "1901-WINTER-ADJUSTMENT"}
+    for stage, phase in expected_turns.items():
+        assert ((phase, "AUSTRIA") in submitted) is (stage != failing_stage)
+    degraded = [
+        (frame["phase"], frame["payload"]["stage"], frame["payload"]["fallback"])
+        for frame in run.frames_of("DEGRADED_EVENT")
     ]
-    assert retreat_orders == ["AUSTRIA"]
+    if failing_stage is None:
+        assert degraded == []
+    else:
+        fallback = {"RETREATS": "DISBAND", "BUILDS": "SKIP"}[failing_stage]
+        assert degraded == [(expected_turns[failing_stage], failing_stage, fallback)]
+
     final_board = run.frames_of("BOARD_STATE")[-1]["payload"]
     galicia = [unit for unit in final_board["units"] if unit["location"] == "Galicia"]
     assert galicia == [{"power": "RUSSIA", "type": "ARMY", "location": "Galicia"}]
-    # The dislodged army had no retreat order, so it was disbanded.
+    # The dislodged army had no retreat order, so it was disbanded; no build was ordered.
     assert sum(unit["power"] == "AUSTRIA" for unit in final_board["units"]) == 2

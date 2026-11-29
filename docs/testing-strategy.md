@@ -21,14 +21,20 @@ suite.
   network, no cost.
 - `cdk/test/` — `aws-cdk-lib/assertions` (`Template.fromStack(...)`) against synthesized
   CloudFormation: table key schemas, IAM least-privilege, presence of `Catch` blocks on Task
-  states. Runs as part of `cdk synth`, catches infra regressions before any real deploy.
+  states, and the state-machine invariants a played game cannot trigger (Lambda 409 and
+  throttling retriers on every task, Catch telemetry, logging/tracing, the negotiation gate for
+  eliminated powers). Runs as part of `cdk synth`, catches infra regressions before any real
+  deploy. How the states connect is checked by playing games (next item), not by matching the
+  definition text.
 - `tests/emulator/` — orchestration flow tests on [AWS Emulator](https://docs.aws.amazon.com/emulator/latest/userguide/what-is-service.html)
-  (`make test.emulator`; Linux, no AWS credentials, no Docker). Each test plays a short game
-  through `create_game` on the synthesized state machine, with the template's IAM policies and the
-  real frame writer, budget/immobility checks and `pydip` engine; only the AgentCore-backed agent
-  turns are scripted. Covers the natural game end and API status reconciliation, negotiation
-  rounds, degraded negotiation/orders/narration turns, the immobility abort, the budget stop and a
-  retreat phase. Opt-in and not yet in CI; see `tests/emulator/README.md`.
+  (`make test.emulator`, CI job `emulator`; Linux, no AWS credentials, no Docker). Each test plays
+  a short game through `create_game` on the synthesized state machine, with the template's IAM
+  policies and the real frame writer, budget/immobility checks and `pydip` engine; only the
+  AgentCore-backed agent turns are scripted. Covers a two-year game ending at the turn limit with
+  API status reconciliation, negotiation rounds, degraded negotiation/orders/narration/diary/
+  retreat/build turns, the immobility abort, the budget stop, and a retreat phase followed by a
+  Winter build. Solo victory and last-power-standing endings are not played. See
+  `tests/emulator/README.md`.
 
 **Level 2 — AgentCore Harness and Memory, deterministic where possible. Run on every commit.**
 - `lib/agents/tests/fixtures/` — Harness request/response fixtures for successful tool calls,

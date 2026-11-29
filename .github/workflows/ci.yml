@@ -61,3 +61,26 @@ jobs:
       - run: npm install
       - run: npm run lint
       - run: npm test
+
+  # Plays short games on the synthesized state machine in AWS Emulator; see tests/emulator/README.md.
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - run: make install.cdk
+      - id: emulator
+        run: echo "version=$(sed -n 's/^EMULATOR_VERSION ?= //p' Makefile)" >> "$GITHUB_OUTPUT"
+      # Only this repository's runs write the cache, after install_aws_emulator.sh verified the
+      # package signature, so a cache hit skips the ~230 MB download without skipping that check.
+      - uses: actions/cache@v4
+        with:
+          path: .emulator/${{ steps.emulator.outputs.version }}
+          key: aws-emulator-${{ steps.emulator.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+      - run: make test.emulator
