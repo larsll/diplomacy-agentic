@@ -77,7 +77,7 @@ describe("GameConfigModal (issue #119)", () => {
     expect(dialog).toHaveTextContent("global.unknown.model-x");
     // Prompt override surfaces as additional context
     expect(dialog).toHaveTextContent("Play more aggressively.");
-    expect(dialog).toHaveTextContent("Memory window: 3 game years");
+    expect(dialog).toHaveTextContent("Memory window: 3 earlier game years");
     // Timing
     expect(dialog).toHaveTextContent("Max negotiation rounds: 5");
     expect(dialog).toHaveTextContent("Max messages per agent per round: 9");

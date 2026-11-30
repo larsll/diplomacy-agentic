@@ -127,6 +127,11 @@ class YearWindowConversationManager(ConversationManager):
         self.keep_years = keep_years
         self._diary_entries: list[dict[str, str]] = []
 
+    @property
+    def _years_in_context(self) -> int:
+        """``keep_years`` complete earlier years plus the current, still unfinished, one."""
+        return self.keep_years + 1
+
     def restore_from_session(self, state: dict[str, Any]) -> list[Message] | None:
         if state.get("__name__") != self.__class__.__name__:
             # Sessions written by the former summarizing manager keep only their trim offset.
@@ -140,12 +145,12 @@ class YearWindowConversationManager(ConversationManager):
         return {"diary_entries": self._diary_entries, **super().get_state()}
 
     def apply_management(self, agent: Agent, **kwargs: Any) -> None:
-        self._trim(agent, self.keep_years)
+        self._trim(agent, self._years_in_context)
 
     def reduce_context(self, agent: Agent, e: Exception | None = None, **kwargs: Any) -> None:
         years = len(dict.fromkeys(year for year in _message_years(agent.messages) if year))
         # An overflow always drops at least the oldest year, even inside the window.
-        keep = self.keep_years if e is None else min(self.keep_years, years - 1)
+        keep = self._years_in_context if e is None else min(self._years_in_context, years - 1)
         if keep >= 1 and self._trim(agent, keep):
             return
         if e is not None:

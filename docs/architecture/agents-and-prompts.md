@@ -69,7 +69,7 @@ owns game-phase sequencing and all business decisions.
 - Long-term memory retains explicit strategy summaries, commitments, risks, and observations across
   sessions — never hidden chain-of-thought; agents write concise strategic notes via `diary_entry`
   instead.
-- The Runtime's in-context history is a window of the last `memoryWindowYears` game years (per power, default 5); the power's own
+- The Runtime's in-context history is a window of the current game year plus the last `memoryWindowYears` complete years (per power, default 5); the power's own
   `diary_entry` summaries from dropped years are kept as a digest (see
   [ADR 0013](../adr/0013-year-window-agent-context.md)).
 - The Harness receives only its own memory namespace plus public board state and public press;

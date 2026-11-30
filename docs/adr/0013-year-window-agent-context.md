@@ -1,4 +1,4 @@
-# 13. Agent context is a window of the last five game years plus the power's diary
+# 13. Agent context is a window of the current game year, the last five complete years, and the power's diary
 
 **Status:** Accepted (2026-10-29).
 
@@ -15,8 +15,10 @@ was persisted in the AgentCore session (#138).
 
 - Replace summarization with `YearWindowConversationManager`
   (`runtime/diplomacy_turn_agent/year_window.py`). It makes no model call.
-- Keep the last `memoryWindowYears` game years, configured per power under `powers.<POWER>` in the
-  game config (integer >= 1, default 5). The year of a message comes from the phase in its turn prompt
+- Keep the last `memoryWindowYears` complete game years plus the current, unfinished one,
+  configured per power under `powers.<POWER>` in the game config (integer >= 1, default 5). With
+  a window of 1, 1901 is still in context during 1902 and is compressed at 1903's first prompt.
+  The year of a message comes from the phase in its turn prompt
   (`1905-FALL-MOVEMENT`); messages without one belong to the preceding prompt's year. History is
   cut only at a year's first prompt, so tool calls and results stay paired.
 - When years are dropped, the power's own `diary_entry` summaries and plans from them are kept in
@@ -43,7 +45,8 @@ was persisted in the AgentCore session (#138).
   provider's prompt cache for the power once a year, instead of on every turn.
 - A power forgets older press, orders and board states. It keeps its own diary and gets the
   current board state in each phase.
-- Five years must fit the smallest model context. At about 25k tokens per year, Haiku 4.5 uses
-  roughly 60% of its window; a game with more negotiation rounds or a smaller-context model may
-  still overflow, which the overflow path then handles one year at a time.
+- Six years (five complete plus the current one) must fit the smallest model context. At about
+  25k tokens per year, Haiku 4.5 uses roughly 75% of its window; a game with more negotiation
+  rounds or a smaller-context model may still overflow, which the overflow path then handles one
+  year at a time.
 - The digest grows by one entry per diary turn and is never pruned.

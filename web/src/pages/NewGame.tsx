@@ -183,12 +183,12 @@ export default function NewGame() {
               },
               {
                 id: "memoryWindow",
-                header: "Memory window (game years)",
+                header: "Memory window (earlier game years)",
                 cell: (item) => (
                   <Input
                     type="number"
                     inputMode="numeric"
-                    ariaLabel={`Memory window in game years for ${item.power}`}
+                    ariaLabel={`Memory window in earlier game years for ${item.power}`}
                     placeholder={String(defaultConfig?.powers[item.power]?.memoryWindowYears ?? "")}
                     value={memoryWindows[item.power] ?? ""}
                     onChange={({ detail }) =>

@@ -77,7 +77,7 @@ def _real_messages(agent: Agent) -> list[Message]:
 
 
 def test_history_within_the_window_is_untouched() -> None:
-    history = _history(1901, 1905)
+    history = _history(1901, 1906)
     agent = _agent(list(history), YearWindowConversationManager(keep_years=5))
 
     agent.conversation_manager.apply_management(agent)
@@ -86,8 +86,26 @@ def test_history_within_the_window_is_untouched() -> None:
     assert agent.conversation_manager.removed_message_count == 0
 
 
+def test_the_window_counts_complete_earlier_years_besides_the_current_one() -> None:
+    manager = YearWindowConversationManager(keep_years=1)
+    agent = _agent([], manager)
+
+    for year in (1901, 1902):
+        agent.messages.extend(_year(year))
+        manager.apply_management(agent)
+    assert agent.messages == _history(1901, 1902)
+
+    agent.messages.extend(_year(1903))
+    manager.apply_management(agent)
+
+    assert manager.removed_message_count == len(_year(1901))
+    assert "1901 SPRING summary" in _text(agent.messages[0])
+    assert "1902 SPRING summary" not in _text(agent.messages[0])
+    assert "1902" in _text(agent.messages[2])
+
+
 def test_years_beyond_the_window_are_dropped_and_diaries_kept() -> None:
-    history = _history(1901, 1907)
+    history = _history(1901, 1908)
     manager = YearWindowConversationManager(keep_years=5)
     agent = _agent(list(history), manager)
 
@@ -118,11 +136,11 @@ def test_the_window_slides_one_year_at_a_time() -> None:
         manager.apply_management(agent)
 
     digest = _text(agent.messages[0])
-    assert manager.removed_message_count == len(_history(1901, 1903))
+    assert manager.removed_message_count == len(_history(1901, 1902))
     assert _real_messages(agent) == played[manager.removed_message_count :]
-    for year in (1901, 1902, 1903):
+    for year in (1901, 1902):
         assert digest.count(f"Summary: {year} SPRING summary") == 1
-    assert "1904 SPRING summary" not in digest
+    assert "1903 SPRING summary" not in digest
 
 
 def test_state_round_trips_through_a_session() -> None:
@@ -248,8 +266,8 @@ def test_each_power_trims_to_its_own_window() -> None:
     short.apply_management(short_agent)
     long.apply_management(long_agent)
 
-    assert "1906" in _text(_real_messages(short_agent)[0])
-    assert "1905 FALL plan" in _text(short_agent.messages[0])
+    assert "1905" in _text(_real_messages(short_agent)[0])
+    assert "1904 FALL plan" in _text(short_agent.messages[0])
     assert long_agent.messages == history
 
 
@@ -265,6 +283,7 @@ def test_a_smaller_window_on_a_restored_session_trims_without_corruption() -> No
 
     assert _is_digest(agent.messages[0])
     assert agent.messages[1]["role"] == "assistant"
-    assert agent.messages[2]["role"] == "user" and "1905" in _text(agent.messages[2])
+    assert agent.messages[2]["role"] == "user" and "1904" in _text(agent.messages[2])
     assert "1901 SPRING summary" in _text(agent.messages[0])
     assert "1903 SPRING summary" in _text(agent.messages[0])
+    assert "1904 SPRING summary" not in _text(agent.messages[0])

@@ -82,7 +82,7 @@ export default function GameConfigModal({
                   <b>{row.power}</b>: {row.label}
                   {row.memoryWindowYears !== undefined ? (
                     <Box color="text-body-secondary" fontSize="body-s" padding="xxs">
-                      Memory window: {row.memoryWindowYears} game years
+                      Memory window: {row.memoryWindowYears} earlier game years
                     </Box>
                   ) : null}
                   {row.promptOverride ? (
