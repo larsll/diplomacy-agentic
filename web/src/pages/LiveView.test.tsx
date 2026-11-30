@@ -20,8 +20,8 @@ vi.mock("../api", async (importOriginal) => ({
 }));
 
 vi.mock("../components/ReplayMap", () => ({
-  default: ({ board }: { board?: BoardPayload }) => (
-    <div data-testid="map">{board?.phase}</div>
+  default: ({ board, orders = [] }: { board?: BoardPayload; orders?: unknown[] }) => (
+    <div data-testid="map" data-orders={orders.length}>{board?.phase}</div>
   ),
 }));
 
@@ -307,7 +307,7 @@ describe("live replay", () => {
     expect(scoreProps()).toMatchObject({
       selectedPhase: SPRING, board: BOARD, phaseFrames: spring, cumulativeFrames: spring,
     });
-    expect(container.querySelector('[data-testid="map"]')?.textContent).toBe(FALL);
+    expect(container.querySelector('[data-testid="map"]')?.textContent).toBe(SPRING);
 
     const winter = frame(5, "1901-WINTER-ADJUSTMENT", "NARRATION", { overview: "Winter briefing" });
     await poll([winter]);
@@ -328,6 +328,23 @@ describe("live replay", () => {
     await click("Pause live updates");
     expect(scoreProps().selectedPhase).toBe(winter.phase);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("draws the selected phase's board and order arrows on the map", async () => {
+    const move = { type: "MOVE", location: "Paris", destination: "Burgundy" };
+    await renderView([
+      frame(1, SPRING, "BOARD_STATE", BOARD),
+      frame(2, SPRING, "ORDER_SUBMITTED", { power: "FRANCE", orders: [move] }),
+      frame(3, FALL, "BOARD_STATE", { ...BOARD, phase: FALL }),
+      frame(4, FALL, "ORDER_SUBMITTED", { power: "FRANCE", orders: [move, { type: "HOLD", location: "Paris" }] }),
+    ]);
+    const map = () => container.querySelector('[data-testid="map"]');
+    expect(map()?.textContent).toBe(FALL);
+    expect(map()?.getAttribute("data-orders")).toBe("2");
+
+    await click("1901 Spring — Movement");
+    expect(map()?.textContent).toBe(SPRING);
+    expect(map()?.getAttribute("data-orders")).toBe("1");
   });
 
   it("does not use future boards for a historical phase with no available board", async () => {
