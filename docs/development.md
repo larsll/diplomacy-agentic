@@ -5,14 +5,14 @@ behind the devcontainer and local-vs-deploy split; it doesn't duplicate the comm
 
 ## Devcontainer rationale
 
-The mix of CDK (TypeScript), Lambda code (Python), a container-image Lambda (`pydip`), Step
-Functions Local, and `moto` benefits from a reproducible, sandboxed environment:
+The mix of CDK (TypeScript), Lambda code (Python), a container-image Lambda (`pydip`) and AWS
+Emulator flow tests benefits from a reproducible, sandboxed environment:
 
 - **Node LTS** — CDK CLI, `aws-cdk-lib`, the React/Cloudscape web app.
 - **Python 3.14** — `engine/`, `lib/agents/`, `lib/api/`, `lib/config/`, `lib/orchestration/`
   (supported by AWS Lambda on Amazon Linux 2023).
-- **Docker-in-Docker** — required for the `pydip` container-image Lambda build, Step Functions
-  Local, and `moto`'s Docker-backed extras.
+- **Docker-in-Docker** — required for the `pydip` container-image Lambda build and the bundled
+  Python Lambda layers at `cdk synth`. (`moto` and the AWS Emulator flow tests don't need it.)
 - **AWS CLI v2 + CDK CLI**, with a mounted (not baked-in) `~/.aws` for credentials.
 - A repository-local `.venv` (Python 3.14) — never install project packages into the system
   interpreter or a user site.
@@ -30,6 +30,9 @@ and `gh auth login` state. Known gap — re-run both after each rebuild.
 **Local (inner loop, inside the devcontainer):**
 - Levels 0–2 testing (see [testing-strategy.md](testing-strategy.md)), `cdk synth`, `cdk diff`,
   `cdk-nag` checks — fast, free, no shared-state risk.
+- `make test.emulator` — plays short games on the synthesized state machine in AWS Emulator
+  (offline, no spend) before a change reaches a deployed stage; see
+  [tests/emulator/README.md](../tests/emulator/README.md).
 - `cdk deploy` to a personal/sandbox namespace (`make deploy namespace=<you>`) for iterating
   against real AWS services without affecting a shared environment.
 

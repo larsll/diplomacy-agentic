@@ -117,6 +117,29 @@ test.scripts: venv					## Run scripts/ unit tests
 test.cdk:						## Run CDK jest tests
 	cd cdk && npm test
 
+##@ AWS Emulator flow tests (see tests/emulator/README.md)
+
+# Pinned so a new emulator release only changes results when bumped deliberately.
+EMULATOR_VERSION ?= 1.0.827
+EMULATOR_DIR := .emulator
+EMULATOR_BIN := $(EMULATOR_DIR)/$(EMULATOR_VERSION)/opt/aws-emulator/bin/aws-emulator
+
+.PHONY: emulator.install emulator.synth test.emulator
+emulator.install: $(EMULATOR_BIN)			## Download, verify and unpack the pinned AWS Emulator into .emulator/
+
+$(EMULATOR_BIN):
+	scripts/install_aws_emulator.sh $(EMULATOR_VERSION) $(EMULATOR_DIR)
+
+# No $(CDK_CONTEXT): the emulator app must not pick up build.config's domain or external providers.
+emulator.synth:						## Synth the app (namespace `emulator`, no Docker bundling) into .emulator/cdk.out
+	cd cdk && npx cdk synth -c namespace=emulator -c bundlePythonDependencies=false \
+	    -o ../$(EMULATOR_DIR)/cdk.out --quiet
+	-@python3 -m scripts.prune_cdk_out $(EMULATOR_DIR)/cdk.out
+
+test.emulator: venv emulator.install emulator.synth	## Run the orchestration flow tests against AWS Emulator
+	AWS_EMULATOR_BIN=$(CURDIR)/$(EMULATOR_BIN) AWS_EMULATOR_CDK_OUT=$(CURDIR)/$(EMULATOR_DIR)/cdk.out \
+	    AWS_EMULATOR_REQUIRED=1 $(VENV_PYTHON) -m pytest tests/emulator
+
 ##@ Lint / format / type-check
 
 .PHONY: lint lint.python lint.cdk lint.web
