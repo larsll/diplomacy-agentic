@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import type { Frame } from "../api";
 import type { TurnTabId } from "./replayFrameHelpers";
@@ -10,8 +10,22 @@ import type { BoardPayload } from "./replayMapSvg";
  * drift apart: the Orders and Adjudication detail tabs draw their orders, dislodged units, builds
  * and disbands on the board of that phase.
  */
-export function usePhaseMap(board: BoardPayload | null | undefined, phaseFrames: Frame[]) {
-  const [activeDetailTab, setActiveDetailTab] = useState<TurnTabId | null>(null);
+export function usePhaseMap(
+  board: BoardPayload | null | undefined,
+  phaseFrames: Frame[],
+  phase: string | null,
+) {
+  const [reported, setReported] = useState<{ phase: string | null; tab: TurnTabId | null }>({
+    phase: null,
+    tab: null,
+  });
+  // The detail tabs report their active tab after rendering. A tab reported for another phase is
+  // ignored, so switching phases never draws the new phase's orders for the previous phase's tab.
+  const activeDetailTab = reported.phase === phase ? reported.tab : null;
+  const setActiveDetailTab = useCallback(
+    (tab: TurnTabId | null) => setReported({ phase, tab }),
+    [phase],
+  );
 
   const orders = useMemo(
     () => ordersForTab(activeDetailTab, phaseFrames),

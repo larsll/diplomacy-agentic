@@ -371,7 +371,7 @@ function LiveView({
   // A phase without its own board uses the last authoritative snapshot known
   // at that point, never a snapshot from a later phase.
   const selectedBoard = useMemo(() => latestBoard(cumulativeFrames), [cumulativeFrames]);
-  const phaseMap = usePhaseMap(selectedBoard?.board, selectedFrames);
+  const phaseMap = usePhaseMap(selectedBoard?.board, selectedFrames, effectiveExpanded);
 
   // Notable events aggregated per phase (degraded / elimination / game end),
   // used by the shared split panel.
@@ -631,7 +631,7 @@ function CompletedGameGrid({
   const { setPanel } = useSplitPanel();
 
   // The Orders and Adjudication detail tabs draw their orders as arrows on the map.
-  const phaseMap = usePhaseMap(selectedTurn?.board, selectedFrames);
+  const phaseMap = usePhaseMap(selectedTurn?.board, selectedFrames, selectedTurn?.phase ?? null);
 
   // Notable events aggregated across all turns (previously the Turns table column).
   const notableEvents = useMemo<NotableEvent[]>(
