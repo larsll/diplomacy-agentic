@@ -31,7 +31,7 @@ import ScoreStatisticsPanel, {
 } from "../components/scoreStatisticsPanel";
 import { FrameTabs } from "../components/replayParts";
 import type { TurnTabId } from "../components/replayFrameHelpers";
-import { adjustmentsForTab, dislodgedForTab, ordersForTab, withRetreatingUnits } from "../components/replayMapOrders";
+import { usePhaseMap } from "../components/usePhaseMap";
 import TurnNavigator from "../components/turnNavigator";
 import GameConfigModal from "../components/gameConfigModal";
 import { PowerModelProvider } from "../components/powerBadge";
@@ -339,7 +339,6 @@ function LiveView({
   const { setPanel } = useSplitPanel();
 
   const phase = latestPhaseInfo(frames, maxNegotiationRounds);
-  const boardRef = latestBoard(frames);
   const groups = useMemo(
     () => groupByPhase(frames, maxNegotiationRounds),
     [frames, maxNegotiationRounds],
@@ -372,6 +371,7 @@ function LiveView({
   // A phase without its own board uses the last authoritative snapshot known
   // at that point, never a snapshot from a later phase.
   const selectedBoard = useMemo(() => latestBoard(cumulativeFrames), [cumulativeFrames]);
+  const phaseMap = usePhaseMap(selectedBoard?.board, selectedFrames);
 
   // Notable events aggregated per phase (degraded / elimination / game end),
   // used by the shared split panel.
@@ -473,8 +473,13 @@ function LiveView({
 
       <Grid gridDefinition={[{ colspan: 4 }, { colspan: 8 }]}>
         <Container header={<Header variant="h3">Current board</Header>}>
-          {boardRef ? (
-            <ReplayMap board={boardRef.board} />
+          {phaseMap.board ? (
+            <ReplayMap
+              board={phaseMap.board}
+              orders={phaseMap.orders}
+              dislodged={phaseMap.dislodged}
+              adjustments={phaseMap.adjustments}
+            />
           ) : (
             <Box color="text-body-secondary">
               No board yet. The board updates from adjudicated results.
@@ -529,7 +534,7 @@ function LiveView({
                       </SpaceBetween>
                     </Divider>
                     {isExpanded ? (
-                      <PowerBadgeModel frames={groupFrames} powerModels={powerModels} modelCatalog={modelCatalog} providers={providers} />
+                      <PowerBadgeModel frames={groupFrames} powerModels={powerModels} modelCatalog={modelCatalog} providers={providers} onActiveTabChange={phaseMap.setActiveDetailTab} />
                     ) : (
                       <Box color="text-body-secondary" fontSize="body-s">
                         {group.frameCount} frame(s) — expand to view.
@@ -626,28 +631,7 @@ function CompletedGameGrid({
   const { setPanel } = useSplitPanel();
 
   // The Orders and Adjudication detail tabs draw their orders as arrows on the map.
-  const [activeDetailTab, setActiveDetailTab] = useState<TurnTabId | null>(null);
-  const mapOrders = useMemo(
-    () => ordersForTab(activeDetailTab, selectedFrames),
-    [activeDetailTab, selectedFrames],
-  );
-
-  const mapAdjustments = useMemo(
-    () => adjustmentsForTab(activeDetailTab, selectedFrames),
-    [activeDetailTab, selectedFrames],
-  );
-
-  // New units are not on the starting board yet, so they are added for the map to mark.
-  const mapBoard = useMemo(() => {
-    if (!selectedTurn?.board) return null;
-    const { board, retreating } = withRetreatingUnits(selectedTurn.board);
-    return { board: { ...board, units: [...board.units, ...mapAdjustments.builtUnits] }, retreating };
-  }, [selectedTurn, mapAdjustments]);
-
-  const mapDislodged = useMemo(
-    () => [...dislodgedForTab(activeDetailTab, selectedFrames), ...(mapBoard?.retreating ?? [])],
-    [activeDetailTab, selectedFrames, mapBoard],
-  );
+  const phaseMap = usePhaseMap(selectedTurn?.board, selectedFrames);
 
   // Notable events aggregated across all turns (previously the Turns table column).
   const notableEvents = useMemo<NotableEvent[]>(
@@ -706,7 +690,12 @@ function CompletedGameGrid({
       </Container>
 
       <Container header={<Header variant="h2">Map</Header>} fitHeight={true}>
-        <ReplayMap board={mapBoard?.board} orders={mapOrders} dislodged={mapDislodged} adjustments={mapAdjustments} />
+        <ReplayMap
+          board={phaseMap.board}
+          orders={phaseMap.orders}
+          dislodged={phaseMap.dislodged}
+          adjustments={phaseMap.adjustments}
+        />
       </Container>
 
       <Container header={<Header variant="h2">Details</Header>} fitHeight={true}>
@@ -716,7 +705,7 @@ function CompletedGameGrid({
         {selectedFrames.length === 0 ? (
           <Box>Select a turn to see its frames.</Box>
         ) : (
-          <PowerBadgeModel frames={selectedFrames} powerModels={powerModels} modelCatalog={modelCatalog} providers={providers} onActiveTabChange={setActiveDetailTab} />
+          <PowerBadgeModel frames={selectedFrames} powerModels={powerModels} modelCatalog={modelCatalog} providers={providers} onActiveTabChange={phaseMap.setActiveDetailTab} />
         )}
         </div>
       </Container>
