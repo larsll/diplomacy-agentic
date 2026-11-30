@@ -37,6 +37,7 @@ export default function NewGame() {
   const [timing, setTiming] = useState<GameConfig["timing"] | null>(null);
   const [maxSpendUsd, setMaxSpendUsd] = useState("5");
   const [promptOverrides, setPromptOverrides] = useState<Record<string, string>>({});
+  const [memoryWindows, setMemoryWindows] = useState<Record<string, string>>({});
   const [modelSelections, setModelSelections] = useState<Record<string, ModelPair>>({});
   const [debugTrace, setDebugTrace] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -99,6 +100,7 @@ export default function NewGame() {
         defaultConfig!.powers,
         modelSelections,
         promptOverrides,
+        memoryWindows,
       );
       const response = await createGame({
         timing: timing!,
@@ -178,6 +180,22 @@ export default function NewGame() {
                     />
                   );
                 },
+              },
+              {
+                id: "memoryWindow",
+                header: "Memory window (game years)",
+                cell: (item) => (
+                  <Input
+                    type="number"
+                    inputMode="numeric"
+                    ariaLabel={`Memory window in game years for ${item.power}`}
+                    placeholder={String(defaultConfig?.powers[item.power]?.memoryWindowYears ?? "")}
+                    value={memoryWindows[item.power] ?? ""}
+                    onChange={({ detail }) =>
+                      setMemoryWindows((prev) => ({ ...prev, [item.power]: detail.value }))
+                    }
+                  />
+                ),
               },
               {
                 id: "override",

@@ -7,7 +7,11 @@ from agents.adapter_types import AgentMalformedOutputError, AgentTimeoutError
 from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
 
-from ._common import _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS, _MIN_DIARY_SUMMARY_LENGTH
+from ._common import (
+    _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS,
+    _MIN_DIARY_SUMMARY_LENGTH,
+    _memory_window_years,
+)
 from .client import _invoke_once
 from .context import _render_turn_context
 from .degrade import _write_diary_degraded
@@ -49,6 +53,7 @@ def _diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
                 power=power,
                 model_id=event.get("modelId"),
                 provider=event.get("provider"),
+                memory_window_years=_memory_window_years(event),
                 messages=messages,
                 timeout_s=timeout_s,
                 model_invocations=model_invocations,
@@ -132,6 +137,7 @@ def _diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             power=power,
             model_id=event.get("modelId"),
             provider=event.get("provider"),
+            memory_window_years=_memory_window_years(event),
             timeout_s=timeout_s,
             tool_calls=tool_calls,
             tool_results=_uniform_success_results(tool_calls, diary_call["id"], "Diary recorded."),

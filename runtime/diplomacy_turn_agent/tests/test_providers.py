@@ -467,7 +467,13 @@ def test_narrator_provider_comes_from_the_deployment_environment(
 ) -> None:
     selected: list[tuple[str, str | None]] = []
 
-    def get_agent(_session: str, _actor: str, model_id: str, provider: str | None) -> Mock:
+    def get_agent(
+        _session: str,
+        _actor: str,
+        model_id: str,
+        provider: str | None,
+        _keep_years: int | None = None,
+    ) -> Mock:
         selected.append((model_id, provider))
         return _agent()
 

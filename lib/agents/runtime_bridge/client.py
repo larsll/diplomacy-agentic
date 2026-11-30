@@ -64,6 +64,7 @@ def invoke_runtime_once(
     timeout_s: int,
     model_id: str | None = None,
     provider: str | None = None,
+    memory_window_years: int | None = None,
 ) -> RuntimeInvocation:
     """Invoke the Runtime once and validate its JSON protocol response."""
     payload = {
@@ -76,6 +77,7 @@ def invoke_runtime_once(
         "timeoutSeconds": timeout_s,
         **({"modelId": model_id} if model_id else {}),
         **({"provider": provider} if provider else {}),
+        **({"memoryWindowYears": memory_window_years} if memory_window_years else {}),
     }
     try:
         response = _agentcore_runtime_client(timeout_s).invoke_agent_runtime(

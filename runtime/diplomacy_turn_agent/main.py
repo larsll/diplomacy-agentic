@@ -208,15 +208,19 @@ def _inline_function_calls(messages: list[dict[str, Any]]) -> list[dict[str, Any
     ]
 
 
-def _make_conversation_manager() -> YearWindowConversationManager:
-    return YearWindowConversationManager()
+def _make_conversation_manager(keep_years: int | None = None) -> YearWindowConversationManager:
+    return YearWindowConversationManager(*(() if keep_years is None else (keep_years,)))
 
 
 def agent_factory() -> Any:
     cache: dict[str, tuple[tuple[str, str], Agent]] = {}
 
     def get_or_create_agent(
-        session_id: str, actor_id: str, model_id: str, provider: str | None = None
+        session_id: str,
+        actor_id: str,
+        model_id: str,
+        provider: str | None = None,
+        keep_years: int | None = None,
     ) -> Agent:
         key = f"{session_id}/{actor_id}"
         identity = resolve_model_identity(model_id, provider)
@@ -224,7 +228,7 @@ def agent_factory() -> Any:
             agent = Agent(
                 model=observe_model(load_model(model_id, identity[0])),
                 session_manager=get_memory_session_manager(session_id, actor_id),
-                conversation_manager=_make_conversation_manager(),
+                conversation_manager=_make_conversation_manager(keep_years),
                 system_prompt=system_prompt_content(
                     _system_prompt(inject_rules=inject_rules(model_id, identity[0])),
                     model_id,
@@ -235,6 +239,9 @@ def agent_factory() -> Any:
             )
             cache[key] = (identity, agent)
         bound_identity, agent = cache[key]
+        manager = agent.conversation_manager
+        if keep_years is not None and isinstance(manager, YearWindowConversationManager):
+            manager.keep_years = keep_years
         if bound_identity != identity:
             raise ValueError(
                 f"session {key} is bound to model {bound_identity[0]}/{bound_identity[1]}, "
@@ -312,7 +319,9 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
             await asyncio.to_thread(credentials().api_key, provider)
         except ProviderConfigurationError as error:
             return _provider_failure_response("provider_not_configured", request, error)
-    agent = get_or_create_agent(session_id, request.actor_id, model_id, provider)
+    agent = get_or_create_agent(
+        session_id, request.actor_id, model_id, provider, request.memory_window_years
+    )
     prompt: str | list[dict[str, Any]] | None = request.prompt
     tool_result = _tool_result_message(prompt)
     awaiting_tool_result = agent.messages and _has_inline_function_call([agent.messages[-1]])

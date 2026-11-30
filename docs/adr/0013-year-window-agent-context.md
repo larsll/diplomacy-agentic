@@ -15,13 +15,21 @@ was persisted in the AgentCore session (#138).
 
 - Replace summarization with `YearWindowConversationManager`
   (`runtime/diplomacy_turn_agent/year_window.py`). It makes no model call.
-- Keep the last five game years. The year of a message comes from the phase in its turn prompt
+- Keep the last `memoryWindowYears` game years, configured per power under `powers.<POWER>` in the
+  game config (integer >= 1, default 5). The year of a message comes from the phase in its turn prompt
   (`1905-FALL-MOVEMENT`); messages without one belong to the preceding prompt's year. History is
   cut only at a year's first prompt, so tool calls and results stay paired.
 - When years are dropped, the power's own `diary_entry` summaries and plans from them are kept in
   a short digest at the head of the history. Nothing else from dropped years is kept.
 - A context overflow always drops at least the oldest year, even inside the window, and raises
   only when the history spans a single year.
+- The window stays measured in whole game years, not turns, to keep the pairing guarantee above.
+  The API layer merges and validates `memoryWindowYears` once (ADR 0008); the harness bridge reads
+  it from the power's resolved config and sends it to the Runtime on every invocation, which
+  builds the manager with `keep_years` for that power. Powers in one game may differ.
+- The value is not stored in the session. If it changes for a running session, the cached manager
+  adopts the new value on its next call: a smaller window trims at the next turn, a larger one
+  only keeps what has not yet been trimmed (earlier years remain only as diary digest).
 - The manager state (trim offset and diary entries) is stored in the AgentCore session. Sessions
   written by the former summarizing manager restore with their trim offset only.
 

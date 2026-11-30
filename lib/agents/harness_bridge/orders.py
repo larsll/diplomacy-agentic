@@ -9,7 +9,7 @@ from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
 from orchestration.negotiation_context import load_messages_for_round
 
-from ._common import _log_event
+from ._common import _log_event, _memory_window_years
 from .client import _invoke_once
 from .context import _render_turn_context
 from .degrade import _write_orders_degraded
@@ -69,6 +69,7 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 power=power,
                 model_id=event.get("modelId"),
                 provider=event.get("provider"),
+                memory_window_years=_memory_window_years(event),
                 messages=messages,
                 timeout_s=timeout_s,
                 model_invocations=model_invocations,
@@ -156,6 +157,7 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 power=power,
                 model_id=event.get("modelId"),
                 provider=event.get("provider"),
+                memory_window_years=_memory_window_years(event),
                 timeout_s=timeout_s,
                 tool_calls=tool_calls,
                 tool_results=_uniform_success_results(
@@ -188,6 +190,7 @@ def _orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 harness_arn=event["harnessArn"],
                 model_id=event.get("modelId"),
                 provider=event.get("provider"),
+                memory_window_years=_memory_window_years(event),
                 timeout_s=timeout_s,
                 tool_calls=tool_calls,
                 submit_orders_tool_id=submit_orders_call["id"],

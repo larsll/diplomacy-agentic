@@ -384,3 +384,34 @@ def test_token_usage_omits_provider_when_unknown() -> None:
 
     assert usage is not None
     assert "provider" not in usage
+
+
+def test_orders_handler_forwards_the_power_memory_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime_call = Mock(
+        side_effect=[RuntimeInvocation([_HOLD], "", [_invocation()]), RuntimeInvocation([], "", [])]
+    )
+    _patch_orders(monkeypatch, runtime_call)
+    monkeypatch.setattr("agents.harness_bridge.orders._validate_orders", Mock(return_value=None))
+    event = _orders_event()
+    event["config"] = {
+        **event["config"],
+        "powers": {"FRANCE": {"memoryWindowYears": 2}, "ITALY": {"memoryWindowYears": 9}},
+    }
+
+    orders_turn_handler(event, None)
+
+    assert [call.kwargs["memory_window_years"] for call in runtime_call.call_args_list] == [2, 2]
+
+
+def test_event_without_a_memory_window_forwards_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime_call = Mock(
+        side_effect=[RuntimeInvocation([_HOLD], "", [_invocation()]), RuntimeInvocation([], "", [])]
+    )
+    _patch_orders(monkeypatch, runtime_call)
+    monkeypatch.setattr("agents.harness_bridge.orders._validate_orders", Mock(return_value=None))
+
+    orders_turn_handler(_orders_event(), None)
+
+    assert [call.kwargs["memory_window_years"] for call in runtime_call.call_args_list] == [
+        None
+    ] * 2

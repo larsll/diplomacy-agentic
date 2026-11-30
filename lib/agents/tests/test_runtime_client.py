@@ -245,6 +245,21 @@ def test_provider_is_sent_with_the_model_id_and_bound_to_reported_usage(
     assert result.model_invocations[0].provider == "bedrock-runtime"
 
 
+def test_memory_window_is_sent_when_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, client = _invoke(monkeypatch, _payload(), memory_window_years=3)
+
+    sent = json.loads(client.invoke_agent_runtime.call_args.kwargs["payload"])
+    assert sent["memoryWindowYears"] == 3
+
+
+def test_memory_window_is_omitted_when_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, client = _invoke(monkeypatch, _payload())
+
+    assert "memoryWindowYears" not in json.loads(
+        client.invoke_agent_runtime.call_args.kwargs["payload"]
+    )
+
+
 def test_provider_is_omitted_from_legacy_requests(monkeypatch: pytest.MonkeyPatch) -> None:
     _, client = _invoke(monkeypatch, _payload())
 

@@ -82,6 +82,23 @@ describe("buildPowerOverrides", () => {
   });
 });
 
+describe("buildPowerOverrides memory window", () => {
+  const defaults: Record<string, PowerSelection> = {
+    FRANCE: { ...DEFAULTS.FRANCE, memoryWindowYears: 5 },
+    ITALY: { ...DEFAULTS.ITALY, memoryWindowYears: 5 },
+  };
+
+  it("sends only memory windows that differ from the default", () => {
+    expect(
+      buildPowerOverrides(POWERS, defaults, {}, {}, { FRANCE: "3", ITALY: "5" }),
+    ).toEqual({ FRANCE: { memoryWindowYears: 3 } });
+  });
+
+  it("ignores blank values", () => {
+    expect(buildPowerOverrides(POWERS, defaults, {}, {}, { FRANCE: " " })).toEqual({});
+  });
+});
+
 describe("buildModelOptions", () => {
   it("gives colliding modelIds distinct values and labels", () => {
     const options = buildModelOptions(CATALOG, PROVIDERS, label);

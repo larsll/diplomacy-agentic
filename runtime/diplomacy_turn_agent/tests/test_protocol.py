@@ -313,7 +313,13 @@ def test_request_model_selects_the_agent_model(
 
     agent.stream_async = no_events
 
-    def get_agent(_session: str, _actor: str, model_id: str, _provider: str | None = None) -> Mock:
+    def get_agent(
+        _session: str,
+        _actor: str,
+        model_id: str,
+        _provider: str | None = None,
+        _keep_years: int | None = None,
+    ) -> Mock:
         selected.append(model_id)
         return agent
 
@@ -881,3 +887,42 @@ def test_confirmation_rejects_invalid_or_unmatched_results_without_generating(
 
     agent._append_messages.assert_not_called()
     agent.stream_async.assert_not_called()
+
+
+def test_memory_window_years_is_parsed_and_defaults_to_none() -> None:
+    assert parse_request(_turn_payload(memoryWindowYears=3)).memory_window_years == 3
+    assert parse_request(_turn_payload()).memory_window_years is None
+
+
+@pytest.mark.parametrize("value", [0, -1, 2.5, "3", True])
+def test_parse_request_rejects_an_invalid_memory_window(value: object) -> None:
+    with pytest.raises(ValueError, match="memoryWindowYears"):
+        parse_request(_turn_payload(memoryWindowYears=value))
+
+
+def test_memory_window_reaches_the_agent_factory(monkeypatch: pytest.MonkeyPatch) -> None:
+    received: list[int | None] = []
+    agent = Mock(messages=[], _append_messages=AsyncMock())
+
+    async def no_events(_prompt: object, **_: object) -> AsyncIterator[dict[str, object]]:
+        return
+        yield
+
+    agent.stream_async = no_events
+
+    def get_agent(
+        _s: str, _a: str, _m: str, _p: str | None = None, keep_years: int | None = None
+    ) -> Mock:
+        received.append(keep_years)
+        return agent
+
+    monkeypatch.setattr(main, "get_or_create_agent", get_agent)
+
+    asyncio.run(main._run_turn(parse_request(_turn_payload(memoryWindowYears=2)), "session"))
+
+    assert received == [2]
+
+
+def test_conversation_manager_uses_the_per_power_window_and_defaults_to_five() -> None:
+    assert main._make_conversation_manager(2).keep_years == 2
+    assert main._make_conversation_manager().keep_years == 5

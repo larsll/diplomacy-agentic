@@ -237,3 +237,34 @@ def test_text_phase_reads_the_header_or_legacy_trailing_state(
     text: str, expected: str | None
 ) -> None:
     assert _text_phase(text) == expected
+
+
+def test_each_power_trims_to_its_own_window() -> None:
+    history = _history(1901, 1907)
+    short, long = YearWindowConversationManager(keep_years=2), YearWindowConversationManager(7)
+    short_agent = _agent(list(history), short)
+    long_agent = _agent(list(history), long)
+
+    short.apply_management(short_agent)
+    long.apply_management(long_agent)
+
+    assert "1906" in _text(_real_messages(short_agent)[0])
+    assert "1905 FALL plan" in _text(short_agent.messages[0])
+    assert long_agent.messages == history
+
+
+def test_a_smaller_window_on_a_restored_session_trims_without_corruption() -> None:
+    history = _history(1901, 1907)
+    first = YearWindowConversationManager(keep_years=5)
+    agent = _agent(list(history), first)
+    first.apply_management(agent)
+
+    smaller = YearWindowConversationManager(keep_years=3)
+    smaller.restore_from_session(first.get_state())
+    smaller.apply_management(agent)
+
+    assert _is_digest(agent.messages[0])
+    assert agent.messages[1]["role"] == "assistant"
+    assert agent.messages[2]["role"] == "user" and "1905" in _text(agent.messages[2])
+    assert "1901 SPRING summary" in _text(agent.messages[0])
+    assert "1903 SPRING summary" in _text(agent.messages[0])
