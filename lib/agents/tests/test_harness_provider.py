@@ -16,6 +16,7 @@ from agents.harness_bridge import (
     negotiation_turn_handler,
     orders_turn_handler,
 )
+from agents.harness_bridge._common import _memory_window_years
 from agents.harness_bridge.client import _invoke_once
 from agents.harness_bridge.token_usage import ModelInvocationLog, aggregate_token_usage
 from agents.runtime_bridge.client import RuntimeInvocation, RuntimeModelInvocation
@@ -415,3 +416,14 @@ def test_event_without_a_memory_window_forwards_none(monkeypatch: pytest.MonkeyP
     assert [call.kwargs["memory_window_years"] for call in runtime_call.call_args_list] == [
         None
     ] * 2
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [(3.0, 3), (3, 3), (2.5, None), (True, None), ("3", None), (None, None)]
+)
+def test_memory_window_years_normalizes_integral_floats(
+    value: object, expected: int | None
+) -> None:
+    event = {"power": "FRANCE", "config": {"powers": {"FRANCE": {"memoryWindowYears": value}}}}
+
+    assert _memory_window_years(event) == expected

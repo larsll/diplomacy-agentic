@@ -19,6 +19,7 @@ from strands.types.exceptions import (
     MaxTokensReachedException,
     ModelThrottledException,
 )
+from year_window import YearWindowConversationManager
 
 
 def test_parse_request_accepts_harness_messages() -> None:
@@ -318,7 +319,6 @@ def test_request_model_selects_the_agent_model(
         _actor: str,
         model_id: str,
         _provider: str | None = None,
-        _keep_years: int | None = None,
     ) -> Mock:
         selected.append(model_id)
         return agent
@@ -900,29 +900,53 @@ def test_parse_request_rejects_an_invalid_memory_window(value: object) -> None:
         parse_request(_turn_payload(memoryWindowYears=value))
 
 
-def test_memory_window_reaches_the_agent_factory(monkeypatch: pytest.MonkeyPatch) -> None:
-    received: list[int | None] = []
+def test_memory_window_is_passed_as_invocation_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    received: list[object] = []
     agent = Mock(messages=[], _append_messages=AsyncMock())
 
-    async def no_events(_prompt: object, **_: object) -> AsyncIterator[dict[str, object]]:
+    async def no_events(
+        _prompt: object, invocation_state: dict[str, object], **_: object
+    ) -> AsyncIterator[dict[str, object]]:
+        received.append(invocation_state.get("memory_window_years"))
         return
         yield
 
     agent.stream_async = no_events
-
-    def get_agent(
-        _s: str, _a: str, _m: str, _p: str | None = None, keep_years: int | None = None
-    ) -> Mock:
-        received.append(keep_years)
-        return agent
-
-    monkeypatch.setattr(main, "get_or_create_agent", get_agent)
+    monkeypatch.setattr(main, "get_or_create_agent", lambda *_: agent)
 
     asyncio.run(main._run_turn(parse_request(_turn_payload(memoryWindowYears=2)), "session"))
+    asyncio.run(main._run_turn(parse_request(_turn_payload()), "session"))
 
-    assert received == [2]
+    assert received == [2, None]
 
 
-def test_conversation_manager_uses_the_per_power_window_and_defaults_to_five() -> None:
-    assert main._make_conversation_manager(2).keep_years == 2
-    assert main._make_conversation_manager().keep_years == 5
+def test_hook_applies_the_requested_window_and_reverts_to_the_default_when_omitted() -> None:
+    manager = YearWindowConversationManager()
+    agent = Mock(conversation_manager=manager)
+
+    def invoke(**state: object) -> int:
+        main._apply_memory_window(Mock(agent=agent, invocation_state=state))
+        return manager.keep_years
+
+    assert invoke(memory_window_years=2) == 2
+    assert invoke(memory_window_years=None) == 5
+
+
+def test_a_busy_rejection_leaves_the_active_turns_window_alone() -> None:
+    manager = YearWindowConversationManager(keep_years=5)
+    agent = Agent(
+        model=Mock(stateful=False),
+        conversation_manager=manager,
+        hooks=[main._apply_memory_window],
+    )
+    # A second invocation rejected by the busy guard must not reach BeforeInvocationEvent.
+    assert agent._concurrency.try_acquire_lock()
+
+    async def rejected() -> None:
+        async for _ in agent.stream_async("hi", invocation_state={"memory_window_years": 1}):
+            pass
+
+    with pytest.raises(ConcurrencyException):
+        asyncio.run(rejected())
+
+    assert manager.keep_years == 5

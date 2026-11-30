@@ -26,10 +26,12 @@ was persisted in the AgentCore session (#138).
 - The window stays measured in whole game years, not turns, to keep the pairing guarantee above.
   The API layer merges and validates `memoryWindowYears` once (ADR 0008); the harness bridge reads
   it from the power's resolved config and sends it to the Runtime on every invocation, which
-  builds the manager with `keep_years` for that power. Powers in one game may differ.
-- The value is not stored in the session. If it changes for a running session, the cached manager
-  adopts the new value on its next call: a smaller window trims at the next turn, a larger one
-  only keeps what has not yet been trimmed (earlier years remain only as diary digest).
+  applies it as the manager's `keep_years` for that power. Powers in one game may differ.
+- The value is not stored in the session. A `BeforeInvocationEvent` hook applies it once the
+  agent's busy guard is held, so an `agent_busy` rejection cannot change the active turn's
+  retention. A request that omits it restores the default of 5. If it changes for a running
+  session, a smaller window trims at the next turn; a larger one only keeps what has not yet been
+  trimmed (earlier years remain only as diary digest).
 - The manager state (trim offset and diary entries) is stored in the AgentCore session. Sessions
   written by the former summarizing manager restore with their trim offset only.
 

@@ -31,15 +31,17 @@ def test_partial_override_is_deeply_merged_with_defaults() -> None:
         {"powers": {"ENGLAND": {"provider": "bedrock"}}},
         {"powers": {"ENGLAND": {"provider": "bedrock-runtime"}}},
         {"powers": {"ENGLAND": {"modelId": "amazon.nova-pro"}}},
-        {"powers": {"ENGLAND": {"memoryWindowYears": 0}}},
-        {"powers": {"ENGLAND": {"memoryWindowYears": -2}}},
-        {"powers": {"ENGLAND": {"memoryWindowYears": 2.5}}},
-        {"powers": {"ENGLAND": {"memoryWindowYears": "3"}}},
     ],
 )
 def test_invalid_overrides_are_rejected(override: dict[str, object]) -> None:
     with pytest.raises(InvalidGameConfigError):
         merge_game_config(override)
+
+
+@pytest.mark.parametrize("value", [0, -2, 2.5, "3"])
+def test_invalid_memory_window_is_rejected(value: object) -> None:
+    with pytest.raises(InvalidGameConfigError):
+        merge_game_config({"powers": {"ENGLAND": {"memoryWindowYears": value}}})
 
 
 def test_any_catalog_model_can_be_selected_per_game() -> None:

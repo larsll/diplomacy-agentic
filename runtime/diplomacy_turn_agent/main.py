@@ -26,12 +26,13 @@ from model import (
 )
 from protocol import RuntimeRequest, parse_request, response_json
 from strands import Agent, tool
+from strands.hooks import BeforeInvocationEvent
 from strands.types.exceptions import (
     ConcurrencyException,
     MaxTokensReachedException,
     ModelThrottledException,
 )
-from year_window import YearWindowConversationManager
+from year_window import DEFAULT_KEEP_YEARS, YearWindowConversationManager
 
 from config.catalog import is_external_provider
 from engine.map_render import render_static_map
@@ -208,8 +209,18 @@ def _inline_function_calls(messages: list[dict[str, Any]]) -> list[dict[str, Any
     ]
 
 
-def _make_conversation_manager(keep_years: int | None = None) -> YearWindowConversationManager:
-    return YearWindowConversationManager(*(() if keep_years is None else (keep_years,)))
+_MEMORY_WINDOW_KEY = "memory_window_years"
+
+
+def _apply_memory_window(event: BeforeInvocationEvent) -> None:
+    """Adopt the request's retention window; runs only once the agent's busy guard is held.
+
+    A request rejected as ``agent_busy`` never reaches this hook, so it cannot change the
+    retention of the turn already running. An omitted window means the manager's default.
+    """
+    manager = event.agent.conversation_manager
+    if isinstance(manager, YearWindowConversationManager):
+        manager.keep_years = event.invocation_state.get(_MEMORY_WINDOW_KEY) or DEFAULT_KEEP_YEARS
 
 
 def agent_factory() -> Any:
@@ -220,7 +231,6 @@ def agent_factory() -> Any:
         actor_id: str,
         model_id: str,
         provider: str | None = None,
-        keep_years: int | None = None,
     ) -> Agent:
         key = f"{session_id}/{actor_id}"
         identity = resolve_model_identity(model_id, provider)
@@ -228,7 +238,7 @@ def agent_factory() -> Any:
             agent = Agent(
                 model=observe_model(load_model(model_id, identity[0])),
                 session_manager=get_memory_session_manager(session_id, actor_id),
-                conversation_manager=_make_conversation_manager(keep_years),
+                conversation_manager=YearWindowConversationManager(),
                 system_prompt=system_prompt_content(
                     _system_prompt(inject_rules=inject_rules(model_id, identity[0])),
                     model_id,
@@ -236,12 +246,10 @@ def agent_factory() -> Any:
                 ),
                 tools=_inline_tools(),
                 checkpointing=True,
+                hooks=[_apply_memory_window],
             )
             cache[key] = (identity, agent)
         bound_identity, agent = cache[key]
-        manager = agent.conversation_manager
-        if keep_years is not None and isinstance(manager, YearWindowConversationManager):
-            manager.keep_years = keep_years
         if bound_identity != identity:
             raise ValueError(
                 f"session {key} is bound to model {bound_identity[0]}/{bound_identity[1]}, "
@@ -319,9 +327,7 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
             await asyncio.to_thread(credentials().api_key, provider)
         except ProviderConfigurationError as error:
             return _provider_failure_response("provider_not_configured", request, error)
-    agent = get_or_create_agent(
-        session_id, request.actor_id, model_id, provider, request.memory_window_years
-    )
+    agent = get_or_create_agent(session_id, request.actor_id, model_id, provider)
     prompt: str | list[dict[str, Any]] | None = request.prompt
     tool_result = _tool_result_message(prompt)
     awaiting_tool_result = agent.messages and _has_inline_function_call([agent.messages[-1]])
@@ -373,7 +379,11 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
         with count_model_calls(calls):
             # Cancelling the consuming task also frees the Agent, which releases its lock on exit.
             async with hard_deadline:
-                async for item in agent.stream_async(prompt, cancel_signal=cancel):
+                async for item in agent.stream_async(
+                    prompt,
+                    cancel_signal=cancel,
+                    invocation_state={_MEMORY_WINDOW_KEY: request.memory_window_years},
+                ):
                     event = item.get("event") if isinstance(item, dict) else None
                     if not isinstance(event, dict):
                         continue
