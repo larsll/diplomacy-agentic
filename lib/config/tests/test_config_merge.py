@@ -38,6 +38,12 @@ def test_invalid_overrides_are_rejected(override: dict[str, object]) -> None:
         merge_game_config(override)
 
 
+@pytest.mark.parametrize("value", [0, -2, 2.5, "3"])
+def test_invalid_memory_window_is_rejected(value: object) -> None:
+    with pytest.raises(InvalidGameConfigError):
+        merge_game_config({"powers": {"ENGLAND": {"memoryWindowYears": value}}})
+
+
 def test_any_catalog_model_can_be_selected_per_game() -> None:
     config = merge_game_config(
         {
@@ -53,3 +59,10 @@ def test_any_catalog_model_can_be_selected_per_game() -> None:
     assert (
         config["powers"]["ENGLAND"]["modelId"] == "global.anthropic.claude-haiku-4-5-20251001-v1:0"
     )
+
+
+def test_memory_window_defaults_to_five_and_is_overridable_per_power() -> None:
+    config = merge_game_config({"powers": {"FRANCE": {"memoryWindowYears": 2}}})
+
+    assert config["powers"]["FRANCE"]["memoryWindowYears"] == 2
+    assert config["powers"]["ENGLAND"]["memoryWindowYears"] == 5

@@ -60,6 +60,7 @@ export function buildPowerOverrides(
   defaults: Record<string, PowerSelection>,
   selections: Record<string, ModelPair | undefined>,
   promptOverrides: Record<string, string>,
+  memoryWindows: Record<string, string> = {},
 ): Record<string, Partial<PowerSelection>> {
   const overrides: Record<string, Partial<PowerSelection>> = {};
   for (const power of powers) {
@@ -71,6 +72,11 @@ export function buildPowerOverrides(
     }
     const prompt = promptOverrides[power]?.trim();
     if (prompt) override.promptOverride = prompt;
+    const window = memoryWindows[power]?.trim();
+    // Sent as typed (even if invalid) so the API layer is the sole validator.
+    if (window && Number(window) !== defaults[power]?.memoryWindowYears) {
+      override.memoryWindowYears = Number(window);
+    }
     if (Object.keys(override).length > 0) overrides[power] = override;
   }
   return overrides;

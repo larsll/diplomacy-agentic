@@ -132,6 +132,7 @@ def _salvage_valid_orders(
     harness_arn: str,
     model_id: str | None,
     provider: str | None = None,
+    memory_window_years: int | None = None,
     timeout_s: int,
     tool_calls: list[dict[str, Any]],
     submit_orders_tool_id: str,
@@ -171,6 +172,7 @@ def _salvage_valid_orders(
             power=power,
             model_id=model_id,
             provider=provider,
+            memory_window_years=memory_window_years,
             timeout_s=timeout_s,
             tool_calls=tool_calls,
             tool_results=_uniform_error_results(
@@ -208,6 +210,7 @@ def _salvage_valid_orders(
         power=power,
         model_id=model_id,
         provider=provider,
+        memory_window_years=memory_window_years,
         timeout_s=timeout_s,
         tool_calls=tool_calls,
         tool_results=_uniform_success_results(tool_calls, submit_orders_tool_id, confirmation_text),

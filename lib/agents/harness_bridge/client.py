@@ -66,6 +66,7 @@ def _invoke_once(
     model_invocations: list[RuntimeModelInvocation] | None = None,
     stage: str = "TURN",
     provider: str | None = None,
+    memory_window_years: int | None = None,
 ) -> list[dict[str, Any]]:
     """Call invoke_harness once and return its tool calls, raising on infra/protocol failures."""
     if ":runtime/" in harness_arn:
@@ -79,6 +80,7 @@ def _invoke_once(
             timeout_s=timeout_s,
             model_id=model_id,
             provider=provider,
+            memory_window_years=memory_window_years,
         )
         if result.model_invocations:
             # Import locally to avoid a client <-> usage module import cycle.

@@ -48,6 +48,7 @@ export default function GameConfigModal({
           ? modelLabel(entry, providers)
           : `${selection.modelId} - ${providerLabel(selection.provider, providers)}`,
         promptOverride: selection.promptOverride,
+        memoryWindowYears: selection.memoryWindowYears,
       };
     });
   }, [config, modelCatalog, providers]);
@@ -79,6 +80,11 @@ export default function GameConfigModal({
               {powerRows.map((row) => (
                 <div key={row.key}>
                   <b>{row.power}</b>: {row.label}
+                  {row.memoryWindowYears !== undefined ? (
+                    <Box color="text-body-secondary" fontSize="body-s" padding="xxs">
+                      Memory window: {row.memoryWindowYears} earlier game years
+                    </Box>
+                  ) : null}
                   {row.promptOverride ? (
                     <Box color="text-body-secondary" fontSize="body-s" padding="xxs">
                       Prompt override: {row.promptOverride}

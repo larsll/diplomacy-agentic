@@ -30,6 +30,7 @@ const CONFIG: GameConfig = {
     // A power with a model id that's NOT in the catalog — the saved id is
     // the authoritative fallback (issue #119 acceptance criteria).
     ITALY: { provider: "bedrock-runtime", modelId: "global.unknown.model-x", promptOverride: null },
+    TURKEY: { provider: "bedrock-runtime", modelId: "global.unknown.model-y", promptOverride: null, memoryWindowYears: 3 },
   },
   timing: {
     maxNegotiationRounds: 5,
@@ -76,6 +77,7 @@ describe("GameConfigModal (issue #119)", () => {
     expect(dialog).toHaveTextContent("global.unknown.model-x");
     // Prompt override surfaces as additional context
     expect(dialog).toHaveTextContent("Play more aggressively.");
+    expect(dialog).toHaveTextContent("Memory window: 3 earlier game years");
     // Timing
     expect(dialog).toHaveTextContent("Max negotiation rounds: 5");
     expect(dialog).toHaveTextContent("Max messages per agent per round: 9");

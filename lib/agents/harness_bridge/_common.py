@@ -53,6 +53,20 @@ _MIN_NARRATION_FIELD_LENGTH = 3
 _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS = 90
 
 
+def _memory_window_years(event: Mapping[str, Any]) -> int | None:
+    """The power's resolved ``memoryWindowYears`` from the game config, or ``None`` if unset.
+
+    The API layer merges and validates it once (ADR 0008); this only forwards it to the Runtime.
+    """
+    config = event.get("config")
+    powers = config.get("powers") if isinstance(config, Mapping) else None
+    entry = powers.get(event.get("power")) if isinstance(powers, Mapping) else None
+    value = entry.get("memoryWindowYears") if isinstance(entry, Mapping) else None
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 @lru_cache(maxsize=1)
 def _catalog() -> list[dict[str, Any]]:
     return load_catalog(_MODEL_CATALOG_PATH)

@@ -6,7 +6,7 @@
 {
   "map": "standard",
   "powers": {
-    "ENGLAND": { "provider": "bedrock-runtime", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null },
+    "ENGLAND": { "provider": "bedrock-runtime", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null, "memoryWindowYears": 5 },
     "FRANCE":  { "provider": "bedrock-mantle", "modelId": "google.gemma-4-31b" },
     "GERMANY": { "provider": "bedrock-runtime", "modelId": "global.openai.gpt-5.6-terra" },
     "ITALY":   { "provider": "bedrock-runtime", "modelId": "global.xai.grok-4.7" },

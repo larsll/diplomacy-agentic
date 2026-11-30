@@ -17,6 +17,7 @@ class RuntimeRequest:
     model_id: str | None = None
     provider: str | None = None
     timeout_seconds: int | None = None
+    memory_window_years: int | None = None
 
 
 def parse_request(payload: object) -> RuntimeRequest:
@@ -48,6 +49,13 @@ def parse_request(payload: object) -> RuntimeRequest:
         or timeout_seconds < 1
     ):
         raise ValueError("Runtime request timeoutSeconds must be a positive integer")
+    memory_window_years = payload.get("memoryWindowYears")
+    if memory_window_years is not None and (
+        not isinstance(memory_window_years, int)
+        or isinstance(memory_window_years, bool)
+        or memory_window_years < 1
+    ):
+        raise ValueError("Runtime request memoryWindowYears must be a positive integer")
     return RuntimeRequest(
         logical_turn_id=payload["logicalTurnId"],
         prompt=prompt,
@@ -57,6 +65,7 @@ def parse_request(payload: object) -> RuntimeRequest:
         model_id=model_id,
         provider=provider,
         timeout_seconds=timeout_seconds,
+        memory_window_years=memory_window_years,
     )
 
 

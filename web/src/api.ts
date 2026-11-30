@@ -12,6 +12,7 @@ export interface PowerSelection {
   provider: string;
   modelId: string;
   promptOverride: string | null;
+  memoryWindowYears?: number;
 }
 
 export interface GameConfig {
