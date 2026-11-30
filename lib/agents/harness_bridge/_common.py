@@ -62,6 +62,8 @@ def _memory_window_years(event: Mapping[str, Any]) -> int | None:
     powers = config.get("powers") if isinstance(config, Mapping) else None
     entry = powers.get(event.get("power")) if isinstance(powers, Mapping) else None
     value = entry.get("memoryWindowYears") if isinstance(entry, Mapping) else None
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
