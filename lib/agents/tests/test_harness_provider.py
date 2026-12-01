@@ -16,7 +16,7 @@ from agents.harness_bridge import (
     negotiation_turn_handler,
     orders_turn_handler,
 )
-from agents.harness_bridge._common import _memory_window_years
+from agents.harness_bridge._common import _additional_instructions, _memory_window_years
 from agents.harness_bridge.client import _invoke_once
 from agents.harness_bridge.token_usage import ModelInvocationLog, aggregate_token_usage
 from agents.runtime_bridge.client import RuntimeInvocation, RuntimeModelInvocation
@@ -448,3 +448,34 @@ def test_memory_window_years_normalizes_integral_floats(
     event = {"power": "FRANCE", "config": {"powers": {"FRANCE": {"memoryWindowYears": value}}}}
 
     assert _memory_window_years(event) == expected
+
+
+def test_orders_handler_forwards_the_power_additional_instructions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_call = Mock(
+        side_effect=[RuntimeInvocation([_HOLD], "", [_invocation()]), RuntimeInvocation([], "", [])]
+    )
+    _patch_orders(monkeypatch, runtime_call)
+    monkeypatch.setattr("agents.harness_bridge.orders._validate_orders", Mock(return_value=None))
+    event = _orders_event()
+    event["config"] = {
+        **event["config"],
+        "powers": {
+            "FRANCE": {"additionalInstructions": "Be bold."},
+            "ITALY": {"additionalInstructions": "Be shy."},
+        },
+    }
+
+    orders_turn_handler(event, None)
+
+    assert [call.kwargs["additional_instructions"] for call in runtime_call.call_args_list] == [
+        "Be bold."
+    ] * 2
+
+
+@pytest.mark.parametrize("value", [None, "", "  ", 3])
+def test_missing_or_blank_additional_instructions_forward_none(value: object) -> None:
+    event = {"power": "FRANCE", "config": {"powers": {"FRANCE": {"additionalInstructions": value}}}}
+
+    assert _additional_instructions(event) is None

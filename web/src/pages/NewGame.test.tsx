@@ -27,7 +27,7 @@ const DEFAULT_CONFIG: GameConfig = {
   powers: Object.fromEntries(
     POWER_NAMES.map((power) => [
       power,
-      { provider: "bedrock-runtime", modelId: "model-a", promptOverride: null, memoryWindowYears: 2 },
+      { provider: "bedrock-runtime", modelId: "model-a", additionalInstructions: null, memoryWindowYears: 2 },
     ]),
   ),
   timing: {
@@ -95,7 +95,7 @@ describe("NewGame", () => {
     expect(container.textContent).toContain("Estimated cost: $1.50–$3.25");
   });
 
-  it("sends edited settings, the budget, prompt and memory overrides, and the debug flag", async () => {
+  it("sends edited settings, the budget, additional instructions and memory overrides, and the debug flag", async () => {
     vi.mocked(createGame).mockResolvedValue(CREATED);
     await renderForm();
 
@@ -116,7 +116,7 @@ describe("NewGame", () => {
       {
         timing: { ...DEFAULT_CONFIG.timing, maxNegotiationRounds: 5 },
         budget: { maxSpendUsd: 12 },
-        powers: { FRANCE: { memoryWindowYears: 4, promptOverride: "Be cautious" } },
+        powers: { FRANCE: { memoryWindowYears: 4, additionalInstructions: "Be cautious" } },
       },
       { debugTrace: true },
     );

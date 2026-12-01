@@ -7,7 +7,8 @@ Two layers, assembled per agent call:
 **Shared rules layer** (identical across all 7 powers, static per game — cache-friendly):
 - Diplomacy rules primer (movement, support, convoy, retreats, builds). Changes to its text bump
   `promptVersion` in the default game config (`v2`: SUPPORT needs the supporter to reach the
-  *destination*; `v1` wrongly said the supported unit's origin).
+  *destination*; `v1` wrongly said the supported unit's origin). The version is stamped from the
+  deployment default and logged with each game; it is never user-selectable.
 - The static map adjacency text from `render_static_map()` (see [engine.md](engine.md)).
 - The message-sending protocol (private vs. `PUBLIC` press).
 - The output schema description (paired with enforced tool-use, not relied on alone).
@@ -15,9 +16,10 @@ Two layers, assembled per agent call:
 **Persona layer** (per power, from `lib/agents/prompts/persona_template.md`, filled in with country
 name and historical starting position — kept **structurally neutral/identical across powers** so
 model comparisons aren't confounded by personality differences; see
-[../adr/0002-neutral-personas.md](../adr/0002-neutral-personas.md)). A power's `promptOverride`
+[../adr/0002-neutral-personas.md](../adr/0002-neutral-personas.md)). A power's `additionalInstructions`
 (from `GameConfig`) is appended after this neutral template — used to tune personality
-deliberately for a run, or to patch a model-specific quirk.
+deliberately for a run, or to patch a model-specific quirk. The turn Lambdas forward it per power
+to the Runtime, which binds it to that game's session.
 
 **Dynamic content** (assembled fresh every call, not in the system prompt): current round's inbox,
 prior public press, `render_dynamic_state()` output. Step Functions retrieves the calling power's
@@ -58,8 +60,8 @@ CDK provisions exactly seven Harnesses (one per power) plus one Narrator Harness
 Harness uses that power's model from the stage deployment configuration and the same neutral
 persona structure with its power filled in; a nation's base model or system prompt changes only
 through deployment configuration and redeploy. Game creation may customize timing and budget;
-`promptOverride` (at most 5000 characters) is supplemental turn context and never replaces the deployed neutral system
-prompt. Harness owns the agent loop, tool execution protocol, and session context; Step Functions
+`additionalInstructions` (at most 5000 characters) is appended to the neutral system prompt and
+never replaces it. Harness owns the agent loop, tool execution protocol, and session context; Step Functions
 owns game-phase sequencing and all business decisions.
 
 **Private memory is mandatory.** One AgentCore Memory store with strict per-power namespaces:

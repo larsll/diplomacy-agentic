@@ -4,37 +4,37 @@
     "AUSTRIA": {
       "provider": "bedrock-runtime",
       "modelId": "global.anthropic.claude-sonnet-5",
-      "promptOverride": null
+      "additionalInstructions": null
     },
     "ENGLAND": {
       "provider": "bedrock-runtime",
       "modelId": "global.anthropic.claude-sonnet-5",
-      "promptOverride": null
+      "additionalInstructions": null
     },
     "FRANCE": {
       "provider": "bedrock-runtime",
       "modelId": "global.anthropic.claude-sonnet-5",
-      "promptOverride": null
+      "additionalInstructions": null
     },
     "GERMANY": {
       "provider": "bedrock-runtime",
       "modelId": "global.anthropic.claude-sonnet-5",
-      "promptOverride": null
+      "additionalInstructions": null
     },
     "ITALY": {
       "provider": "bedrock-runtime",
       "modelId": "nvidia.nemotron-super-3-120b",
-      "promptOverride": null
+      "additionalInstructions": null
     },
     "RUSSIA": {
       "provider": "bedrock-runtime",
       "modelId": "global.anthropic.claude-sonnet-5",
-      "promptOverride": null
+      "additionalInstructions": null
     },
     "TURKEY": {
       "provider": "bedrock-runtime",
       "modelId": "global.anthropic.claude-sonnet-5",
-      "promptOverride": null
+      "additionalInstructions": null
     }
   },
   "timing": {

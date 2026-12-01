@@ -36,8 +36,9 @@
   auth header allowed.
 
 **Pre-flight cost estimate** (in `create_game`, before `StartExecution`): using the resolved
-`GameConfig`'s power roster and timing settings, plus rough token estimates per phase and the
-static pricing table, compute an estimated cost range. If `budget.maxSpendUsd` is unrealistically
+`GameConfig`'s power roster and timing settings (`maxGameTurns` scales the number of movement and
+adjustment phases; `maxNegotiationRounds`, `maxMessagesPerAgentPerRound`, and `orderRetryLimit`
+scale the calls per phase), plus rough token estimates per call and the static pricing table, compute an estimated cost range. If `budget.maxSpendUsd` is unrealistically
 low (would almost certainly hit `BUDGET_STOPPED` immediately) or suspiciously high relative to
 expected cost, the response includes a warning rather than silently proceeding.
 

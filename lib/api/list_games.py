@@ -13,23 +13,25 @@ reconciliation rather than via a DynamoDB FilterExpression; only ordering
 
 from __future__ import annotations
 
-import base64
 import json
 import logging
 import os
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any
 
 import boto3
 from boto3.dynamodb.conditions import Key
 
 from api.authz import CREATOR, VIEWER, require_role
 from api.cors import cors_headers
+from api.cursor import InvalidCursorError, decode_cursor, encode_cursor
 from api.step_functions import reconcile_game
 
 logger = logging.getLogger(__name__)
 
 _PAGE_SIZE = 20
+# The ByCreatedAt index key plus the table key, as DynamoDB reports them in LastEvaluatedKey.
+_CURSOR_KEY_ATTRIBUTES = frozenset({"PK", "SK", "recordType", "createdAt"})
 
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -45,7 +47,16 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     }
     cursor = (event.get("queryStringParameters") or {}).get("cursor")
     if cursor:
-        query_kwargs["ExclusiveStartKey"] = _decode_cursor(cursor)
+        try:
+            query_kwargs["ExclusiveStartKey"] = decode_cursor(
+                cursor, key_attributes=_CURSOR_KEY_ATTRIBUTES
+            )
+        except InvalidCursorError as error:
+            return {
+                "statusCode": 400,
+                "headers": cors_headers(event),
+                "body": json.dumps({"message": str(error)}),
+            }
 
     result = table.query(**query_kwargs)
     stepfunctions = boto3.client("stepfunctions")
@@ -57,7 +68,7 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     games = _apply_filters(games, filters)
     body: dict[str, Any] = {"games": games}
     if "LastEvaluatedKey" in result:
-        body["nextCursor"] = _encode_cursor(result["LastEvaluatedKey"])
+        body["nextCursor"] = encode_cursor(result["LastEvaluatedKey"])
     return {
         "statusCode": 200,
         "headers": cors_headers(event),
@@ -172,11 +183,3 @@ def _apply_filters(games: list[dict[str, Any]], filters: dict[str, Any]) -> list
         return True
 
     return [game for game in games if keep(game)]
-
-
-def _encode_cursor(key: dict[str, Any]) -> str:
-    return base64.urlsafe_b64encode(json.dumps(key).encode()).decode()
-
-
-def _decode_cursor(cursor: str) -> dict[str, Any]:
-    return cast(dict[str, Any], json.loads(base64.urlsafe_b64decode(cursor.encode()).decode()))

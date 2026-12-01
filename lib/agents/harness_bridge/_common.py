@@ -72,6 +72,19 @@ def _memory_window_years(event: Mapping[str, Any]) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def _additional_instructions(event: Mapping[str, Any]) -> str | None:
+    """The power's resolved ``additionalInstructions`` from the game config, or ``None``.
+
+    Validated once in the API layer (ADR 0008); this only forwards it to the Runtime, which
+    appends it to the neutral persona.
+    """
+    config = event.get("config")
+    powers = config.get("powers") if isinstance(config, Mapping) else None
+    entry = powers.get(event.get("power")) if isinstance(powers, Mapping) else None
+    value = entry.get("additionalInstructions") if isinstance(entry, Mapping) else None
+    return value if isinstance(value, str) and value.strip() else None
+
+
 @lru_cache(maxsize=1)
 def _catalog() -> list[dict[str, Any]]:
     return load_catalog(_MODEL_CATALOG_PATH)

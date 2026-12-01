@@ -8,7 +8,8 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
-from api.create_game import _budget_warning, lambda_handler
+from api.create_game import _budget_warning, _estimate_cost, lambda_handler
+from config.catalog import load_catalog
 from config.game_config import merge_game_config
 
 
@@ -189,3 +190,38 @@ _ESTIMATE = {"minimum": 2.0, "maximum": 4.0}
 )
 def test_budget_warning_boundaries(budget: float, expected: str | None) -> None:
     assert _budget_warning(budget, _ESTIMATE) == expected
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["[]", "0", "false", '"text"', "null", '{"budget": {"maxSpendUsd": 1e999}}', "NaN"],
+)
+def test_create_game_rejects_non_object_and_non_finite_bodies(monkeypatch: Any, body: str) -> None:
+    monkeypatch.setenv("GAMES_TABLE_NAME", "unused")
+    monkeypatch.setenv("STATE_MACHINE_ARN", "unused")
+
+    with (
+        patch("api.create_game._load_default_config", return_value=merge_game_config()),
+        patch("api.create_game.boto3.client") as boto_client,
+    ):
+        response = lambda_handler(_creator_event(body), None)
+
+    assert response["statusCode"] == 400
+    boto_client.return_value.start_execution.assert_not_called()
+
+
+def _estimate_for(timing: dict[str, int]) -> dict[str, float]:
+    config = merge_game_config({"timing": timing})
+    estimate: dict[str, float] = _estimate_cost(config, load_catalog())
+    return estimate
+
+
+def test_the_cost_estimate_scales_with_the_turn_limit_and_order_retries() -> None:
+    short, default, long = (_estimate_for({"maxGameTurns": turns}) for turns in (1, 6, 12))
+
+    assert short["maximum"] < default["maximum"] < long["maximum"]
+    assert long["maximum"] == pytest.approx(default["maximum"] * 2, rel=0.01)
+    assert (
+        _estimate_for({"orderRetryLimit": 5})["maximum"]
+        > _estimate_for({"orderRetryLimit": 0})["maximum"]
+    )

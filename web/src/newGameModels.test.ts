@@ -34,8 +34,8 @@ const PROVIDERS: ProviderStatus[] = [
 
 const POWERS = ["FRANCE", "ITALY"] as const;
 const DEFAULTS: Record<string, PowerSelection> = {
-  FRANCE: { provider: "ollama-cloud", modelId: "gpt-oss:120b", promptOverride: null },
-  ITALY: { provider: "bedrock-mantle", modelId: "openai.gpt-oss-120b", promptOverride: null },
+  FRANCE: { provider: "ollama-cloud", modelId: "gpt-oss:120b", additionalInstructions: null },
+  ITALY: { provider: "bedrock-mantle", modelId: "openai.gpt-oss-120b", additionalInstructions: null },
 };
 const label = (entry: ModelCatalogEntry) => `${entry.displayName} - ${entry.provider}`;
 
@@ -77,7 +77,7 @@ describe("buildPowerOverrides", () => {
         { FRANCE: "  Be bold.  ", ITALY: "   " },
       ),
     ).toEqual({
-      FRANCE: { provider: "huggingface", modelId: "gpt-oss:120b", promptOverride: "Be bold." },
+      FRANCE: { provider: "huggingface", modelId: "gpt-oss:120b", additionalInstructions: "Be bold." },
     });
   });
 });

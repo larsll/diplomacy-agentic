@@ -376,8 +376,11 @@ def build_game_row(game_number: int, game: Mapping[str, Any]) -> dict[str, Any]:
     stats = meta.get("stats", {})
     config = meta["resolvedConfig"]
     controls = {key: value for key, value in config.items() if key != "powers"}
-    controls["promptOverrides"] = sorted(
-        power for power, seat in config["powers"].items() if seat.get("promptOverride") is not None
+    # Games created before the rename stored the same text as promptOverride.
+    controls["additionalInstructions"] = sorted(
+        power
+        for power, seat in config["powers"].items()
+        if (seat.get("additionalInstructions") or seat.get("promptOverride")) is not None
     )
     usage = _usage_by_actor(frames)
     _, narrator_degraded = _degraded_by_power(frames)

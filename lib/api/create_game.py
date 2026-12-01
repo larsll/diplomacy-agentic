@@ -26,8 +26,11 @@ from config.game_config import InvalidGameConfigError, merge_game_config
 
 logger = logging.getLogger(__name__)
 
-_MOVEMENT_PHASES_ESTIMATE = 10
-_ADJUSTMENT_PHASES_ESTIMATE = 5
+# A game turn is one game year: a spring and a fall movement phase, plus one adjustment phase.
+_MOVEMENT_PHASES_PER_TURN = 2
+_ADJUSTMENT_PHASES_PER_TURN = 1
+# Share of order calls expected to need each allowed correction retry.
+_RETRY_SHARE_PER_ALLOWED_RETRY = 0.25
 
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -36,6 +39,8 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         return denied
     try:
         body = json.loads(event.get("body") or "{}")
+        if not isinstance(body, dict):
+            raise InvalidGameConfigError("Game configuration must be a JSON object")
         resolved_config = merge_game_config(
             body, defaults=_load_default_config(), enabled_providers=enabled_external_providers()
         )
@@ -121,10 +126,12 @@ def _to_dynamodb_value(value: Any) -> Any:
 
 
 def _estimate_cost(config: Mapping[str, Any], catalog: list[dict[str, Any]]) -> dict[str, float]:
+    timing = config["timing"]
+    movement_phases = timing["maxGameTurns"] * _MOVEMENT_PHASES_PER_TURN
+    adjustment_phases = timing["maxGameTurns"] * _ADJUSTMENT_PHASES_PER_TURN
+    order_attempts = 1 + timing["orderRetryLimit"] * _RETRY_SHARE_PER_ALLOWED_RETRY
     negotiation_calls_per_power = (
-        config["timing"]["maxNegotiationRounds"]
-        * config["timing"]["maxMessagesPerAgentPerRound"]
-        * _MOVEMENT_PHASES_ESTIMATE
+        timing["maxNegotiationRounds"] * timing["maxMessagesPerAgentPerRound"] * movement_phases
     )
     estimated_cost = 0.0
     for selection in config["powers"].values():
@@ -133,8 +140,9 @@ def _estimate_cost(config: Mapping[str, Any], catalog: list[dict[str, Any]]) -> 
             continue
         input_price, output_price = entry["inputPricePer1k"], entry["outputPricePer1k"]
         negotiation_cost = negotiation_calls_per_power * (input_price * 0.5 + output_price * 0.25)
-        order_cost = _MOVEMENT_PHASES_ESTIMATE * (input_price + output_price * 0.25)
-        adjustment_cost = _ADJUSTMENT_PHASES_ESTIMATE * (input_price + output_price * 0.25)
+        call_cost = (input_price + output_price * 0.25) * order_attempts
+        order_cost = movement_phases * call_cost
+        adjustment_cost = adjustment_phases * call_cost
         estimated_cost += negotiation_cost + order_cost + adjustment_cost
     return {"minimum": round(estimated_cost * 0.75, 2), "maximum": round(estimated_cost * 1.25, 2)}
 

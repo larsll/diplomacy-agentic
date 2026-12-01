@@ -12,7 +12,11 @@ from typing import Any
 
 import boto3  # noqa: F401  (re-exported for `monkeypatch.setattr("agents.harness_bridge.boto3...")`)
 
-from ._common import _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS, _memory_window_years
+from ._common import (
+    _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS,
+    _additional_instructions,
+    _memory_window_years,
+)
 from .builds import _builds_turn_handler
 from .client import _agentcore_client, _invoke_once
 from .context import _render_turn_context
@@ -56,6 +60,7 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         model_id=event.get("modelId"),
         provider=event.get("provider"),
         memory_window_years=_memory_window_years(event),
+        additional_instructions=_additional_instructions(event),
         messages=[{"role": "user", "content": [{"text": _render_turn_context(event)}]}],
     )
     submit_orders = next((call for call in tool_calls if call["name"] == "submit_orders"), None)

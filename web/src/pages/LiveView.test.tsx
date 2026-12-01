@@ -40,7 +40,7 @@ const GAME: GameDetail = {
   totalSpendUsd: 0,
   resolvedConfig: {
     map: "standard",
-    powers: { FRANCE: { provider: "bedrock", modelId: "test-model", promptOverride: null } },
+    powers: { FRANCE: { provider: "bedrock", modelId: "test-model", additionalInstructions: null } },
     timing: {
       maxNegotiationRounds: 3,
       maxMessagesPerAgentPerRound: 4,
