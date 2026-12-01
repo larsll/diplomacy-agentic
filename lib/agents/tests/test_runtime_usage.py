@@ -3,8 +3,10 @@ from decimal import Decimal
 from pathlib import Path
 from unittest.mock import Mock
 
+import boto3
 import pytest
 from botocore.exceptions import ClientError
+from moto import mock_aws
 
 from agents.harness_bridge.token_usage import ModelInvocationLog, aggregate_token_usage
 from agents.runtime_bridge.client import RuntimeModelInvocation
@@ -163,16 +165,45 @@ def test_accounts_a_logical_turn_once(monkeypatch: pytest.MonkeyPatch) -> None:
     assert transaction[1]["Update"]["ExpressionAttributeValues"] == {":cost": {"N": "0.123"}}
 
 
-def test_duplicate_turn_is_not_accounted_twice(monkeypatch: pytest.MonkeyPatch) -> None:
+@mock_aws
+def test_duplicate_turn_is_accounted_exactly_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-central-1")
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    games = boto3.resource("dynamodb", region_name="eu-central-1").create_table(
+        TableName="games",
+        KeySchema=[
+            {"AttributeName": "PK", "KeyType": "HASH"},
+            {"AttributeName": "SK", "KeyType": "RANGE"},
+        ],
+        AttributeDefinitions=[
+            {"AttributeName": "PK", "AttributeType": "S"},
+            {"AttributeName": "SK", "AttributeType": "S"},
+        ],
+        BillingMode="PAY_PER_REQUEST",
+    )
+    games.put_item(Item={"PK": "GAME#game-1", "SK": "META", "totalSpendUsd": Decimal("1")})
+
+    assert account_turn_cost("game-1", "turn-1", Decimal("0.123")) is True
+    assert account_turn_cost("game-1", "turn-1", Decimal("0.123")) is False
+    assert account_turn_cost("game-1", "turn-2", Decimal("0.5")) is True
+
+    meta = games.get_item(Key={"PK": "GAME#game-1", "SK": "META"})["Item"]
+    assert meta["totalSpendUsd"] == Decimal("1.623")
+    turn = games.get_item(Key={"PK": "GAME#game-1", "SK": "USAGE#turn-1"})["Item"]
+    assert turn["costUsd"] == Decimal("0.123")
+
+
+def test_unexpected_dynamodb_errors_are_not_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
     dynamodb = Mock()
     dynamodb.transact_write_items.side_effect = ClientError(
-        {"Error": {"Code": "TransactionCanceledException", "Message": "duplicate"}},
+        {"Error": {"Code": "ProvisionedThroughputExceededException", "Message": "slow down"}},
         "TransactWriteItems",
     )
     monkeypatch.setenv("GAMES_TABLE_NAME", "games")
     monkeypatch.setattr("agents.runtime_bridge.usage.boto3.client", Mock(return_value=dynamodb))
 
-    assert account_turn_cost("game-1", "turn-1", Decimal("0.123")) is False
+    with pytest.raises(ClientError):
+        account_turn_cost("game-1", "turn-1", Decimal("0.123"))
 
 
 def _write_catalog(

@@ -1,9 +1,10 @@
 from typing import Any
 
 import boto3
+import pytest
 from moto import mock_aws
 
-from orchestration.game_finalizer import compute_stats, finalize_game
+from orchestration.game_finalizer import compute_stats, finalize_game, latest_activity_iso
 
 
 def _frames_table(dynamodb: Any) -> Any:
@@ -92,6 +93,123 @@ def test_compute_stats_falls_back_to_status_when_no_game_end_frame(monkeypatch: 
 
     assert stats["endReason"] == "BUDGET_STOPPED"
     assert "winners" not in stats
+
+
+@mock_aws
+def test_compute_stats_ends_at_the_latest_timestamp_whatever_the_frame_order(
+    monkeypatch: Any,
+) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    frames = _frames_table(dynamodb)
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    for sequence, timestamp in (
+        ("00001", "2026-01-01T00:00:05+00:00"),
+        ("00002", "2026-01-01T00:00:09+00:00"),
+        ("00003", "2026-01-01T00:00:02+00:00"),
+    ):
+        frames.put_item(
+            Item={
+                "PK": "GAME#abc",
+                "SK": f"FRAME#{sequence}",
+                "type": "ORDER_SUBMITTED",
+                "phase": "1901-SPRING-MOVEMENT",
+                "timestamp": timestamp,
+                "payload": {},
+            }
+        )
+
+    assert compute_stats("abc", end_reason="ABORTED")["endedAt"] == "2026-01-01T00:00:09+00:00"
+
+
+@mock_aws
+@pytest.mark.parametrize(
+    "payload", [{}, {"reason": "", "winners": []}, {"reason": None, "winners": "FRANCE"}]
+)
+def test_compute_stats_ignores_a_game_end_frame_without_a_usable_reason_or_winners(
+    monkeypatch: Any, payload: dict[str, Any]
+) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    frames = _frames_table(dynamodb)
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    frames.put_item(
+        Item={
+            "PK": "GAME#abc",
+            "SK": "FRAME#00001",
+            "type": "GAME_END",
+            "phase": "1901-SPRING-MOVEMENT",
+            "timestamp": "2026-01-01T00:00:00+00:00",
+            "payload": payload,
+        }
+    )
+
+    stats = compute_stats("abc", end_reason="COMPLETED")
+
+    assert stats["endReason"] == "COMPLETED"
+    assert "winners" not in stats
+
+
+def _put_frame(frames: Any, sequence: str, timestamp: str) -> None:
+    frames.put_item(
+        Item={
+            "PK": "GAME#abc",
+            "SK": f"FRAME#{sequence}",
+            "type": "ORDER_SUBMITTED",
+            "phase": "1901-SPRING-MOVEMENT",
+            "timestamp": timestamp,
+            "payload": {},
+        }
+    )
+
+
+@mock_aws
+@pytest.mark.parametrize(
+    ("created_at", "frame_timestamps", "expected"),
+    [
+        ("2026-01-01T00:00:00+00:00", [], "2026-01-01T00:00:00+00:00"),
+        (
+            "2026-01-01T00:00:00+00:00",
+            ["2026-01-01T00:05:00+00:00", "2026-01-01T00:03:00+00:00"],
+            "2026-01-01T00:05:00+00:00",
+        ),
+        ("2026-01-01T01:00:00+00:00", ["2026-01-01T00:05:00+00:00"], "2026-01-01T01:00:00+00:00"),
+        (None, ["2026-01-01T00:05:00+00:00"], "2026-01-01T00:05:00+00:00"),
+        (None, [], None),
+    ],
+    ids=["no-frames", "latest-frame", "created-after-frames", "no-created-at", "nothing"],
+)
+def test_latest_activity_is_the_newest_of_creation_and_frames(
+    monkeypatch: Any, created_at: str | None, frame_timestamps: list[str], expected: str | None
+) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    games = _games_table(dynamodb)
+    frames = _frames_table(dynamodb)
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    games.put_item(
+        Item={"PK": "GAME#abc", "SK": "META", **({"createdAt": created_at} if created_at else {})}
+    )
+    for index, timestamp in enumerate(frame_timestamps, start=1):
+        _put_frame(frames, f"{index:05d}", timestamp)
+
+    assert latest_activity_iso("abc") == expected
+
+
+@mock_aws
+def test_finalize_game_writes_status_and_stats_once(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    games = _games_table(dynamodb)
+    frames = _frames_table(dynamodb)
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    games.put_item(Item={"PK": "GAME#abc", "SK": "META", "status": "RUNNING"})
+    _put_frame(frames, "00001", "2026-01-01T00:00:00+00:00")
+
+    finalize_game("abc", "ABORTED")
+
+    stored = games.get_item(Key={"PK": "GAME#abc", "SK": "META"})["Item"]
+    assert stored["status"] == "ABORTED"
+    assert stored["stats"]["endReason"] == "ABORTED"
+    assert stored["stats"]["endedAt"] == "2026-01-01T00:00:00+00:00"
 
 
 @mock_aws

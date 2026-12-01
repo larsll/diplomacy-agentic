@@ -87,6 +87,27 @@ def test_invoke_once_forwards_provider_and_records_it_on_the_log(
     assert log.provider == "ollama-cloud"
 
 
+def test_a_confirmation_may_return_no_tool_calls_but_a_turn_may_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_call = Mock(return_value=RuntimeInvocation([], "Done.", []))
+    monkeypatch.setattr("agents.harness_bridge.client.invoke_runtime_once", runtime_call)
+
+    def invoke(stage: str) -> list[dict[str, Any]]:
+        return _invoke_once(
+            harness_arn=_RUNTIME_ARN,
+            game_id="g",
+            power="FRANCE",
+            model_id="m",
+            messages=[],
+            stage=stage,
+        )
+
+    assert invoke("CONFIRMATION") == []
+    with pytest.raises(AgentMalformedOutputError, match="no tool use"):
+        invoke("TURN")
+
+
 def test_orders_handler_uses_one_provider_for_every_runtime_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

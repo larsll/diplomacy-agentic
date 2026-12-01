@@ -4,9 +4,13 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ReadTimeoutError
 
-from agents.adapter_types import AgentMalformedOutputError, BedrockThrottlingError
+from agents.adapter_types import (
+    AgentMalformedOutputError,
+    AgentTimeoutError,
+    BedrockThrottlingError,
+)
 from agents.runtime_bridge.client import _agentcore_runtime_client, invoke_runtime_once
 
 
@@ -290,3 +294,83 @@ def test_accepts_provider_failure_stop_reasons(
     result, _ = _invoke(monkeypatch, payload)
 
     assert result.stop_reason == stop_reason
+
+
+def _failing_invoke(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    client = Mock()
+    client.invoke_agent_runtime.side_effect = error
+    monkeypatch.setattr("agents.runtime_bridge.client.boto3.client", Mock(return_value=client))
+    invoke_runtime_once(
+        runtime_arn="runtime",
+        game_id="game",
+        power="FRANCE",
+        stage="ORDERS",
+        logical_turn_id="turn",
+        messages=[],
+        timeout_s=90,
+    )
+
+
+def _client_error(code: str) -> ClientError:
+    return ClientError({"Error": {"Code": code, "Message": code}}, "InvokeAgentRuntime")
+
+
+def test_client_read_timeout_follows_the_turn_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    factory = Mock(side_effect=lambda *_, **__: Mock())
+    monkeypatch.setattr("agents.runtime_bridge.client.boto3.client", factory)
+
+    first = _agentcore_runtime_client(90)
+
+    assert _agentcore_runtime_client(90) is first
+    assert _agentcore_runtime_client(30) is not first
+    configs = [call.kwargs["config"] for call in factory.call_args_list]
+    assert [config.read_timeout for config in configs] == [90, 30]
+    assert all(config.connect_timeout == 10 for config in configs)
+
+
+def test_maps_a_socket_read_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    error = ReadTimeoutError(endpoint_url="https://runtime.example.test")
+
+    with pytest.raises(AgentTimeoutError):
+        _failing_invoke(monkeypatch, error)
+
+
+@pytest.mark.parametrize("code", ["ThrottlingException", "TooManyRequestsException"])
+def test_maps_throttling_codes(monkeypatch: pytest.MonkeyPatch, code: str) -> None:
+    with pytest.raises(BedrockThrottlingError):
+        _failing_invoke(monkeypatch, _client_error(code))
+
+
+@pytest.mark.parametrize("code", ["ModelTimeoutException", "TimeoutException"])
+def test_maps_service_timeout_codes(monkeypatch: pytest.MonkeyPatch, code: str) -> None:
+    with pytest.raises(AgentTimeoutError):
+        _failing_invoke(monkeypatch, _client_error(code))
+
+
+def test_other_client_errors_propagate_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ClientError) as raised:
+        _failing_invoke(monkeypatch, _client_error("AccessDeniedException"))
+
+    assert raised.value.response["Error"]["Code"] == "AccessDeniedException"
+
+
+@pytest.mark.parametrize("content_type", ["text/event-stream", None])
+def test_non_json_content_type_is_malformed(
+    monkeypatch: pytest.MonkeyPatch, content_type: str | None
+) -> None:
+    client = Mock()
+    response = _response(_payload())
+    response["contentType"] = content_type
+    client.invoke_agent_runtime.return_value = response
+    monkeypatch.setattr("agents.runtime_bridge.client.boto3.client", Mock(return_value=client))
+
+    with pytest.raises(AgentMalformedOutputError, match="application/json"):
+        invoke_runtime_once(
+            runtime_arn="runtime",
+            game_id="game",
+            power="FRANCE",
+            stage="ORDERS",
+            logical_turn_id="turn",
+            messages=[],
+            timeout_s=90,
+        )

@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -209,6 +210,68 @@ def test_does_not_overwrite_a_game_that_already_stopped(tables: Tables) -> None:
 
     assert lambda_handler(EVENT, None) == {"aborted": False}
     assert "GAME_ABORTED" not in tables.frame_types()
+
+
+def _abort_frame(tables: Tables) -> dict[str, Any]:
+    items = tables.frames.query(
+        KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("GAME#game-123")
+    )["Items"]
+    (abort,) = [item for item in items if item["type"] == "GAME_ABORTED"]
+    return dict(abort)
+
+
+def test_the_aborted_season_comes_from_the_failing_frame_not_the_check_time(
+    tables: Tables,
+) -> None:
+    _start(tables)
+    _degraded("FRANCE")
+
+    lambda_handler({**EVENT, "phase": "1901-FALL-MOVEMENT"}, None)
+
+    abort = _abort_frame(tables)
+    assert abort["phase"] == "1901-FALL-MOVEMENT"
+    assert abort["payload"]["season"] == "1901-SPRING"
+
+
+@pytest.mark.parametrize(
+    ("failure_phase", "check_phase", "season"),
+    [
+        ("not-a-phase", "1901-FALL-MOVEMENT", "1901-FALL"),
+        ("not-a-phase", "also-not-a-phase", None),
+    ],
+)
+def test_the_aborted_season_falls_back_to_the_check_phase_then_to_none(
+    tables: Tables, failure_phase: str, check_phase: str, season: str | None
+) -> None:
+    _start(tables)
+    _frame(
+        "DEGRADED_EVENT",
+        {"power": "FRANCE", "stage": "ORDERS", "reason": "TIMEOUT", "fallback": "HOLD"},
+        failure_phase,
+    )
+
+    lambda_handler({**EVENT, "phase": check_phase}, None)
+
+    assert _abort_frame(tables)["payload"]["season"] == season
+
+
+def test_the_abort_frame_uses_the_event_timestamp_or_the_current_time(tables: Tables) -> None:
+    _start(tables)
+    _degraded("FRANCE")
+    lambda_handler(EVENT, None)
+    assert _abort_frame(tables)["timestamp"] == EVENT["timestamp"]
+
+
+def test_the_abort_frame_is_stamped_with_the_current_time_when_the_event_has_none(
+    tables: Tables,
+) -> None:
+    _start(tables)
+    _degraded("FRANCE")
+
+    lambda_handler({"gameId": "game-123", "phase": "1901-SPRING-MOVEMENT"}, None)
+
+    stamped = datetime.fromisoformat(_abort_frame(tables)["timestamp"])
+    assert abs(datetime.now(UTC) - stamped).total_seconds() < 60
 
 
 def _table(dynamodb: Any, name: str) -> Any:

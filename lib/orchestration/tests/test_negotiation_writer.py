@@ -185,6 +185,53 @@ def test_empty_send_messages_input_error_points_to_end_negotiation() -> None:
     assert "call end_negotiation instead" in tool_result.text
 
 
+def _send_messages_call(call_id: str, count: int) -> dict[str, Any]:
+    return {
+        "id": call_id,
+        "name": "send_messages",
+        "input": {"messages": [{"to": "ENGLAND", "body": f"note {i}"} for i in range(count)]},
+    }
+
+
+@pytest.mark.parametrize("sent", [2, 3])
+def test_message_cap_allows_up_to_and_including_the_limit(sent: int) -> None:
+    result = evaluate_negotiation_turn(
+        "FRANCE", "1901-SPRING-MOVEMENT", 1, "t", [_send_messages_call("t1", sent)], 3
+    )
+
+    assert result.all_valid
+    assert [frame["type"] for frame in result.frames] == ["MESSAGE"] * sent
+
+
+def test_message_cap_rejects_the_whole_call_above_the_limit() -> None:
+    result = evaluate_negotiation_turn(
+        "FRANCE", "1901-SPRING-MOVEMENT", 1, "t", [_send_messages_call("t1", 4)], 3
+    )
+
+    assert not result.all_valid
+    assert result.frames == []
+    [tool_result] = result.tool_results
+    assert tool_result.status == "error"
+    assert "sent 4 message(s) but only 3 remain" in tool_result.text
+
+
+def test_message_cap_is_shared_across_send_messages_calls_in_one_turn() -> None:
+    result = evaluate_negotiation_turn(
+        "FRANCE",
+        "1901-SPRING-MOVEMENT",
+        1,
+        "t",
+        [_send_messages_call("t1", 2), _send_messages_call("t2", 2)],
+        3,
+    )
+
+    assert not result.all_valid
+    first, second = result.tool_results
+    assert first.status == "success"
+    assert second.status == "error"
+    assert "only 1 remain" in second.text
+
+
 def test_empty_placeholder_message_entries_are_dropped() -> None:
     # Game 040994d5: England's model prefixed real messages with {"to": "", "body": ""}.
     result = evaluate_negotiation_turn(
