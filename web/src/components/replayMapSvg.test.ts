@@ -13,9 +13,10 @@ import { prepareReplayMapTemplate, renderReplayMapSvg, type BoardPayload } from 
 
 // Per-pixel colour tolerance, and how many pixels may differ at all. The structural tests below
 // are the primary check; these snapshots only catch what they cannot see (stacking, palette,
-// layout) and must tolerate anti-aliasing differences between fonts and rasterisers.
+// layout) and must tolerate anti-aliasing differences between fonts and rasterisers. CI runners
+// differ from a local render by up to ~400 pixels (0 locally); recolouring one power moves ~1600.
 const PIXEL_DIFF_THRESHOLD = 0.05;
-const MAX_DIFF_PIXELS = 300;
+const MAX_DIFF_PIXELS = 1000;
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const FIXTURES_DIR = join(THIS_DIR, "__fixtures__");
