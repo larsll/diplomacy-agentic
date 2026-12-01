@@ -11,7 +11,10 @@ make test.emulator
 
 That target downloads the pinned emulator release into `.emulator/` (signature-verified, no
 `sudo`), synthesizes the CDK app as namespace `emulator` into `.emulator/cdk.out` (no Docker
-needed), and runs `pytest tests/emulator`. The suite takes about three minutes. It needs Linux
+needed), and runs `pytest tests/emulator`. The synth step hides your AWS credentials from the CDK
+CLI, so the assembly is account-agnostic as in CI; a resolved real account would end up in IAM trust
+policies and the emulator's account could not assume those roles. The suite takes about three
+minutes. It needs Linux
 (x86_64 or arm64) and several GiB of free memory. CI runs it in the `emulator` job of
 `.github/workflows/ci.yml` on every push. It is not part of `make test.python` or the
 default `pytest` run, and it skips when the emulator or the assembly is missing (under
