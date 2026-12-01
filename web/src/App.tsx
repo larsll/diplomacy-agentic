@@ -9,7 +9,14 @@ import SideNavigation from "@cloudscape-design/components/side-navigation";
 import { Component, Suspense, lazy, type ReactNode, useEffect, useState } from "react";
 import { BrowserRouter, HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
-import { STATIC_DATA, ensureAuthenticated, getUserRole, signOut } from "./auth";
+import {
+  STATIC_DATA,
+  ensureAuthenticated,
+  getUserRole,
+  redirectToLogin,
+  renewSession,
+  signOut,
+} from "./auth";
 import { SplitPanelProvider } from "./SplitPanelProvider";
 import { useSplitPanel } from "./splitPanelContext";
 const NewGame = lazy(() => import("./pages/NewGame"));
@@ -62,6 +69,8 @@ function Home() {
   const role = getUserRole();
   if (role === "creator") return <NewGame />;
   if (role === "viewer") return <Navigate to="/games" replace />;
+  // No usable token means the session expired (Shell is renewing it), not that access is denied.
+  if (role === null) return <Spinner size="large" />;
   return <AccessDenied />;
 }
 
@@ -72,6 +81,15 @@ function Shell() {
   // The role is stable for the lifetime of the cached token; read it once for nav gating.
   const role = getUserRole();
   const isCreator = role === "creator";
+  const [, setSessionVersion] = useState(0);
+  // The cached token expired while the app was open: renew it (or sign in again) and re-render
+  // with the new role rather than treating the missing token as a missing group.
+  useEffect(() => {
+    if (role !== null) return;
+    void renewSession().then((renewed) => {
+      if (renewed) setSessionVersion((version) => version + 1);
+    });
+  }, [role]);
   // "New game" is creator-only (issue #118); "Games" is available to both roles.
   const navItems = [
     ...(isCreator ? [{ type: "link" as const, text: "New game", href: "/" }] : []),
@@ -141,11 +159,29 @@ function Shell() {
 
 export default function App() {
   const [authenticated, setAuthenticated] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
-    ensureAuthenticated().then(() => setAuthenticated(true));
+    ensureAuthenticated()
+      .then(() => setAuthenticated(true))
+      .catch((error) => {
+        setAuthError(error instanceof Error ? error.message : "Sign-in failed.");
+      });
   }, []);
 
+  if (authError) {
+    return (
+      <Box padding="l" textAlign="center">
+        <Alert
+          type="error"
+          header="Sign-in failed"
+          action={<Button onClick={() => void redirectToLogin()}>Sign in again</Button>}
+        >
+          {authError}
+        </Alert>
+      </Box>
+    );
+  }
   if (!authenticated) return <Spinner size="large" />;
 
   // Hash routes keep static hosting (GitHub Pages) free of server-side rewrites.

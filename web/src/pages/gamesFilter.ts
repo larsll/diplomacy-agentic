@@ -1,4 +1,4 @@
-import type { PropertyFilterToken } from "@cloudscape-design/collection-hooks";
+import type { PropertyFilterQuery, PropertyFilterToken } from "@cloudscape-design/collection-hooks";
 
 import type { GameSummary } from "../api";
 
@@ -74,4 +74,11 @@ export function matchesToken(item: GameSummary, token: PropertyFilterToken): boo
   }
 
   return true;
+}
+
+/** Combines the query's tokens with the "and"/"or" operation the user picked. */
+export function matchesQuery(item: GameSummary, query: PropertyFilterQuery): boolean {
+  if (query.tokens.length === 0) return true;
+  const matches = (token: PropertyFilterToken) => matchesToken(item, token);
+  return query.operation === "or" ? query.tokens.some(matches) : query.tokens.every(matches);
 }

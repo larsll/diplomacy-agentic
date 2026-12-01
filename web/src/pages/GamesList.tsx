@@ -14,7 +14,7 @@ import { useNavigate } from "react-router-dom";
 
 import type { GameSummary } from "../api";
 import { GAME_STATUS_INDICATOR_TYPE, deleteGame, listGames } from "../api";
-import { matchesToken } from "./gamesFilter";
+import { matchesQuery } from "./gamesFilter";
 
 const STATUSES = Object.keys(GAME_STATUS_INDICATOR_TYPE);
 
@@ -105,7 +105,7 @@ export default function GamesList() {
     propertyFiltering: {
       filteringProperties: FILTER_PROPERTIES,
       filteringOptions: FILTERING_OPTIONS,
-      filteringFunction: (item, query) => query.tokens.every((token) => matchesToken(item, token)),
+      filteringFunction: matchesQuery,
       empty: <Box textAlign="center">No games yet — start one from New game.</Box>,
       noMatch: <Box textAlign="center">No games match your filters.</Box>,
     },
@@ -127,9 +127,16 @@ export default function GamesList() {
         : `Delete ${count} games? This removes their history permanently.`;
     if (!window.confirm(message)) return;
     const ids = selectedGames.map((game) => game.gameId);
-    Promise.all(ids.map((gameId) => deleteGame(gameId)))
-      .then(() => setGames((current) => current.filter((item) => !ids.includes(item.gameId))))
-      .catch((err: Error) => setError(err.message));
+    setError(null);
+    Promise.allSettled(ids.map((gameId) => deleteGame(gameId))).then((results) => {
+      const deleted = ids.filter((_, index) => results[index].status === "fulfilled");
+      const failed = ids.filter((_, index) => results[index].status === "rejected");
+      setGames((current) => current.filter((item) => !deleted.includes(item.gameId)));
+      collection.actions.setSelectedItems(selectedGames.filter((game) => failed.includes(game.gameId)));
+      if (failed.length > 0) {
+        setError(`Could not delete ${failed.length} of ${count} games: ${failed.join(", ")}`);
+      }
+    });
   };
 
   return (
@@ -140,7 +147,7 @@ export default function GamesList() {
         {...collection.collectionProps}
         header={
           <Header
-            counter={`(${collection.items.length})`}
+            counter={`(${collection.filteredItemsCount ?? games.length})`}
             actions={
               <Button disabled={selectedGames.length === 0} onClick={removeSelectedGames}>
                 Delete{selectedGames.length > 0 ? ` (${selectedGames.length})` : ""}

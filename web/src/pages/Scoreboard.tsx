@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import Alert from "@cloudscape-design/components/alert";
 import Box from "@cloudscape-design/components/box";
 import Container from "@cloudscape-design/components/container";
 import Header from "@cloudscape-design/components/header";
@@ -7,7 +8,8 @@ import Table from "@cloudscape-design/components/table";
 import { useParams } from "react-router-dom";
 
 import type { Frame } from "../api";
-import { getFrames } from "../api";
+import { MAX_FRAMES, loadFrames } from "../frameLoader";
+import { isBoardPayload } from "../components/replayMapSvg";
 import RetryStatisticsPanel from "../components/retryStatisticsPanel";
 import { COMPLIANCE_REASONS } from "../degradeReasons";
 
@@ -28,34 +30,41 @@ export default function Scoreboard() {
   >([]);
   const [degradedByPower, setDegradedByPower] = useState<Record<string, DegradedCounts>>({});
   const [frames, setFrames] = useState<Frame[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [truncated, setTruncated] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     async function load() {
-      const allFrames: Frame[] = [];
-      let cursor: string | undefined;
-      do {
-        const page = await getFrames(gameId, cursor);
-        allFrames.push(...page.frames);
-        cursor = page.nextCursor;
-      } while (cursor && allFrames.length < 5000);
+      const loaded = await loadFrames(gameId, { isCancelled: () => cancelled });
       if (cancelled) return;
+      const allFrames = loaded.frames;
 
       const trajectory: { phase: string; counts: Record<string, number> }[] = [];
       const degraded: Record<string, DegradedCounts> = {};
+      const degradedEvents: { power: string; reason: string }[] = [];
+      const seats = new Set<string>();
       for (const frame of allFrames) {
         const payload = frame.payload as Record<string, unknown>;
         if (frame.type === "BOARD_STATE") {
+          if (!isBoardPayload(payload)) continue;
           const counts = Object.fromEntries(
-            Object.entries(payload.supplyCenters as Record<string, string[]>).map(([power, territories]) => [
+            Object.entries(payload.supplyCenters).map(([power, territories]) => [
               power,
               territories.length,
             ])
           );
-          trajectory.push({ phase: payload.phase as string, counts });
+          trajectory.push({ phase: payload.phase, counts });
+          for (const power of Object.keys(counts)) seats.add(power);
         } else if (frame.type === "DEGRADED_EVENT") {
           const power = payload.power as string;
           const reason = payload.reason as string;
+          degradedEvents.push({ power, reason });
+        }
+      }
+      // Narrator and other non-seat actors also degrade; they are not a power's rules compliance.
+      for (const { power, reason } of degradedEvents) {
+        if (seats.has(power)) {
           degraded[power] = degraded[power] ?? { ...EMPTY_COUNTS };
           const bucket = (COMPLIANCE_REASONS as readonly string[]).includes(reason)
             ? (reason as (typeof COMPLIANCE_REASONS)[number])
@@ -66,9 +75,14 @@ export default function Scoreboard() {
       setSupplyCenterTrajectory(trajectory);
       setDegradedByPower(degraded);
       setFrames(allFrames);
+      setTruncated(loaded.truncated);
       setLoading(false);
     }
-    load();
+    load().catch((err) => {
+      if (cancelled) return;
+      setError(err instanceof Error ? err.message : "Unable to load the scoreboard.");
+      setLoading(false);
+    });
     return () => {
       cancelled = true;
     };
@@ -82,6 +96,14 @@ export default function Scoreboard() {
   return (
     <SpaceBetween size="l">
       <Header variant="h1">Scoreboard — {gameId}</Header>
+
+      {error && <Alert type="error">{error}</Alert>}
+      {truncated && (
+        <Alert type="warning" header="Frame limit reached">
+          This game has more frames than the scoreboard loads ({MAX_FRAMES.toLocaleString()}), so
+          the latest phases are not shown.
+        </Alert>
+      )}
 
       <Container header={<Header variant="h2">Supply centers by phase</Header>}>
         <Table

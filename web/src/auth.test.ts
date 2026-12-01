@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ensureAuthenticated, getIdToken, getUserRole, redirectToLogin, signOut } from "./auth";
+import {
+  ensureAuthenticated,
+  getIdToken,
+  getUserRole,
+  redirectToLogin,
+  renewSession,
+  signOut,
+} from "./auth";
 
 const DOMAIN = "example.auth.us-east-1.amazoncognito.com";
 const CLIENT_ID = "test-client-id";
@@ -161,10 +168,10 @@ describe("sessions: ensureAuthenticated, expiry and signOut", () => {
     });
   }
 
-  function saveSession(expiresAt: number): void {
+  function saveSession(expiresAt: number, refreshToken?: string): void {
     sessionStorage.setItem(
       SESSION_KEY,
-      JSON.stringify({ idToken: "id-1", accessToken: "at-1", expiresAt }),
+      JSON.stringify({ idToken: "id-1", accessToken: "at-1", expiresAt, refreshToken }),
     );
   }
 
@@ -222,6 +229,64 @@ describe("sessions: ensureAuthenticated, expiry and signOut", () => {
     expect(new URL(assigned[0]).pathname).toBe("/oauth2/authorize");
   });
 
+  it("renews an expired session with its refresh token instead of signing in again", async () => {
+    saveSession(NOW - 1, "rt-1");
+    const fetchMock = vi.fn().mockResolvedValue(tokenResponse(true));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(ensureAuthenticated()).resolves.toMatchObject({
+      idToken: "id-2",
+      refreshToken: "rt-1",
+      expiresAt: NOW + 3600 * 1000,
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(`https://${DOMAIN}/oauth2/token`);
+    expect(Object.fromEntries(new URLSearchParams(init.body as string))).toEqual({
+      grant_type: "refresh_token",
+      client_id: CLIENT_ID,
+      refresh_token: "rt-1",
+    });
+    expect(getIdToken()).toBe("id-2");
+    expect(assigned).toHaveLength(0);
+  });
+
+  it("signs in again when the refresh token is rejected", async () => {
+    saveSession(NOW - 1, "rt-1");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(tokenResponse(false, 400)));
+
+    void ensureAuthenticated();
+    await vi.waitFor(() => expect(assigned).toHaveLength(1));
+
+    expect(new URL(assigned[0]).pathname).toBe("/oauth2/authorize");
+    expect(getIdToken()).toBeNull();
+  });
+
+  describe("renewSession", () => {
+    it("stores a fresh session so the role is available again", async () => {
+      saveSession(NOW - 1, "rt-1");
+      expect(getUserRole()).toBeNull();
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(tokenResponse(true)));
+
+      await expect(renewSession()).resolves.toBe(true);
+
+      expect(getIdToken()).toBe("id-2");
+      expect(assigned).toHaveLength(0);
+    });
+
+    it("redirects to sign-in when there is no refresh token", async () => {
+      saveSession(NOW - 1);
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+
+      void renewSession();
+      await vi.waitFor(() => expect(assigned).toHaveLength(1));
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(new URL(assigned[0]).pathname).toBe("/oauth2/authorize");
+    });
+  });
+
   it("is disabled without Cognito configuration: no token and no redirect", async () => {
     vi.stubEnv("VITE_COGNITO_DOMAIN", "");
     vi.stubEnv("VITE_COGNITO_CLIENT_ID", "");
@@ -273,6 +338,17 @@ describe("sessions: ensureAuthenticated, expiry and signOut", () => {
 
     expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
     expect(getIdToken()).toBeNull();
+  });
+
+  it("drops a stale code from the URL even when the exchange fails, so a reload signs in afresh", async () => {
+    stubLocation("?code=stale");
+    sessionStorage.setItem(VERIFIER_KEY, "verifier-1");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(tokenResponse(false, 400)));
+    const replaceState = vi.spyOn(window.history, "replaceState").mockImplementation(() => {});
+
+    await expect(ensureAuthenticated()).rejects.toThrow("Token exchange failed: 400");
+
+    expect(replaceState).toHaveBeenCalledWith({}, "", "/games");
   });
 
   it("refuses to exchange a code when the PKCE verifier is missing", async () => {

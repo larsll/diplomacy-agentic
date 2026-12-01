@@ -2,7 +2,7 @@ import type { PropertyFilterToken } from "@cloudscape-design/collection-hooks";
 import { describe, expect, it } from "vitest";
 
 import type { GameSummary } from "../api";
-import { matchesToken } from "./gamesFilter";
+import { matchesQuery, matchesToken } from "./gamesFilter";
 
 function game(overrides: Partial<GameSummary> = {}): GameSummary {
   return {
@@ -150,5 +150,26 @@ describe("matchesToken", () => {
 
   it("does not exclude games for an unknown property", () => {
     expect(matchesToken(game(), token("mystery", "=", "x"))).toBe(true);
+  });
+});
+
+describe("matchesQuery", () => {
+  const failedOrHung = [token("status", "=", "FAILED"), token("status", "=", "HUNG")];
+
+  it.each([
+    ["and", false],
+    ["or", true],
+  ] as const)("joins tokens with %s", (operation, expected) => {
+    const tokens = [token("status", "=", "COMPLETED"), token("turns", ">", 50)];
+    expect(matchesQuery(game(), { tokens, operation })).toBe(expected);
+  });
+
+  it("matches a game when any of several statuses is allowed by 'or'", () => {
+    expect(matchesQuery(game({ status: "HUNG" }), { tokens: failedOrHung, operation: "or" })).toBe(true);
+    expect(matchesQuery(game({ status: "HUNG" }), { tokens: failedOrHung, operation: "and" })).toBe(false);
+  });
+
+  it("matches everything when there are no tokens", () => {
+    expect(matchesQuery(game(), { tokens: [], operation: "or" })).toBe(true);
   });
 });

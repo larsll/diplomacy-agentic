@@ -420,6 +420,25 @@ export interface BoardRef {
   phase: string;
 }
 
+const SEASON_PHASE = /^\d{4}-/;
+
+/**
+ * Re-labels frames whose phase is not a game phase (the manual-abort frame is written with
+ * "N/A") with the last real phase before them, so they join that turn instead of forming a
+ * board-less turn of their own. Frames before any real phase are left unchanged.
+ */
+export function attachPhaselessFrames(frames: Frame[]): Frame[] {
+  if (frames.every((frame) => SEASON_PHASE.test(frame.phase))) return frames;
+  let lastPhase: string | undefined;
+  return frames.map((frame) => {
+    if (SEASON_PHASE.test(frame.phase)) {
+      lastPhase = frame.phase;
+      return frame;
+    }
+    return lastPhase ? { ...frame, phase: lastPhase } : frame;
+  });
+}
+
 /**
  * The latest renderable board: the last `BOARD_STATE` frame whose payload is a
  * valid board. Never invents positions — returns null when no valid board has

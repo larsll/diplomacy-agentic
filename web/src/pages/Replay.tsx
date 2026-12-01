@@ -19,10 +19,10 @@ import {
   abortGame,
   frameCursorAfter,
   getConfig,
-  getFrames,
   getGame,
   resolveModelLabel,
 } from "../api";
+import { MAX_FRAMES, loadFrames, mergeFrames } from "../frameLoader";
 import ReplayMap from "../components/ReplayMap";
 import { isBoardPayload } from "../components/replayMapSvg";
 import type { BoardPayload } from "../components/replayMapSvg";
@@ -36,6 +36,7 @@ import TurnNavigator from "../components/turnNavigator";
 import GameConfigModal from "../components/gameConfigModal";
 import { PowerModelProvider } from "../components/powerBadge";
 import {
+  attachPhaselessFrames,
   buildSeasonSteps,
   groupByPhase,
   latestBoard,
@@ -90,6 +91,8 @@ export default function Replay() {
   const [aborting, setAborting] = useState(false);
   const [liveEnabled, setLiveEnabled] = useState(true);
   const [pollError, setPollError] = useState<string | null>(null);
+  const [framesTruncated, setFramesTruncated] = useState(false);
+  const [abortError, setAbortError] = useState<string | null>(null);
   // Phase selection is shared between the Turns table and the page title (Game - ID - Phase).
   const [selectedPhase, setSelectedPhase] = useState<string | null>(null);
   // Read-only inspection of the game's saved resolved configuration (issue #119).
@@ -111,18 +114,16 @@ export default function Replay() {
       setModelCatalog(config?.modelCatalog ?? []);
       setProviders(config?.providers);
     }
-    async function loadFrames() {
-      const collected: Frame[] = [];
-      let cursor: string | undefined;
+    async function loadInitialFrames() {
       try {
-        do {
-          const page = await getFrames(gameId, cursor);
-          if (cancelled) return;
-          collected.push(...page.frames);
-          cursor = page.nextCursor;
-          setFrames([...collected]);
-          setFirstPageLoaded(true);
-        } while (cursor && collected.length < 5000);
+        const loaded = await loadFrames(gameId, {
+          isCancelled: () => cancelled,
+          onPage: (collected) => {
+            setFrames([...collected]);
+            setFirstPageLoaded(true);
+          },
+        });
+        if (!cancelled) setFramesTruncated(loaded.truncated);
       } catch (error) {
         // A failed later page leaves what has loaded on screen; live polling resumes from the
         // last loaded frame once loading stops.
@@ -137,7 +138,7 @@ export default function Replay() {
         setPollError(error instanceof Error ? error.message : "Unable to load the game.");
       }
     });
-    loadFrames();
+    loadInitialFrames();
     return () => {
       cancelled = true;
     };
@@ -153,19 +154,16 @@ export default function Replay() {
       if (inFlight) return;
       inFlight = true;
       try {
+        // Status is read before the frames: a game writes its terminal frame before it flips to
+        // a terminal status, so a finished status always arrives together with all its frames.
+        const detail = await getGame(gameId);
         const current = framesRef.current;
         const last = current[current.length - 1];
         const cursor = last ? frameCursorAfter(gameId, last.sequence) : undefined;
-        const [page, detail] = await Promise.all([
-          getFrames(gameId, cursor),
-          getGame(gameId),
-        ]);
+        const page = await loadFrames(gameId, { cursor, isCancelled: () => cancelled });
         if (cancelled) return;
-        if (page.frames.length > 0) {
-          setFrames((prev) => Array.from(
-            new Map([...prev, ...page.frames].map((frame) => [frame.sequence, frame])).values(),
-          ));
-        }
+        setFrames((prev) => mergeFrames(prev, page.frames));
+        if (page.truncated) setFramesTruncated(true);
         setGame(detail);
         setPollError(null);
       } catch (error) {
@@ -184,6 +182,7 @@ export default function Replay() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameId, game?.status, liveEnabled, framesLoading]);
 
+  const displayFrames = useMemo(() => attachPhaselessFrames(frames), [frames]);
   const powers = useMemo(
     () => (game ? Object.keys(game.resolvedConfig.powers).sort() : []),
     [game],
@@ -213,18 +212,35 @@ export default function Replay() {
 
   const latestPhase = (() => {
     let last: string | undefined;
-    for (const frame of frames) last = frame.phase;
+    for (const frame of displayFrames) last = frame.phase;
     return last;
   })();
   const titlePhase = selectedPhase ?? latestPhase;
 
+  // Re-reads the game and everything written since the last frame we hold.
+  async function resync() {
+    const detail = await getGame(gameId);
+    const last = framesRef.current[framesRef.current.length - 1];
+    const cursor = last ? frameCursorAfter(gameId, last.sequence) : undefined;
+    const page = await loadFrames(gameId, { cursor });
+    setFrames((prev) => mergeFrames(prev, page.frames));
+    if (page.truncated) setFramesTruncated(true);
+    setGame(detail);
+  }
+
   async function handleAbort() {
     setAborting(true);
+    setAbortError(null);
     try {
       await abortGame(gameId);
-      setGame((current) =>
-        current ? { ...current, status: "ABORTED" } : current,
-      );
+    } catch (error) {
+      setAbortError(error instanceof Error ? error.message : "Unable to abort the game.");
+    }
+    // Success or not, show what the server now says (e.g. the game had already finished).
+    try {
+      await resync();
+    } catch (error) {
+      setPollError(error instanceof Error ? error.message : "Unable to refresh the game.");
     } finally {
       setAborting(false);
     }
@@ -262,6 +278,13 @@ export default function Replay() {
         }
       >
         {pollError ? <Alert type="error">{pollError}</Alert> : null}
+        {abortError ? <Alert type="error" header="Abort failed">{abortError}</Alert> : null}
+        {framesTruncated ? (
+          <Alert type="warning" header="Frame limit reached">
+            This game has more frames than the viewer loads ({MAX_FRAMES.toLocaleString()}), so the
+            latest turns are not shown.
+          </Alert>
+        ) : null}
         {framesLoading ? (
           <StatusIndicator type="loading">
             Loading frames ({frames.length} so far)…
@@ -269,7 +292,7 @@ export default function Replay() {
         ) : null}
         {isRunning ? (
           <LiveView
-            frames={frames}
+            frames={displayFrames}
             liveEnabled={liveEnabled}
             onToggleLive={() => setLiveEnabled((v) => !v)}
             onViewScoreboard={() => navigate(`/games/${gameId}/scoreboard`)}
@@ -281,7 +304,7 @@ export default function Replay() {
           />
         ) : (
           <CompletedGameGrid
-            frames={frames}
+            frames={displayFrames}
             selectedPhase={selectedPhase}
             onSelectPhase={setSelectedPhase}
             powers={powers}

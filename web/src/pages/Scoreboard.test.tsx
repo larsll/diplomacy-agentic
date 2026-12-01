@@ -1,7 +1,7 @@
 import createWrapper from "@cloudscape-design/components/test-utils/dom";
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getFrames, type Frame } from "../api";
 import Scoreboard from "./Scoreboard";
@@ -21,6 +21,10 @@ function frame(type: string, payload: Record<string, unknown>): Frame {
   };
 }
 
+function board(supplyCenters: Record<string, string[]>, phase = "1901-SPRING-MOVEMENT") {
+  return frame("BOARD_STATE", { phase, units: [], supplyCenters });
+}
+
 function renderScoreboard() {
   return render(
     <MemoryRouter initialEntries={["/games/game-1"]}>
@@ -32,6 +36,9 @@ function renderScoreboard() {
 }
 
 describe("Scoreboard", () => {
+  // RTL's auto-cleanup only registers when vitest `globals` is on, so unmount explicitly.
+  afterEach(cleanup);
+
   beforeEach(() => {
     vi.resetAllMocks();
   });
@@ -41,10 +48,12 @@ describe("Scoreboard", () => {
       frames: [
         frame("BOARD_STATE", {
           phase: "1901-SPRING-MOVEMENT",
+          units: [],
           supplyCenters: { FRANCE: ["Paris"], ENGLAND: ["London", "Liverpool", "Edinburgh"] },
         }),
         frame("BOARD_STATE", {
           phase: "1901-FALL-MOVEMENT",
+          units: [],
           supplyCenters: { FRANCE: ["Paris", "Brest", "Marseilles"], ENGLAND: ["London"] },
         }),
       ],
@@ -76,6 +85,7 @@ describe("Scoreboard", () => {
   it("aggregates degraded events per power into one row each", async () => {
     vi.mocked(getFrames).mockResolvedValue({
       frames: [
+        board({ FRANCE: [], GERMANY: [] }),
         frame("DEGRADED_EVENT", { power: "FRANCE", reason: "ILLEGAL_ORDER" }),
         frame("DEGRADED_EVENT", { power: "FRANCE", reason: "ILLEGAL_ORDER" }),
         frame("DEGRADED_EVENT", { power: "GERMANY", reason: "TIMEOUT" }),
@@ -109,7 +119,7 @@ describe("Scoreboard", () => {
   it("loads every page of frames and uses all of them", async () => {
     vi.mocked(getFrames)
       .mockResolvedValueOnce({
-        frames: [frame("DEGRADED_EVENT", { power: "FRANCE", reason: "TIMEOUT" })],
+        frames: [board({ FRANCE: [] }), frame("DEGRADED_EVENT", { power: "FRANCE", reason: "TIMEOUT" })],
         nextCursor: "c1",
       })
       .mockResolvedValueOnce({
@@ -126,6 +136,59 @@ describe("Scoreboard", () => {
       ["game-1", undefined],
       ["game-1", "c1"],
     ]);
+  });
+
+  it("keeps non-power actors and powers with no events out of the compliance table", async () => {
+    vi.mocked(getFrames).mockResolvedValue({
+      frames: [
+        board({ ITALY: [], FRANCE: [] }),
+        frame("DEGRADED_EVENT", { power: "ITALY", reason: "UNEXPECTED_ERROR", stage: "ORDERS" }),
+        frame("DEGRADED_EVENT", { power: "ITALY", reason: "UNEXPECTED_ERROR", stage: "ORDERS" }),
+        frame("DEGRADED_EVENT", { power: "NARRATOR", reason: "AGENT_BUSY", stage: "NARRATION" }),
+      ],
+      nextCursor: undefined,
+    });
+
+    const { container } = renderScoreboard();
+
+    const degradedTable = createWrapper(container).findAllTables()[1];
+    await vi.waitFor(() => expect(degradedTable.findRows()).toHaveLength(1));
+    const cells = degradedTable.findRows()[0].findAll("td").map((cell) => cell.getElement().textContent);
+    expect(cells).toEqual(["ITALY", "0", "0", "0", "2"]);
+  });
+
+  it("skips malformed BOARD_STATE frames instead of failing", async () => {
+    vi.mocked(getFrames).mockResolvedValue({
+      frames: [
+        frame("BOARD_STATE", { phase: "1901-SPRING-MOVEMENT" }),
+        board({ FRANCE: ["Paris"] }, "1901-FALL-MOVEMENT"),
+      ],
+      nextCursor: undefined,
+    });
+
+    renderScoreboard();
+
+    expect(await screen.findByText("FRANCE: 1")).toBeInTheDocument();
+  });
+
+  it("shows an error when the frames cannot be loaded", async () => {
+    vi.mocked(getFrames).mockRejectedValue(new Error("Service unavailable"));
+
+    renderScoreboard();
+
+    expect(await screen.findByText("Service unavailable")).toBeInTheDocument();
+  });
+
+  it("warns when the frame limit cuts the game short", async () => {
+    vi.mocked(getFrames).mockImplementation(async () => ({
+      frames: Array.from({ length: 5000 }, () => frame("NEGOTIATION_MESSAGE", {})),
+      nextCursor: "more",
+    }));
+
+    renderScoreboard();
+
+    expect(await screen.findByText("Frame limit reached")).toBeInTheDocument();
+    expect(vi.mocked(getFrames)).toHaveBeenCalledTimes(4);
   });
 
   it("shows an empty state for degraded events when none are recorded", async () => {

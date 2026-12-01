@@ -1,7 +1,7 @@
 import createWrapper from "@cloudscape-design/components/test-utils/dom";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { deleteGame, listGames, type GameSummary } from "../api";
 import GamesList from "./GamesList";
@@ -31,6 +31,9 @@ function game(overrides: Partial<GameSummary> = {}): GameSummary {
 }
 
 describe("GamesList", () => {
+  // RTL's auto-cleanup only registers when vitest `globals` is on, so unmount explicitly.
+  afterEach(cleanup);
+
   beforeEach(() => {
     vi.resetAllMocks();
     navigate.mockClear();
@@ -113,12 +116,15 @@ describe("GamesList", () => {
     vi.restoreAllMocks();
   });
 
-  it("keeps the row and shows the error when a deletion fails", async () => {
+  it("removes the games that were deleted and reports the ones that failed", async () => {
     vi.mocked(listGames).mockResolvedValue({
       games: [game({ gameId: "g-11" }), game({ gameId: "g-12" })],
       nextCursor: undefined,
     });
-    vi.mocked(deleteGame).mockRejectedValue(new Error("Forbidden"));
+    vi.mocked(deleteGame).mockImplementation(async (gameId) => {
+      if (gameId === "g-12") throw new Error("Forbidden");
+      return { gameId, deleted: true };
+    });
 
     const { container } = render(<GamesList />);
     await screen.findByText("g-11");
@@ -126,12 +132,13 @@ describe("GamesList", () => {
     const rowOf = (id: string) =>
       table.findRows().findIndex((row) => row.getElement().textContent?.includes(id)) + 1;
     await userEvent.click(table.findRowSelectionArea(rowOf("g-11"))!.getElement() as HTMLElement);
+    await userEvent.click(table.findRowSelectionArea(rowOf("g-12"))!.getElement() as HTMLElement);
 
     vi.spyOn(window, "confirm").mockReturnValue(true);
     await userEvent.click(container.querySelector("button")!);
 
-    expect(await screen.findByText("Forbidden")).toBeInTheDocument();
-    expect(screen.getByText("g-11")).toBeInTheDocument();
+    expect(await screen.findByText(/Could not delete 1 of 2 games: g-12/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("g-11")).not.toBeInTheDocument());
     expect(screen.getByText("g-12")).toBeInTheDocument();
     vi.restoreAllMocks();
   });
@@ -152,6 +159,19 @@ describe("GamesList", () => {
       [undefined, "c1"],
       [undefined, "c2"],
     ]);
+  });
+
+  it("counts every game in the header, not just the visible page", async () => {
+    vi.mocked(listGames).mockResolvedValue({
+      games: Array.from({ length: 25 }, (_, index) => game({ gameId: `g-${index}` })),
+      nextCursor: undefined,
+    });
+
+    const { container } = render(<GamesList />);
+    await screen.findByText("g-0");
+
+    expect(createWrapper(container).findTable()!.findRows()).toHaveLength(20);
+    expect(screen.getByText("(25)")).toBeInTheDocument();
   });
 
   it("shows the first page and the error when a later page fails", async () => {
