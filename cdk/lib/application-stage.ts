@@ -28,6 +28,9 @@ export interface AiDiplomacyStageProps extends StageProps {
   // Optional registered domain (e.g. "example.com"); the SPA is served from
   // `diplomacy-\u003cnamespace\u003e.\u003cwebDomainName\u003e` against the existing Route 53 hosted zone.
   readonly webDomainName?: string;
+  // Seconds without a new frame after which an in-flight game is reported as HUNG (API default
+  // 3600). Lower it to exercise the hung-game paths on a test deployment.
+  readonly hungAfterSeconds?: number;
 }
 
 export class AiDiplomacyStage extends Stage {
@@ -92,6 +95,7 @@ export class AiDiplomacyStage extends Stage {
       gamesTable: dataStack.gamesTable,
       gameStateMachine: orchestrationStack.gameStateMachine,
       enabledExternalProviders: enabledProviderNames(externalProviders),
+      hungAfterSeconds: props.hungAfterSeconds,
       webOriginUrl: webStack.originUrl,
     });
     this.applicationStacks = [

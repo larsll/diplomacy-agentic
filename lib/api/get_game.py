@@ -16,13 +16,12 @@ from agents.runtime_bridge.client import RuntimeModelInvocation
 from agents.runtime_bridge.usage import compute_cost_usd
 from api.authz import CREATOR, VIEWER, require_role
 from api.cors import cors_headers
-from api.step_functions import reconcile_status
-from orchestration.game_finalizer import finalize_game
+from api.step_functions import reconcile_game
 
 logger = logging.getLogger(__name__)
 
 # Statuses after which a game writes no more frames, so its spend breakdown can be cached. HUNG is
-# excluded because a hung execution may still produce frames.
+# excluded because a hung execution may still produce frames (and is never stored).
 _CACHEABLE_STATUSES = {"COMPLETED", "FAILED", "ABORTED", "BUDGET_STOPPED"}
 _CACHE_ATTRIBUTE = "spendBreakdownJson"
 
@@ -37,23 +36,9 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     if item is None:
         return _response(event, 404, {"message": f"Game {game_id} not found."})
 
-    status = reconcile_status(
-        boto3.client("stepfunctions"),
-        os.environ["STATE_MACHINE_ARN"],
-        game_id,
-        item["status"],
-        on_terminal=lambda gid, mapped: finalize_game(gid, mapped),
-        on_hung=lambda gid: finalize_game(gid, "HUNG"),
+    status = reconcile_game(
+        table, boto3.client("stepfunctions"), os.environ["STATE_MACHINE_ARN"], item
     )
-    if status != item["status"]:
-        # finalize_game already wrote status+stats together unless this game has no frames
-        # yet (nothing to summarize); write status directly so it doesn't stay stuck on RUNNING.
-        table.update_item(
-            Key={"PK": f"GAME#{game_id}", "SK": "META"},
-            UpdateExpression="SET #status = :status",
-            ExpressionAttributeNames={"#status": "status"},
-            ExpressionAttributeValues={":status": status},
-        )
 
     return _response(
         event,

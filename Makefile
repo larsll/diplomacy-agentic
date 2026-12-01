@@ -22,6 +22,7 @@ namespace ?= dev
 retain ?=
 webDomainName ?=
 externalProviders ?=
+hungAfterSeconds ?=
 ifneq ($(strip $(retain)),)
 retain_arg := -c retain=$(retain)
 endif
@@ -31,7 +32,10 @@ endif
 ifneq ($(strip $(externalProviders)),)
 external_providers_arg := -c externalProviders='$(strip $(externalProviders))'
 endif
-CDK_CONTEXT := -c namespace=$(namespace) $(retain_arg) $(web_domain_arg) $(external_providers_arg)
+ifneq ($(strip $(hungAfterSeconds)),)
+hung_after_arg := -c hungAfterSeconds=$(hungAfterSeconds)
+endif
+CDK_CONTEXT := -c namespace=$(namespace) $(retain_arg) $(web_domain_arg) $(external_providers_arg) $(hung_after_arg)
 
 ## ----------------------------------------------------------------------------
 .PHONY: help

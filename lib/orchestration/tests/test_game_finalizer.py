@@ -4,7 +4,13 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from orchestration.game_finalizer import compute_stats, finalize_game, latest_activity_iso
+from orchestration.game_finalizer import (
+    compute_stats,
+    finalize_game,
+    is_running,
+    latest_activity_iso,
+    write_terminal_frame,
+)
 
 
 def _frames_table(dynamodb: Any) -> Any:
@@ -257,7 +263,7 @@ def test_finalize_game_records_a_custom_end_reason(monkeypatch: Any) -> None:
     dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
     games = _games_table(dynamodb)
     frames = _frames_table(dynamodb)
-    games.put_item(Item={"PK": "GAME#abc", "SK": "META", "status": "ABORTED"})
+    games.put_item(Item={"PK": "GAME#abc", "SK": "META", "status": "RUNNING"})
     frames.put_item(
         Item={
             "PK": "GAME#abc",
@@ -274,3 +280,85 @@ def test_finalize_game_records_a_custom_end_reason(monkeypatch: Any) -> None:
 
     stored = games.get_item(Key={"PK": "GAME#abc", "SK": "META"})["Item"]
     assert stored["stats"]["endReason"] == "IMMOBILIZED_POWER"
+
+
+@mock_aws
+def test_finalize_game_does_nothing_for_a_missing_game(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    games = _games_table(dynamodb)
+    _frames_table(dynamodb)
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+
+    assert finalize_game("gone", "COMPLETED") is False
+    assert games.scan()["Items"] == []
+
+
+@mock_aws
+@pytest.mark.parametrize("stored", ["ABORTED", "BUDGET_STOPPED", "FAILED", "COMPLETED"])
+def test_finalize_game_never_overwrites_a_terminal_status(monkeypatch: Any, stored: str) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    games = _games_table(dynamodb)
+    _frames_table(dynamodb)
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    games.put_item(Item={"PK": "GAME#abc", "SK": "META", "status": stored})
+
+    assert finalize_game("abc", "COMPLETED") is False
+
+    item = games.get_item(Key={"PK": "GAME#abc", "SK": "META"})["Item"]
+    assert item["status"] == stored
+    assert "stats" not in item
+
+
+@mock_aws
+def test_finalize_game_upgrades_a_legacy_hung_record(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    games = _games_table(dynamodb)
+    _put_frame(_frames_table(dynamodb), "00001", "2026-01-01T00:00:00+00:00")
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    games.put_item(
+        Item={
+            "PK": "GAME#abc",
+            "SK": "META",
+            "status": "HUNG",
+            "stats": {"frameCount": 1, "endReason": "HUNG"},
+        }
+    )
+
+    assert finalize_game("abc", "COMPLETED") is True
+
+    item = games.get_item(Key={"PK": "GAME#abc", "SK": "META"})["Item"]
+    assert (item["status"], item["stats"]["endReason"]) == ("COMPLETED", "COMPLETED")
+
+
+@mock_aws
+def test_is_running_covers_running_and_hung_games_only(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    games = _games_table(dynamodb)
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    for game_id, status in (("a", "RUNNING"), ("b", "HUNG"), ("c", "ABORTED")):
+        games.put_item(Item={"PK": f"GAME#{game_id}", "SK": "META", "status": status})
+
+    assert [is_running(game_id) for game_id in ("a", "b", "c", "missing")] == [
+        True,
+        True,
+        False,
+        False,
+    ]
+
+
+@mock_aws
+def test_write_terminal_frame_is_idempotent_per_frame_type(monkeypatch: Any) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    _games_table(dynamodb)
+    frames = _frames_table(dynamodb)
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    frame = {"type": "ABORTED", "phase": "1901-SPRING-MOVEMENT", "timestamp": "t", "payload": {}}
+
+    write_terminal_frame("abc", frame)
+    write_terminal_frame("abc", frame)
+
+    assert [item["type"] for item in frames.scan()["Items"]] == ["ABORTED"]

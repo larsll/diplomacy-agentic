@@ -1,5 +1,6 @@
 from decimal import Decimal
 from typing import Any
+from unittest.mock import patch
 
 import boto3
 import pytest
@@ -153,3 +154,20 @@ def _table(dynamodb: Any, name: str) -> Any:
         ],
         BillingMode="PAY_PER_REQUEST",
     )
+
+
+@mock_aws
+def test_a_budget_stop_interrupted_before_finalizing_completes_on_retry(monkeypatch: Any) -> None:
+    games, frames = _setup(monkeypatch, totalSpendUsd=Decimal("0.11"))
+    with (
+        patch("orchestration.budget_stop.finalize_game", side_effect=RuntimeError("down")),
+        pytest.raises(RuntimeError),
+    ):
+        lambda_handler(_EVENT, None)
+    assert games.get_item(Key={"PK": "GAME#game-123", "SK": "META"})["Item"]["status"] == "RUNNING"
+
+    assert lambda_handler(_EVENT, None) == {"budgetStopped": True}
+
+    item = games.get_item(Key={"PK": "GAME#game-123", "SK": "META"})["Item"]
+    assert item["status"] == "BUDGET_STOPPED"
+    assert [frame["type"] for frame in frames.scan()["Items"]] == ["BUDGET_STOPPED"]

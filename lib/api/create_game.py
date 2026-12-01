@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -11,6 +12,7 @@ from typing import Any, cast
 from uuid import uuid4
 
 import boto3
+from botocore.exceptions import ClientError
 
 from api.authz import CREATOR, require_role
 from api.cors import cors_headers
@@ -21,6 +23,8 @@ from config.catalog import (
     load_catalog,
 )
 from config.game_config import InvalidGameConfigError, merge_game_config
+
+logger = logging.getLogger(__name__)
 
 _MOVEMENT_PHASES_ESTIMATE = 10
 _ADJUSTMENT_PHASES_ESTIMATE = 5
@@ -58,11 +62,19 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         },
         ConditionExpression="attribute_not_exists(PK)",
     )
-    boto3.client("stepfunctions").start_execution(
-        stateMachineArn=os.environ["STATE_MACHINE_ARN"],
-        name=game_id,
-        input=json.dumps({"gameId": game_id, "config": resolved_config}),
-    )
+    try:
+        boto3.client("stepfunctions").start_execution(
+            stateMachineArn=os.environ["STATE_MACHINE_ARN"],
+            name=game_id,
+            input=json.dumps({"gameId": game_id, "config": resolved_config}),
+        )
+    except ClientError:
+        # No execution means the stored game could never finish; do not leave it RUNNING.
+        logger.exception("Could not start the execution for game %s", game_id)
+        games_table.delete_item(Key={"PK": f"GAME#{game_id}", "SK": "META"})
+        return _response(
+            event, 503, {"message": "The game could not be started. Please try again."}
+        )
     response_body: dict[str, Any] = {
         "gameId": game_id,
         "status": "RUNNING",

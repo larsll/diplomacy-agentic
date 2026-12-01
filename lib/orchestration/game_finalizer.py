@@ -9,15 +9,15 @@ table stays the single source of truth for listing and filtering:
   season's movement phase, not a phase name of their own;
 - ``endReason`` — the GAME_END reason (SOLO_VICTORY, LAST_POWER_STANDING,
   TURN_LIMIT) when the game ended naturally, otherwise the terminal status
-  (BUDGET_STOPPED, ABORTED, FAILED, HUNG), or ``IMMOBILIZED_POWER`` for an automatic abort;
+  (BUDGET_STOPPED, ABORTED, FAILED), or ``IMMOBILIZED_POWER`` for an automatic abort;
 - ``winners`` — the GAME_END winners (absent for non-GAME_END endings);
 - ``endedAt`` — the timestamp of the game's final frame.
 
-Terminal paths that finalize a game directly (budget stop, manual abort) call
-``finalize_game``; natural completion and failures are finalized lazily on the
-read path (``api.step_functions.reconcile_status``), which is the existing
-write-back location for status. ``finalize_game`` is idempotent: it writes
-stats only once and never clobbers an existing stats block.
+Terminal paths that finalize a game directly (budget stop, manual abort) write their terminal
+frame (``write_terminal_frame``) and then call ``finalize_game``, which sets the status and
+stats together; natural completion and failures are finalized lazily on the read path
+(``api.step_functions.reconcile_game``). ``finalize_game`` is idempotent: it writes stats only
+once, never clobbers a terminal status, and never creates a missing game.
 """
 
 from __future__ import annotations
@@ -29,6 +29,8 @@ from typing import Any
 import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
+
+from orchestration.frame_writer import write_frame
 
 
 def _pk_condition(game_id: str) -> Any:
@@ -92,33 +94,78 @@ def compute_stats(game_id: str, *, end_reason: str) -> dict[str, Any]:
     return stats
 
 
-def finalize_game(game_id: str, status: str, *, end_reason: str | None = None) -> None:
+def finalize_game(game_id: str, status: str, *, end_reason: str | None = None) -> bool:
     """Write the terminal status and stats block to the game's META item.
 
     ``end_reason`` overrides the stats ``endReason`` (default: the status), e.g. an automatic
     abort records ``IMMOBILIZED_POWER`` while the status stays ``ABORTED``.
 
-    A no-op when the game has no frames or when stats were already written
-    (re-finalization must never clobber an existing stats block).
+    Returns whether this call wrote the terminal state. It writes nothing when the game has no
+    META item (it never creates one), no frames, or when a terminal status or stats block is
+    already there: re-finalization never clobbers it, and a read that raced with a budget stop or
+    abort cannot overwrite that status. A record left `HUNG` by an older deployment is upgraded.
     """
     games_table = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
-    if games_table.get_item(Key={"PK": f"GAME#{game_id}", "SK": "META"}) is None:
-        return
+    key = {"PK": f"GAME#{game_id}", "SK": "META"}
+    if not games_table.get_item(Key=key, ConsistentRead=True).get("Item"):
+        return False
     stats = compute_stats(game_id, end_reason=end_reason or status)
     if not stats:
-        return
+        return False
     try:
         games_table.update_item(
-            Key={"PK": f"GAME#{game_id}", "SK": "META"},
-            UpdateExpression="SET #status = :status, stats = :stats",
-            ConditionExpression="attribute_not_exists(stats)",
-            ExpressionAttributeNames={"#status": "status"},
-            ExpressionAttributeValues={":status": status, ":stats": stats},
+            Key=key,
+            UpdateExpression="SET #status = :status, #stats = :stats",
+            ConditionExpression=(
+                "attribute_exists(PK) AND #status IN (:running, :hung) "
+                "AND (attribute_not_exists(#stats) OR #stats.#endReason = :hung)"
+            ),
+            ExpressionAttributeNames={
+                "#status": "status",
+                "#stats": "stats",
+                "#endReason": "endReason",
+            },
+            ExpressionAttributeValues={
+                ":status": status,
+                ":stats": stats,
+                ":running": "RUNNING",
+                ":hung": "HUNG",
+            },
         )
     except ClientError as error:
-        # a concurrent finalize_game call already wrote stats first; that write wins.
-        if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
-            raise
+        # a concurrent finalize_game call or a terminal write (budget stop, abort) won.
+        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            return False
+        raise
+    return True
+
+
+def is_running(game_id: str) -> bool:
+    """Return whether the game's META item exists and has not reached a terminal status."""
+    games_table = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
+    item = games_table.get_item(
+        Key={"PK": f"GAME#{game_id}", "SK": "META"}, ConsistentRead=True
+    ).get("Item")
+    return bool(item) and item["status"] in ("RUNNING", "HUNG")
+
+
+def write_terminal_frame(game_id: str, frame: dict[str, Any]) -> None:
+    """Write a game's terminal frame unless an earlier, interrupted attempt already did.
+
+    Terminal paths write this frame first and only then set the status through
+    ``finalize_game``, so a game never reads as stopped before its last frame exists and a retry
+    completes the missing step instead of repeating the whole path.
+    """
+    table = boto3.resource("dynamodb").Table(os.environ["FRAMES_TABLE_NAME"])
+    latest = table.query(
+        KeyConditionExpression=_pk_condition(game_id),
+        ScanIndexForward=False,
+        Limit=1,
+        ConsistentRead=True,
+    ).get("Items", [])
+    if latest and latest[0].get("type") == frame["type"]:
+        return
+    write_frame(game_id, frame)
 
 
 def latest_activity_iso(game_id: str) -> str | None:

@@ -8,6 +8,7 @@ from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
+from botocore.exceptions import ClientError
 
 from api.abort_game import lambda_handler as abort_game
 from api.delete_game import lambda_handler as delete_game
@@ -55,6 +56,20 @@ def _item(table: Any, game_id: str = "abc") -> dict[str, Any] | None:
     return item
 
 
+def _execution(status: str = "RUNNING") -> Mock:
+    stepfunctions = Mock()
+    stepfunctions.describe_execution.return_value = {"status": status}
+    return stepfunctions
+
+
+def _missing_execution() -> Mock:
+    stepfunctions = Mock()
+    error = ClientError({"Error": {"Code": "ExecutionDoesNotExist"}}, "DescribeExecution")
+    stepfunctions.describe_execution.side_effect = error
+    stepfunctions.stop_execution.side_effect = error
+    return stepfunctions
+
+
 def _abort(stepfunctions: Mock) -> dict[str, Any]:
     with patch("api.abort_game.boto3.client", return_value=stepfunctions):
         return abort_game(
@@ -78,7 +93,7 @@ def test_abort_stops_the_execution_and_finalizes_the_game(deployed_tables: Any) 
             "payload": {},
         },
     )
-    stepfunctions = Mock()
+    stepfunctions = _execution()
 
     response = _abort(stepfunctions)
 
@@ -96,6 +111,104 @@ def test_abort_stops_the_execution_and_finalizes_the_game(deployed_tables: Any) 
     aborted_frame = frames.get_item(Key={"PK": "GAME#abc", "SK": "FRAME#00002"})["Item"]
     assert aborted_frame["type"] == "ABORTED"
     assert aborted_frame["payload"] == {"reason": "Manually aborted via API."}
+
+
+def test_abort_stops_a_hung_game(deployed_tables: Any) -> None:
+    games, _ = deployed_tables
+    _put_game(games, "RUNNING")
+    stepfunctions = _execution()
+
+    response = _abort(stepfunctions)
+
+    assert response["statusCode"] == 200
+    stepfunctions.stop_execution.assert_called_once()
+    stored = _item(games)
+    assert stored is not None
+    assert stored["status"] == "ABORTED"
+
+
+def test_abort_of_a_game_that_finished_on_its_own_does_not_abort_it(deployed_tables: Any) -> None:
+    games, frames = deployed_tables
+    _put_game(games, "RUNNING")
+    write_frame(
+        "abc",
+        {
+            "type": "GAME_END",
+            "phase": "1903-FALL-RETREAT",
+            "timestamp": "2026-01-01T00:00:00Z",
+            "payload": {"reason": "SOLO_VICTORY"},
+        },
+    )
+    stepfunctions = _execution("SUCCEEDED")
+
+    response = _abort(stepfunctions)
+
+    assert response["statusCode"] == 409
+    assert "COMPLETED" in json.loads(response["body"])["message"]
+    stepfunctions.stop_execution.assert_not_called()
+    stored = _item(games)
+    assert stored is not None
+    assert (stored["status"], stored["stats"]["endReason"]) == ("COMPLETED", "SOLO_VICTORY")
+    assert [item["type"] for item in frames.scan()["Items"]] == ["GAME_END"]
+
+
+def test_a_retried_abort_completes_without_a_second_aborted_frame(deployed_tables: Any) -> None:
+    games, frames = deployed_tables
+    _put_game(games, "RUNNING")
+    with (
+        patch("api.abort_game.finalize_game", side_effect=RuntimeError("DynamoDB down")),
+        pytest.raises(RuntimeError),
+    ):
+        _abort(_execution())
+    interrupted = _item(games)
+    assert interrupted is not None
+    assert interrupted["status"] == "RUNNING"
+
+    # The execution was stopped by the first attempt, so the retry sees it as ABORTED.
+    response = _abort(_execution("ABORTED"))
+
+    assert response["statusCode"] == 409
+    stored = _item(games)
+    assert stored is not None
+    assert (stored["status"], stored["stats"]["endReason"]) == ("ABORTED", "ABORTED")
+    assert [item["type"] for item in frames.scan()["Items"]] == ["ABORTED"]
+
+
+def test_an_abort_that_lost_the_race_to_another_terminal_status_is_a_409(
+    deployed_tables: Any,
+) -> None:
+    games, _ = deployed_tables
+    _put_game(games, "RUNNING")
+
+    def budget_stop_wins(game_id: str, status: str) -> bool:
+        games.update_item(
+            Key={"PK": f"GAME#{game_id}", "SK": "META"},
+            UpdateExpression="SET #status = :stopped",
+            ExpressionAttributeNames={"#status": "status"},
+            ExpressionAttributeValues={":stopped": "BUDGET_STOPPED"},
+        )
+        return False
+
+    with patch("api.abort_game.finalize_game", side_effect=budget_stop_wins):
+        response = _abort(_execution())
+
+    assert response["statusCode"] == 409
+    stored = _item(games)
+    assert stored is not None
+    assert stored["status"] == "BUDGET_STOPPED"
+
+
+def test_abort_of_a_game_without_an_execution_marks_it_failed(deployed_tables: Any) -> None:
+    games, _ = deployed_tables
+    _put_game(games, "RUNNING")
+    stepfunctions = _missing_execution()
+
+    response = _abort(stepfunctions)
+
+    assert response["statusCode"] == 409
+    stored = _item(games)
+    assert stored is not None
+    assert stored["status"] == "FAILED"
 
 
 def test_abort_of_an_unknown_game_is_a_404_that_stops_nothing(deployed_tables: Any) -> None:
@@ -184,6 +297,68 @@ def test_delete_of_a_running_game_whose_execution_finished_is_allowed(
 
     assert response["statusCode"] == 200
     assert _item(games) is None
+    assert frames.scan()["Items"] == []
+
+
+def test_delete_stops_a_hung_game_before_removing_it(deployed_tables: Any) -> None:
+    games, frames = deployed_tables
+    _put_game(games, "RUNNING")
+    _put_frame(frames, 1)
+    stepfunctions = _execution()
+
+    response = _delete(stepfunctions)
+
+    assert response["statusCode"] == 200
+    stepfunctions.stop_execution.assert_called_once()
+    assert _item(games) is None
+    assert frames.scan()["Items"] == []
+
+
+def test_delete_of_a_game_without_an_execution_is_allowed(deployed_tables: Any) -> None:
+    games, _ = deployed_tables
+    _put_game(games, "RUNNING")
+
+    response = _delete(_missing_execution())
+
+    assert response["statusCode"] == 200
+    assert _item(games) is None
+
+
+def test_delete_removes_the_counter_and_usage_items_too(deployed_tables: Any) -> None:
+    games, frames = deployed_tables
+    _put_game(games, "COMPLETED")
+    _put_game(games, "COMPLETED", game_id="other")
+    for game_id in ("abc", "other"):
+        for sort_key in ("SEQ", "USAGE#invocation:1", "USAGE#invocation:2"):
+            games.put_item(Item={"PK": f"GAME#{game_id}", "SK": sort_key})
+    _put_frame(frames, 1)
+
+    assert _delete()["statusCode"] == 200
+
+    assert [item["SK"] for item in games.scan()["Items"] if item["PK"] == "GAME#abc"] == []
+    assert len([item for item in games.scan()["Items"] if item["PK"] == "GAME#other"]) == 4
+
+
+def test_a_delete_that_fails_midway_can_be_retried(deployed_tables: Any) -> None:
+    games, frames = deployed_tables
+    _put_game(games, "COMPLETED")
+    games.put_item(Item={"PK": "GAME#abc", "SK": "USAGE#invocation:1"})
+    for sequence in (1, 2, 3):
+        _put_frame(frames, sequence)
+
+    with (
+        patch("api.delete_game._delete_partition", side_effect=RuntimeError("throttled")),
+        pytest.raises(RuntimeError),
+    ):
+        _delete()
+    assert _item(games) is not None
+    assert len(frames.scan()["Items"]) == 3
+
+    response = _delete()
+
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"])["deletedFrames"] == 3
+    assert games.scan()["Items"] == []
     assert frames.scan()["Items"] == []
 
 

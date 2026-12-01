@@ -36,6 +36,22 @@ const webDomainName = app.node.tryGetContext("webDomainName") as string | undefi
 const externalProviders = parseExternalProvidersContext(
   app.node.tryGetContext("externalProviders"),
 );
+// Optional: -c hungAfterSeconds=<n> sets how long a running game may produce no frames before the
+// API reports it as HUNG (default 3600). Lower it only to test the hung-game paths.
+const hungAfterSecondsContext = app.node.tryGetContext("hungAfterSeconds") as
+  string | number | undefined;
+const hungAfterSeconds =
+  hungAfterSecondsContext === undefined || hungAfterSecondsContext === ""
+    ? undefined
+    : Number(hungAfterSecondsContext);
+if (
+  hungAfterSeconds !== undefined &&
+  !(Number.isInteger(hungAfterSeconds) && hungAfterSeconds > 0)
+) {
+  throw new Error(
+    `Context "hungAfterSeconds" must be a positive integer, got "${String(hungAfterSecondsContext)}".`,
+  );
+}
 // Optional: -c bundlePythonDependencies=false skips the Docker-based pip bundling of the Python
 // Lambda layers. Only for synth-only uses such as `make emulator.synth`; never deploy the result.
 const bundlePythonDependencies = app.node.tryGetContext("bundlePythonDependencies") !== "false";
@@ -46,6 +62,7 @@ new AiDiplomacyStage(app, namespace, {
   retain,
   webDomainName,
   externalProviders,
+  hungAfterSeconds,
   bundlePythonDependencies,
 });
 

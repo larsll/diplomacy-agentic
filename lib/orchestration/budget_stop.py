@@ -7,14 +7,12 @@ from decimal import Decimal
 from typing import Any
 
 import boto3
-from botocore.exceptions import ClientError
 
-from orchestration.frame_writer import write_frame
-from orchestration.game_finalizer import finalize_game
+from orchestration.game_finalizer import finalize_game, write_terminal_frame
 
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, bool]:
-    """Atomically mark a running game as budget-stopped when its spend limit is reached."""
+    """Mark a running game as budget-stopped when its spend limit is reached."""
     game_id = event["gameId"]
     table = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
     key = {"PK": f"GAME#{game_id}", "SK": "META"}
@@ -27,24 +25,13 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, bool]:
     if total_spend < max_spend:
         return {"budgetStopped": False}
 
-    try:
-        table.update_item(
-            Key=key,
-            UpdateExpression="SET #status = :stopped",
-            ConditionExpression="#status = :running AND totalSpendUsd >= :maxSpend",
-            ExpressionAttributeNames={"#status": "status"},
-            ExpressionAttributeValues={
-                ":stopped": "BUDGET_STOPPED",
-                ":running": "RUNNING",
-                ":maxSpend": max_spend,
-            },
-        )
-    except ClientError as error:
-        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
-            return {"budgetStopped": False}
-        raise
+    if item["status"] not in ("RUNNING", "HUNG"):
+        return {"budgetStopped": False}
 
-    write_frame(
+    # Frame first, then status and stats together: an interrupted attempt that Step Functions
+    # retries (it retries Lambda service errors) finds the game still running and completes
+    # the missing step, instead of reporting "not stopped" and letting the game play on.
+    write_terminal_frame(
         game_id,
         {
             "type": "BUDGET_STOPPED",
@@ -56,5 +43,4 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, bool]:
             },
         },
     )
-    finalize_game(game_id, "BUDGET_STOPPED")
-    return {"budgetStopped": True}
+    return {"budgetStopped": finalize_game(game_id, "BUDGET_STOPPED")}
