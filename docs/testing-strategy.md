@@ -71,3 +71,13 @@ slow/manual one (Levels 3–4, needs real credentials and budget).
 Run locally: `PYTHONPATH=lib pytest engine/ lib/agents/ lib/api/ lib/config/
 lib/orchestration/` (or `make test.python`), `cd cdk && npm test` (or `make test.cdk`), and
 `make test.emulator` for the flow tests. See [AGENTS.md](../AGENTS.md) for the exact commands.
+
+**Coverage** has no failing threshold: `make coverage.python` (line + branch, with missing lines;
+`htmlcov/`, `coverage.xml`), `make coverage.web` (Vitest v8; `web/coverage/`) and
+`make coverage.cdk` (jest; `cdk/coverage/`), or `make coverage` for all three. CI runs these in
+place of the plain test commands, then publishes a per-job summary and the full HTML reports as
+`coverage-*` artifacts.
+Treat the numbers as a map of untested code, not a quality gate: most weak tests found in review
+executed the code they failed to check, so a high percentage can still hide missing assertions.
+Mutation-testing the pure-logic modules (`engine/adjudicator`, `lib/orchestration`, `lib/config`,
+`web/src/*.ts` helpers) finds those.

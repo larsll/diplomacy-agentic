@@ -22,7 +22,22 @@ jobs:
       - run: make format-check.python
       - run: make lint.python
       - run: make typecheck.python
-      - run: make test.python test.scripts
+      # Runs the same tests as `make test.python test.scripts`, plus coverage (report only, no threshold).
+      - run: make coverage.python
+      - name: Coverage summary
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo "### Python coverage"
+            .venv/bin/python -m coverage report --format=markdown
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage-python
+          path: |
+            htmlcov/
+            coverage.xml
 
   cdk:
     runs-on: ubuntu-latest
@@ -42,7 +57,22 @@ jobs:
       - run: npm install
       - run: npm run format:check
       - run: npm run lint
-      - run: npm test
+      # Runs the same tests as `npm test`, plus coverage (report only, no threshold).
+      - run: npm run coverage
+      - name: Coverage summary
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo "### CDK coverage"
+            echo "| Statements | Branches | Functions | Lines |"
+            echo "|---|---|---|---|"
+            jq -r '.total | "| \(.statements.pct)% | \(.branches.pct)% | \(.functions.pct)% | \(.lines.pct)% |"' coverage/coverage-summary.json
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage-cdk
+          path: cdk/coverage/
       - run: npx cdk synth
 
   web:
@@ -60,7 +90,22 @@ jobs:
           node-version: lts/*
       - run: npm install
       - run: npm run lint
-      - run: npm test
+      # Runs the same tests as `npm test`, plus coverage (report only, no threshold).
+      - run: npm run coverage
+      - name: Coverage summary
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo "### Web coverage"
+            echo "| Statements | Branches | Functions | Lines |"
+            echo "|---|---|---|---|"
+            jq -r '.total | "| \(.statements.pct)% | \(.branches.pct)% | \(.functions.pct)% | \(.lines.pct)% |"' coverage/coverage-summary.json
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage-web
+          path: web/coverage/
 
   # Plays short games on the synthesized state machine in AWS Emulator; see tests/emulator/README.md.
   emulator:

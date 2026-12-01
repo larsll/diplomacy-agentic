@@ -29,7 +29,8 @@ and `gh auth login` state. Known gap — re-run both after each rebuild.
 
 **Local (inner loop, inside the devcontainer):**
 - Levels 0–2 testing (see [testing-strategy.md](testing-strategy.md)), `cdk synth`, `cdk diff`,
-  `cdk-nag` checks — fast, free, no shared-state risk.
+  `cdk-nag` checks — fast, free, no shared-state risk. `make coverage` reports Python, web and
+  CDK coverage (see [testing-strategy.md](testing-strategy.md)).
 - `make test.emulator` — plays short games on the synthesized state machine in AWS Emulator
   (offline, no spend) before a change reaches a deployed stage; see
   [tests/emulator/README.md](../tests/emulator/README.md).

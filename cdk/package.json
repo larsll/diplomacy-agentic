@@ -8,6 +8,7 @@
     "format:check": "prettier --check . --ignore-path ../.gitignore",
     "lint": "eslint bin lib test",
     "test": "jest --runInBand",
+    "coverage": "jest --runInBand --coverage",
     "synth": "cdk synth"
   },
   "dependencies": {

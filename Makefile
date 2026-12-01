@@ -117,6 +117,21 @@ test.scripts: venv					## Run scripts/ unit tests
 test.cdk:						## Run CDK jest tests
 	cd cdk && npm test
 
+##@ Coverage (reports only, no threshold; output goes to gitignored coverage/ and htmlcov/)
+
+.PHONY: coverage coverage.python coverage.web coverage.cdk
+coverage: coverage.python coverage.web coverage.cdk	## Measure coverage for Python, web and CDK
+
+coverage.python: venv					## Python line + branch coverage with missing lines (htmlcov/, coverage.xml)
+	$(VENV_PYTHON) -m pytest engine/ lib/agents/ lib/api/ lib/config/ lib/orchestration/ runtime/ scripts/ \
+	    --cov --cov-report=term-missing --cov-report=html --cov-report=xml
+
+coverage.web:						## Web (Vitest v8) coverage into web/coverage/
+	cd web && npm run coverage
+
+coverage.cdk:						## CDK (jest) coverage into cdk/coverage/
+	cd cdk && npm run coverage
+
 ##@ AWS Emulator flow tests (see tests/emulator/README.md)
 
 # Pinned so a new emulator release only changes results when bumped deliberately.

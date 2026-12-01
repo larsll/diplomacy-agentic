@@ -1,5 +1,9 @@
 module.exports = {
   clearMocks: true,
+  // Only measured with `npm run coverage` (jest --coverage); plain `npm test` stays fast.
+  collectCoverageFrom: ["bin/**/*.ts", "lib/**/*.ts", "!**/*.d.ts"],
+  coverageDirectory: "coverage",
+  coverageReporters: ["text", "html", "lcov", "json-summary"],
   moduleFileExtensions: ["js", "json", "ts"],
   roots: ["<rootDir>/test"],
   // Jest never fires the exit handler CDK uses to delete the temporary cloud assemblies that
