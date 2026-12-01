@@ -74,6 +74,33 @@ def _maybe_confirm_build_forfeiture(
     return _confirm_build_forfeiture(event, game_id, power, phase, model_invocations)
 
 
+def _write_confirmed_forfeit(
+    game_id: str,
+    power: str,
+    phase: str,
+    model_invocations: list[RuntimeModelInvocation],
+) -> dict[str, Any]:
+    """Record an explicitly confirmed forfeiture as a clean empty submission, not a degrade.
+
+    The agent chose to forfeit on the re-ask, which is the same outcome as a first-attempt
+    empty sheet that was then confirmed, so it must not surface as a TIMEOUT/MALFORMED_OUTPUT.
+    """
+    payload: dict[str, Any] = {"power": power, "orders": []}
+    add_token_usage(payload, model_invocations)
+    write_frames(
+        game_id,
+        [
+            {
+                "type": "ORDER_SUBMITTED",
+                "phase": phase,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "payload": payload,
+            }
+        ],
+    )
+    return {"power": power, "orders": []}
+
+
 def _confirm_build_forfeiture(
     event: dict[str, Any],
     game_id: str,
@@ -297,6 +324,8 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             )
             if isinstance(confirmed, dict):
                 return confirmed
+            if confirmed is _ForfeitOutcome.CONFIRMED:
+                return _write_confirmed_forfeit(game_id, power, phase, model_invocations)
             return write_degraded(
                 game_id, power, phase, "TIMEOUT", model_invocations=model_invocations
             )
@@ -308,6 +337,8 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 )
                 if isinstance(confirmed, dict):
                     return confirmed
+                if confirmed is _ForfeitOutcome.CONFIRMED:
+                    return _write_confirmed_forfeit(game_id, power, phase, model_invocations)
                 return write_degraded(
                     game_id,
                     power,
@@ -338,6 +369,8 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 )
                 if isinstance(confirmed, dict):
                     return confirmed
+                if confirmed is _ForfeitOutcome.CONFIRMED:
+                    return _write_confirmed_forfeit(game_id, power, phase, model_invocations)
                 return write_degraded(
                     game_id,
                     power,
@@ -460,6 +493,8 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             )
             if isinstance(confirmed, dict):
                 return confirmed
+            if confirmed is _ForfeitOutcome.CONFIRMED:
+                return _write_confirmed_forfeit(game_id, power, phase, model_invocations)
             # Issue #53 follow-up: a re-ask's own illegal resubmission must degrade with its own
             # detail/warnings, not the stale ones from the pre-confirmation attempt that
             # prompted the re-ask.

@@ -325,7 +325,7 @@ class _Stage:
     label: str
     event_extra: dict[str, Any] = field(default_factory=dict)
     # Harness answers after a final illegal sheet that has nothing salvageable. The builds stage
-    # re-asks the agent to confirm the forfeiture, and here the agent confirms an empty sheet.
+    # re-asks the agent to confirm the forfeiture, and here the agent re-submits the illegal sheet.
     after_illegal: tuple[Any, ...] = ()
     timeout_calls: int = 1
 
@@ -374,7 +374,7 @@ _STAGES = [
             "requiredCount": 1,
             "availableBuildLocations": [{"territory": "Berlin", "army": "Berlin"}],
         },
-        after_illegal=(_submit([]),),
+        after_illegal=(_submit([{"type": "BUILD", "location": "Munich", "unitType": "ARMY"}]),),
         timeout_calls=2,
     ),
 ]
@@ -726,3 +726,37 @@ def test_a_disband_turn_that_fails_unexpectedly_degrades_as_disband(rig: _Rig) -
 
     (frame,) = rig.written()
     assert (frame["payload"]["reason"], frame["payload"]["fallback"]) == ("TIMEOUT", "DISBAND")
+
+
+_BUILDS_STAGE = _STAGES[2]
+_CONFIRM_FORFEIT: dict[str, Callable[[], list[Any]]] = {
+    "timeout": lambda: [_timeout(), _submit([]), _confirmation()],
+    "no_tool_use": lambda: [_no_tool_use(), _no_tool_use(), _submit([]), _confirmation()],
+    "no_submit_orders": lambda: [
+        _tool_use_stream("diary", "diary_entry", {}),
+        _tool_use_stream("diary", "diary_entry", {}),
+        _submit([]),
+        _confirmation(),
+    ],
+    "illegal_sheet": lambda: [
+        _submit(_BUILDS_STAGE.illegal),
+        _submit(_BUILDS_STAGE.illegal),
+        _confirmation(),
+        _submit([]),
+        _confirmation(),
+    ],
+}
+
+
+@pytest.mark.parametrize("path", list(_CONFIRM_FORFEIT))
+def test_a_confirmed_forfeit_after_a_failed_attempt_is_a_clean_empty_submission(
+    path: str, rig: _Rig
+) -> None:
+    rig.harness = _Harness(_CONFIRM_FORFEIT[path]())
+
+    result = builds_turn_handler(_BUILDS_STAGE.event(retry_limit=1), None)
+
+    assert result == {"power": "GERMANY", "orders": []}
+    (frame,) = rig.written()
+    assert frame["type"] == "ORDER_SUBMITTED"
+    assert frame["payload"]["orders"] == []
