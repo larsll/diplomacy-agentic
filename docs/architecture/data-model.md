@@ -61,7 +61,7 @@ frame and a failed attempt can simply be retried. `finalize_game` only moves a `
 overwrite `BUDGET_STOPPED` or `ABORTED`.
 
 `HUNG` is a read-time signal only: the reconciliation path reports it when a `RUNNING` game's
-execution is still in flight but has had no activity for `HUNG_AFTER_SECONDS` (default 3600).
+execution is still in flight but has had no activity for `HUNG_AFTER_SECONDS` (default 3600; a deployment can lower it with the `hungAfterSeconds` CDK context / `make deploy hungAfterSeconds=60`, e.g. to test this path).
 It is never persisted, so a hung game that later finishes reconciles to its real status, and a
 hung game can still be aborted or deleted (both stop its execution). A game whose execution does
 not exist (e.g. `create_game` could not start it) is reported `FAILED`, once it is older than a

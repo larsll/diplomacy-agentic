@@ -25,3 +25,8 @@ retain=
 # key there after deploying (see docs/development.md). Prompts and game state
 # are sent outside AWS for powers using these providers. Leave empty to disable.
 externalProviders=
+
+# Seconds without a new frame after which a running game is reported as HUNG
+# (default 3600). Set it low (e.g. 60) only on a test deployment to exercise the
+# hung-game paths. Leave empty for the default.
+hungAfterSeconds=

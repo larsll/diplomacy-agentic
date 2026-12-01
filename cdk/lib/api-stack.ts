@@ -25,6 +25,7 @@ export interface ApiStackProps extends StageStackProps {
   // Provider names only (never ARNs or secrets); the API reports/validates them for /config and
   // POST /games.
   readonly enabledExternalProviders?: readonly string[];
+  readonly hungAfterSeconds?: number;
   readonly webOriginUrl: string;
 }
 
@@ -102,10 +103,19 @@ export class ApiStack extends StageStack {
     props.defaultGameConfigParameter.grantRead(getConfig);
     getConfig.addEnvironment("ENABLED_EXTERNAL_PROVIDERS", enabledExternalProviders);
 
+    // Every handler that reconciles a game's status shares one HUNG threshold; unset keeps the
+    // Lambda's own default.
+    const addHungThreshold = (handler: lambda.Function): void => {
+      if (props.hungAfterSeconds !== undefined) {
+        handler.addEnvironment("HUNG_AFTER_SECONDS", String(props.hungAfterSeconds));
+      }
+    };
+
     const listGames = pythonFunction("ListGames", "api.list_games.lambda_handler");
     listGames.addEnvironment("GAMES_TABLE_NAME", props.gamesTable.tableName);
     listGames.addEnvironment("FRAMES_TABLE_NAME", props.framesTable.tableName);
     listGames.addEnvironment("STATE_MACHINE_ARN", props.gameStateMachine.stateMachineArn);
+    addHungThreshold(listGames);
     props.gamesTable.grantReadWriteData(listGames);
     props.framesTable.grantReadData(listGames);
     props.gameStateMachine.grantRead(listGames);
@@ -119,6 +129,7 @@ export class ApiStack extends StageStack {
     getGame.addEnvironment("GAMES_TABLE_NAME", props.gamesTable.tableName);
     getGame.addEnvironment("FRAMES_TABLE_NAME", props.framesTable.tableName);
     getGame.addEnvironment("STATE_MACHINE_ARN", props.gameStateMachine.stateMachineArn);
+    addHungThreshold(getGame);
     props.gamesTable.grantReadWriteData(getGame);
     props.framesTable.grantReadData(getGame);
     props.gameStateMachine.grantRead(getGame);
@@ -136,6 +147,7 @@ export class ApiStack extends StageStack {
     abortGame.addEnvironment("GAMES_TABLE_NAME", props.gamesTable.tableName);
     abortGame.addEnvironment("FRAMES_TABLE_NAME", props.framesTable.tableName);
     abortGame.addEnvironment("STATE_MACHINE_ARN", props.gameStateMachine.stateMachineArn);
+    addHungThreshold(abortGame);
     props.gamesTable.grantReadWriteData(abortGame);
     // Reads the frames to dedupe the terminal frame and to compute the final stats.
     props.framesTable.grantReadWriteData(abortGame);
@@ -146,6 +158,7 @@ export class ApiStack extends StageStack {
     deleteGame.addEnvironment("GAMES_TABLE_NAME", props.gamesTable.tableName);
     deleteGame.addEnvironment("FRAMES_TABLE_NAME", props.framesTable.tableName);
     deleteGame.addEnvironment("STATE_MACHINE_ARN", props.gameStateMachine.stateMachineArn);
+    addHungThreshold(deleteGame);
     props.gamesTable.grantReadWriteData(deleteGame);
     props.framesTable.grantReadWriteData(deleteGame);
     props.gameStateMachine.grantRead(deleteGame);

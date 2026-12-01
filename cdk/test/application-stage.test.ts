@@ -168,6 +168,38 @@ describe.each(["dev", "prod"] as const)("%s game creation infrastructure", (name
     }
   });
 
+  test("passes the optional HUNG threshold to every status-reconciling handler", () => {
+    const handlers = [
+      "api.list_games.lambda_handler",
+      "api.get_game.lambda_handler",
+      "api.abort_game.lambda_handler",
+      "api.delete_game.lambda_handler",
+    ];
+    const templateFor = (hungAfterSeconds?: number) =>
+      Template.fromStack(
+        new AiDiplomacyStage(new App(), namespace, {
+          env: { account: "111111111111", region: "eu-central-1" },
+          namespace,
+          bundlePythonDependencies: false,
+          gameConfigPath: TEST_GAME_CONFIG_PATH,
+          hungAfterSeconds,
+        }).applicationStacks[4],
+      );
+
+    for (const handler of handlers) {
+      templateFor(60).hasResourceProperties("AWS::Lambda::Function", {
+        Handler: handler,
+        Environment: { Variables: Match.objectLike({ HUNG_AFTER_SECONDS: "60" }) },
+      });
+      templateFor().hasResourceProperties("AWS::Lambda::Function", {
+        Handler: handler,
+        Environment: {
+          Variables: Match.not(Match.objectLike({ HUNG_AFTER_SECONDS: Match.anyValue() })),
+        },
+      });
+    }
+  });
+
   test("lets abort and delete stop an execution, and abort read the frames", () => {
     const app = new App();
     const stage = new AiDiplomacyStage(app, namespace, {
