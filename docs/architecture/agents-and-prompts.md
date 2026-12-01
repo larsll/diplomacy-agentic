@@ -27,11 +27,12 @@ system prompt, so the system prompt stays cacheable. The orders prompt also rece
 inbox and public press from the final negotiation round, so messages sent in that round can inform
 the submitted orders even when negotiation ends early or has only one round.
 
-**Structured output — enforced, not requested.** See
-[../adr/0003-forced-tool-use.md](../adr/0003-forced-tool-use.md). Every turn configures the
-`submit_orders`, `send_message`, `end_negotiation`, and `diary_entry` tools (the tool list is
-static across every phase — see "per-call tool restriction" below). During negotiation,
-`send_message` emits press and `end_negotiation` (no-arg) is the round-local readiness signal;
+**Structured output — offered tools, never parsed text.** See
+[../adr/0003-forced-tool-use.md](../adr/0003-forced-tool-use.md). Every turn offers the
+`submit_orders`, `send_messages`, `end_negotiation`, and `diary_entry` tools (the tool list is
+static across every phase — see "per-call tool restriction" below). The Runtime does not force
+`toolChoice`; a reply without a tool call is corrected in-session by the bridge. During negotiation,
+`send_messages` emits press and `end_negotiation` (no-arg) is the round-local readiness signal;
 `submit_orders` calls during negotiation are tolerated but never persisted or executed.
 Readiness is re-evaluated after each new inbox, since new information may change a power's intent.
 During the orders phase, `submit_orders` becomes the required action — a separate call from any
@@ -47,7 +48,7 @@ a distinct, catchable failure.
 **Deception between agents is expected game behavior, not a safety failure** — see
 [../adr/0004-deception-is-not-a-safety-failure.md](../adr/0004-deception-is-not-a-safety-failure.md).
 Outgoing messages are persisted and routed verbatim; there is no content-filtering/safety guardrail
-layer on `send_message`, and no detection logic treats an agent's bluffs or broken commitments as a
+layer on `send_messages`, and no detection logic treats an agent's bluffs or broken commitments as a
 safety problem to be fixed.
 
 ## AgentCore Harness and Memory
@@ -75,7 +76,7 @@ owns game-phase sequencing and all business decisions.
 - The Harness receives only its own memory namespace plus public board state and public press;
   never another power's private press, transcript, or strategy memory.
 
-**Tool authority.** `send_message`, `submit_orders`, `end_negotiation`, and `diary_entry` are
+**Tool authority.** `send_messages`, `submit_orders`, `end_negotiation`, and `diary_entry` are
 Harness inline intent tools. Harness cannot adjudicate, route messages, or write DynamoDB directly
 — Step Functions validates recipients, persists/routes messages, validates orders-phase
 candidates through pydip, writes `DIARY_ENTRY` frames verbatim
@@ -97,7 +98,8 @@ never embedded as JSON: the board lists units, supply centers, dislodged units w
 and dislodged units with retreat options (unknown keys fall back to compact JSON); results cover every power, name the
 supported or convoyed unit, and put the order results before the board wherever both appear. Every
 prompt except the Narrator's opens with its phase (`<phase> Orders.`), which `year_window.py` uses to
-date turns.
+date turns. The Narrator needs no header: it keeps no session history (see
+[../adr/0013-year-window-agent-context.md](../adr/0013-year-window-agent-context.md)).
 
 | Component | Negotiation R1 | Negotiation R2+ | Orders | Orders retry | Retreats | Builds | Diary | Narrator |
 |---|---|---|---|---|---|---|---|---|
@@ -242,13 +244,21 @@ Catch-written `DEGRADED_EVENT` is covered separately, see `data-model.md`. Faile
 metadata, so they are counted rather than recorded as zero-token invocations, which would create
 spend records. A response without `failedModelCalls` is unmeasured, never zero.
 
-**Call deadline.** The request's `timeoutSeconds` (minus a safety margin) sets a cooperative
-cancel signal, and a hard `asyncio.timeout` a couple of seconds later cancels the consuming task.
-The hard cancel is what ends a call whose provider stream goes silent after `HTTP 200`: Strands
-only checks the cooperative signal when the stream yields an event. Either way the Runtime returns
-`stopReason: "model_unavailable"` and the Agent's lock is released for the next request. A request
-that finds the Agent still busy returns `stopReason: "agent_busy"` instead (see
-[orchestration.md](orchestration.md)).
+**Call deadline.** The request's `timeoutSeconds` (minus a safety margin) arms one hard
+`asyncio.timeout` that cancels the consuming task. It ends a call whose provider stream goes silent
+after `HTTP 200`, and it appends nothing to the session, so the unanswered prompt stays in the
+history and the retry resumes it instead of repeating it. A cooperative cancel is deliberately not
+used: Strands would persist a `Cancelled by user` assistant turn that cannot be removed. Once the
+model has finished its answer, the deadline moves out to a second before the caller's timeout so
+only local bookkeeping can still run out of time, and a completed tool call is still returned if it
+does. Otherwise the Runtime returns `stopReason: "model_unavailable"` and the Agent's lock is
+released for the next request. A request that finds the Agent still busy returns
+`stopReason: "agent_busy"` instead (see [orchestration.md](orchestration.md)).
+
+A tool-result continuation is appended to the history by a `BeforeInvocationEvent` hook once the
+busy guard is held, after its IDs are checked against the pending calls; a busy or mismatched
+request therefore leaves the history untouched. Every `toolUse` the model emits is returned to
+the caller, including an unregistered tool name, so each one is answered with a tool result.
 
 Final successful action confirmations use a `CONFIRMATION` Runtime request: validate the pending
 tool IDs and append the tool result through Strands' message-added persistence hooks without

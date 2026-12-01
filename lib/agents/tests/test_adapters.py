@@ -2339,10 +2339,12 @@ def test_narrator_turn_handler_retries_then_succeeds(monkeypatch: pytest.MonkeyP
 
     assert result["narrativeSummary"] == "Turmoil."
     assert harness_client.invoke_harness.call_count == 2
-    # The retry replays the assistant's off-tool call plus an error toolResult nudge.
+    # The Runtime keeps no narrator session, so the retry replays the prompt, the assistant's
+    # off-tool call and an error toolResult nudge.
     retry_messages = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
-    assert retry_messages[0]["content"][0]["toolUse"]["name"] == "diary_entry"
-    tool_result = retry_messages[1]["content"][0]["toolResult"]
+    assert [message["role"] for message in retry_messages] == ["user", "assistant", "user"]
+    assert retry_messages[1]["content"][0]["toolUse"]["name"] == "diary_entry"
+    tool_result = retry_messages[2]["content"][0]["toolResult"]
     assert tool_result["status"] == "error"
     assert "narrate" in tool_result["content"][0]["text"]
     (frame,) = write_frames_mock.call_args.args[1]
@@ -2450,7 +2452,8 @@ def test_narrator_turn_handler_rejects_degenerate_output_then_succeeds(
     assert result["narrativeSummary"] == "Turmoil."
     assert harness_client.invoke_harness.call_count == 2
     retry_msgs = harness_client.invoke_harness.call_args_list[1].kwargs["messages"]
-    tool_result = retry_msgs[1]["content"][0]["toolResult"]
+    assert [message["role"] for message in retry_msgs] == ["user", "assistant", "user"]
+    tool_result = retry_msgs[2]["content"][0]["toolResult"]
     assert tool_result["status"] == "error"
     assert "too brief" in tool_result["content"][0]["text"]
 

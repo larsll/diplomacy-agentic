@@ -41,7 +41,8 @@ def _narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
     the same picture a viewer just saw.
     """
     event = {**event, "harnessArn": event.get("runtimeArn") or event["harnessArn"]}
-    stateless = False
+    # The Runtime keeps no narrator session, so each retry replays the full context.
+    stateless = True
     game_id = event["gameId"]
     phase = event["gameState"]["phase"]
     timeout_s = event["config"]["timing"]["modelCallTimeoutSeconds"]

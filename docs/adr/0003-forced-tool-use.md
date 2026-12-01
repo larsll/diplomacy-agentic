@@ -10,10 +10,16 @@ breaks whenever a model's phrasing shifts.
 
 ## Decision
 
-Every Harness turn configures `submit_orders`, `send_message`, `end_negotiation`, and
-`diary_entry` as forced tool-use actions (`toolChoice`), not optional/offered tools. A malformed or
-unknown tool call is treated as a distinct, catchable failure (`AgentMalformedOutputError`) — not
-something to recover by parsing the accompanying text.
+Every Runtime turn offers the `submit_orders`, `send_messages`, `end_negotiation`, and
+`diary_entry` tools (the Narrator offers `narrate`) and extracts orders and messages only from
+tool calls. `toolChoice` is not forced: the Runtime lets the model decide, and the harness bridge
+corrects a reply without a tool call in the same session. That correction retry counts against
+`orderRetryLimit`, and a reply that still has no tool call degrades as `MALFORMED_OUTPUT`. A
+malformed or unknown tool call is a distinct, catchable failure (`AgentMalformedOutputError`) —
+never something to recover by parsing the accompanying text.
+
+Forcing `toolChoice` is not used because providers can reject a forced tool choice combined with
+reasoning, and one code path for every model keeps behavior comparable across the catalog.
 
 ## Consequences
 

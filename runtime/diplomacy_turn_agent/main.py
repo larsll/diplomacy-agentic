@@ -4,7 +4,6 @@ import asyncio
 import json
 import logging
 import os
-import threading
 import time
 import uuid
 from pathlib import Path
@@ -50,13 +49,6 @@ _SCHEMAS = (
     if _BUNDLED_SCHEMAS.exists()
     else Path(__file__).parents[2] / "lib" / "agents" / "schema"
 )
-_INLINE_FUNCTION_NAMES = {
-    "submit_orders",
-    "send_messages",
-    "end_negotiation",
-    "diary_entry",
-    "narrate",
-}
 # Bedrock reports these both as API errors and, mid-stream, as lower-camel EventStreamError codes.
 _UNAVAILABLE_ERROR_CODES = {
     "serviceunavailableexception",
@@ -68,9 +60,9 @@ _POLICY_VIOLATION_CODES = {"content_policy_violation"}
 _POLICY_VIOLATION_PHRASE = "potentially violating our usage policy"
 # Finish before the caller's own timeout so a stalled stream never outlives the request.
 _DEADLINE_MARGIN_SECONDS = 5
-# The cooperative cancel only takes effect when the stream yields an event, so a silent provider
-# stream needs a hard cancel shortly after it. The grace window lets a live stream stop cleanly.
-_HARD_DEADLINE_GRACE_SECONDS = 2
+# Once the model has finished its answer, only local bookkeeping (hooks, session persistence)
+# remains, so the deadline moves to this margin before the caller's timeout.
+_POST_MODEL_MARGIN_SECONDS = 1
 
 
 def _is_model_unavailable(error: Exception) -> bool:
@@ -176,40 +168,57 @@ def _inline_tools() -> list[Any]:
     return [candidate for name, candidate in all_tools.items() if name in _tool_names()]
 
 
-def _has_inline_function_call(messages: Any) -> bool:
-    """Return True if messages contains an assistant toolUse for an inline function tool."""
+def _tool_uses(messages: Any) -> list[dict[str, Any]]:
+    """Every assistant toolUse block, whatever its name.
+
+    A call to an unregistered tool must still reach the caller, which answers every call with a
+    toolResult; leaving it unreported would leave its toolUse pending in the session.
+    """
     if not isinstance(messages, list):
-        return False
-    for message in messages:
-        if message.get("role") == "assistant":
-            for block in message.get("content", []):
-                if (
-                    isinstance(block, dict)
-                    and block.get("toolUse", {}).get("name") in _INLINE_FUNCTION_NAMES
-                ):
-                    return True
-    return False
+        return []
+    return [
+        tool_use
+        for message in messages
+        if message.get("role") == "assistant"
+        for block in message.get("content", [])
+        if isinstance(block, dict) and isinstance(tool_use := block.get("toolUse"), dict)
+    ]
+
+
+def _has_inline_function_call(messages: Any) -> bool:
+    """Return True if messages contains an assistant toolUse."""
+    return bool(_tool_uses(messages))
 
 
 def _inline_function_calls(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if not _has_inline_function_call(messages):
-        return []
     return [
         {
             "id": tool_use["toolUseId"],
             "name": tool_use["name"],
             "input": tool_use["input"],
         }
-        for message in messages
-        if message.get("role") == "assistant"
-        for block in message.get("content", [])
-        if isinstance(block, dict)
-        and (tool_use := block.get("toolUse")) is not None
-        and tool_use.get("name") in _INLINE_FUNCTION_NAMES
+        for tool_use in _tool_uses(messages)
     ]
 
 
+def _require_matching_results(
+    agent_messages: Any, tool_result: dict[str, Any], description: str
+) -> None:
+    """Raise unless the result answers exactly the tool calls the last message left pending."""
+    pending_ids = {tool_use["toolUseId"] for tool_use in _tool_uses(agent_messages[-1:])}
+    result_ids = [block["toolResult"]["toolUseId"] for block in tool_result["content"]]
+    if len(result_ids) != len(pending_ids) or set(result_ids) != pending_ids:
+        raise ValueError(f"{description} toolResult IDs must match pending tool calls")
+
+
 _MEMORY_WINDOW_KEY = "memory_window_years"
+_CONTINUATION_KEY = "continuation_tool_result"
+_RESET_KEY = "reset_history"
+
+
+def _is_narrator() -> bool:
+    """The narrator keeps no session: each narration is self-contained and replays its context."""
+    return os.environ.get("DIPLOMACY_ROLE") == "NARRATOR"
 
 
 def _apply_memory_window(event: BeforeInvocationEvent) -> None:
@@ -221,6 +230,21 @@ def _apply_memory_window(event: BeforeInvocationEvent) -> None:
     manager = event.agent.conversation_manager
     if isinstance(manager, YearWindowConversationManager):
         manager.keep_years = event.invocation_state.get(_MEMORY_WINDOW_KEY) or DEFAULT_KEEP_YEARS
+
+
+async def _prepare_history(event: BeforeInvocationEvent) -> None:
+    """Shape the history for this request; runs once the agent's busy guard is held.
+
+    Doing this before the guard would let a rejected ``agent_busy`` request, or one whose IDs
+    match no pending call, alter the history of the turn already running.
+    """
+    if event.invocation_state.get(_RESET_KEY):
+        event.agent.messages.clear()
+    continuation = event.invocation_state.get(_CONTINUATION_KEY)
+    if continuation is None:
+        return
+    _require_matching_results(event.agent.messages, continuation, "Continuation")
+    await event.agent._append_messages(continuation)
 
 
 def agent_factory() -> Any:
@@ -237,7 +261,9 @@ def agent_factory() -> Any:
         if key not in cache:
             agent = Agent(
                 model=observe_model(load_model(model_id, identity[0])),
-                session_manager=get_memory_session_manager(session_id, actor_id),
+                session_manager=(
+                    None if _is_narrator() else get_memory_session_manager(session_id, actor_id)
+                ),
                 conversation_manager=YearWindowConversationManager(),
                 system_prompt=system_prompt_content(
                     _system_prompt(inject_rules=inject_rules(model_id, identity[0])),
@@ -246,7 +272,7 @@ def agent_factory() -> Any:
                 ),
                 tools=_inline_tools(),
                 checkpointing=True,
-                hooks=[_apply_memory_window],
+                hooks=[_apply_memory_window, _prepare_history],
             )
             cache[key] = (identity, agent)
         bound_identity, agent = cache[key]
@@ -331,7 +357,11 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
     prompt: str | list[dict[str, Any]] | None = request.prompt
     tool_result = _tool_result_message(prompt)
     awaiting_tool_result = agent.messages and _has_inline_function_call([agent.messages[-1]])
+    narrator = _is_narrator()
     if request.stage == "CONFIRMATION":
+        if narrator:
+            # No session records the exchange, so there is no pending call to settle.
+            return response_json(tool_calls=[], text_output="", model_invocations=[])
         if tool_result is None:
             raise ValueError("Confirmation requires a toolResult message")
         if (
@@ -342,51 +372,55 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
             return response_json(tool_calls=[], text_output="", model_invocations=[])
         if not awaiting_tool_result:
             raise ValueError("Confirmation requires a pending tool call")
-        pending_ids = {
-            block["toolUse"]["toolUseId"]
-            for block in agent.messages[-1]["content"]
-            if "toolUse" in block
-        }
-        result_ids = [block["toolResult"]["toolUseId"] for block in tool_result["content"]]
-        if len(result_ids) != len(pending_ids) or set(result_ids) != pending_ids:
-            raise ValueError("Confirmation toolResult IDs must match pending tool calls")
+        _require_matching_results(agent.messages, tool_result, "Confirmation")
         await agent._append_messages(tool_result)
         return response_json(tool_calls=[], text_output="", model_invocations=[])
-    if tool_result is not None and awaiting_tool_result:
-        await agent._append_messages(tool_result)
+    invocation_state: dict[str, Any] = {_MEMORY_WINDOW_KEY: request.memory_window_years}
+    if narrator:
+        invocation_state[_RESET_KEY] = True
+    elif tool_result is not None and awaiting_tool_result:
+        # Appended by _prepare_history once the agent's busy guard is held.
+        invocation_state[_CONTINUATION_KEY] = tool_result
         prompt = None
     elif _repeats_unanswered_message(agent.messages, prompt):
         # A transient model failure left this exact message unanswered; resume, don't duplicate.
         prompt = None
-    first_new_message = len(agent.messages)
+    # A narrator starts from an empty history, so only what follows its replayed prompt is new.
+    first_new_message = (
+        (len(prompt) if isinstance(prompt, list) else 1) if narrator else len(agent.messages)
+    )
     started_at = time.monotonic()
-    cancel = threading.Event()
+    loop = asyncio.get_running_loop()
+    origin = loop.time()
     soft_seconds = (
         max(request.timeout_seconds - _DEADLINE_MARGIN_SECONDS, 1)
         if request.timeout_seconds
         else None
     )
-    deadline = (
-        asyncio.get_running_loop().call_later(soft_seconds, cancel.set)
-        if soft_seconds is not None
-        else None
-    )
-    hard_deadline = asyncio.timeout(
-        soft_seconds + _HARD_DEADLINE_GRACE_SECONDS if soft_seconds is not None else None
-    )
+    hard_deadline = asyncio.timeout(soft_seconds)
+    model_completed = False
+    timed_out = False
     calls = ModelCallCounter()
     try:
         with count_model_calls(calls):
-            # Cancelling the consuming task also frees the Agent, which releases its lock on exit.
+            # A hard cancel leaves only the unanswered prompt in the history, so a retry resumes it
+            # instead of repeating it. Cancelling the consuming task also frees the Agent, which
+            # releases its lock on exit.
             async with hard_deadline:
-                async for item in agent.stream_async(
-                    prompt,
-                    cancel_signal=cancel,
-                    invocation_state={_MEMORY_WINDOW_KEY: request.memory_window_years},
-                ):
+                async for item in agent.stream_async(prompt, invocation_state=invocation_state):
                     event = item.get("event") if isinstance(item, dict) else None
                     if not isinstance(event, dict):
                         continue
+                    if "messageStop" in event and not model_completed:
+                        model_completed = True
+                        if request.timeout_seconds and soft_seconds is not None:
+                            hard_deadline.reschedule(
+                                origin
+                                + max(
+                                    request.timeout_seconds - _POST_MODEL_MARGIN_SECONDS,
+                                    soft_seconds,
+                                )
+                            )
                     usage = _usage_from_event(event, started_at, model_id, provider)
                     if usage is not None:
                         model_invocations.append(usage)
@@ -412,7 +446,7 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
     except TimeoutError:
         if not hard_deadline.expired():
             raise
-        cancel.set()
+        timed_out = True
     except ConcurrencyException:
         # An earlier call still holds this session's agent; nothing ran and nothing was throttled.
         logging.getLogger(__name__).warning(
@@ -446,16 +480,6 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
             credentials().redact(repr(error)),
         )
         return _model_unavailable_response(model_invocations, calls)
-    finally:
-        if deadline is not None:
-            deadline.cancel()
-    if cancel.is_set():
-        logging.getLogger(__name__).warning(
-            "Model call cancelled at deadline: logicalTurnId=%s timeoutSeconds=%s",
-            request.logical_turn_id,
-            request.timeout_seconds,
-        )
-        return _model_unavailable_response(model_invocations, calls)
     tool_calls = _inline_function_calls(agent.messages[first_new_message:])
     if not tool_calls and agent.messages and agent.messages[-1].get("role") == "assistant":
         # The start index is stale if the history shrank during the turn; a trailing toolUse is new.
@@ -465,6 +489,16 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
                 "Recovered tool calls from the trailing message: logicalTurnId=%s",
                 request.logical_turn_id,
             )
+    if timed_out:
+        logging.getLogger(__name__).warning(
+            "Deadline reached: logicalTurnId=%s timeoutSeconds=%s modelCompleted=%s",
+            request.logical_turn_id,
+            request.timeout_seconds,
+            model_completed,
+        )
+        # A finished model call is kept; only its bookkeeping ran out of time.
+        if not (model_completed and tool_calls):
+            return _model_unavailable_response(model_invocations, calls)
     return response_json(
         tool_calls=tool_calls,
         text_output="".join(text_output),
