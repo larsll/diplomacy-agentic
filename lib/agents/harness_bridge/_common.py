@@ -53,6 +53,11 @@ _MIN_NARRATION_FIELD_LENGTH = 3
 _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS = 90
 
 
+def _timeout_detail(timeout_s: int) -> str:
+    """Detail for a TIMEOUT degrade, so a model-call timeout is not mistaken for an infra one."""
+    return f"The model did not answer within the {timeout_s}s call limit."
+
+
 def _memory_window_years(event: Mapping[str, Any]) -> int | None:
     """The power's resolved ``memoryWindowYears`` from the game config, or ``None`` if unset.
 

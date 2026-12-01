@@ -25,8 +25,9 @@ def _with_infra_failure_usage(
     """Attach `tokenUsage` to a Step Functions Catch frame so retry statistics can count it.
 
     The turn Lambda raised before writing an outcome frame, so the Runtime's own failed-call
-    count is lost. Each Step Functions attempt is one request that failed, and only
-    `BedrockThrottlingError` is retried, so this is a lower bound on failed Runtime calls.
+    count is lost. Only `BedrockThrottlingError` is retried (in the turn Lambda, 4 retries before it
+    propagates), so a throttling failure is 1 + 4 failed attempts and any other error is 1. This is
+    a lower bound on failed Runtime calls.
     """
     infra_failure = event.get("infraFailure")
     payload = frame.get("payload")
@@ -34,8 +35,9 @@ def _with_infra_failure_usage(
         return frame
     if "tokenUsage" in payload:
         return frame
+    error_type = infra_failure.get("errorType")
     attempts = 1
-    if infra_failure.get("errorType") == "BedrockThrottlingError":
+    if error_type == "BedrockThrottlingError":
         attempts += int(infra_failure.get("retryAttempts", 0))
     usage: dict[str, Any] = {
         "modelCallCount": 0,
@@ -49,7 +51,21 @@ def _with_infra_failure_usage(
         usage["modelId"] = infra_failure["modelId"]
     if infra_failure.get("provider"):
         usage["provider"] = infra_failure["provider"]
-    return {**frame, "payload": {**payload, "tokenUsage": usage}}
+    cause = payload.get("detail")
+    label = _infra_failure_label(error_type, int(infra_failure.get("retryAttempts", 0)))
+    detail = f"{label}: {cause}" if cause else label
+    return {**frame, "payload": {**payload, "detail": detail, "tokenUsage": usage}}
+
+
+def _infra_failure_label(error_type: Any, retry_attempts: int) -> str:
+    """Plain-language reason for a Catch-written TIMEOUT, whose raw cause is an AWS error blob."""
+    if error_type == "BedrockThrottlingError":
+        return f"Model stayed throttled after {retry_attempts} retries"
+    if error_type == "States.Timeout":
+        return "Turn exceeded the Step Functions task timeout"
+    if error_type == "Sandbox.Timedout":
+        return "Turn exceeded the Lambda timeout"
+    return f"Turn failed before it could record a result ({error_type})"
 
 
 def write_frame(game_id: str, frame: Mapping[str, Any]) -> None:

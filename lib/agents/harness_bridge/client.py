@@ -2,6 +2,7 @@
 
 import json
 import logging
+import time
 from collections.abc import Iterable, Mapping
 from functools import cache
 from typing import Any
@@ -24,6 +25,12 @@ from agents.runtime_bridge.client import RuntimeModelInvocation, invoke_runtime_
 from ._common import _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS, _log_event, _model_catalog_entry
 from .token_usage import ModelInvocationLog
 
+# Keep in step with `THROTTLING_RETRY_ATTEMPTS` in cdk/lib/orchestration-stack.ts, which tells the
+# Catch-written DEGRADED_EVENT how many attempts failed once this budget is exhausted.
+THROTTLING_RETRY_ATTEMPTS = 4
+THROTTLING_BACKOFF_S = 2.0
+THROTTLING_BACKOFF_RATE = 2.0
+
 
 @cache
 def _agentcore_client(read_timeout_s: int) -> Any:
@@ -32,8 +39,12 @@ def _agentcore_client(read_timeout_s: int) -> Any:
     # streaming response mid-generation. That abrupt disconnect is what causes the harness-side
     # "Failed to detach context" OpenTelemetry errors (GeneratorExit thrown into its still-
     # running event loop) - an explicit read_timeout matching the caller's own budget avoids it.
+    # One attempt only: an SDK re-send of a timed-out or 5xx call would start another model turn.
     return boto3.client(
-        "bedrock-agentcore", config=Config(read_timeout=read_timeout_s, connect_timeout=10)
+        "bedrock-agentcore",
+        config=Config(
+            read_timeout=read_timeout_s, connect_timeout=10, retries={"total_max_attempts": 1}
+        ),
     )
 
 
@@ -56,6 +67,68 @@ def _extract_prompt_text(messages: list[dict[str, Any]]) -> str:
 
 
 def _invoke_once(
+    *,
+    harness_arn: str,
+    game_id: str,
+    power: str,
+    model_id: str | None,
+    messages: list[dict[str, Any]],
+    timeout_s: int = _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS,
+    model_invocations: list[RuntimeModelInvocation] | None = None,
+    stage: str = "TURN",
+    provider: str | None = None,
+    memory_window_years: int | None = None,
+) -> list[dict[str, Any]]:
+    """Call the agent and return its tool calls, retrying a throttled model in-process.
+
+    Retrying here (rather than in Step Functions) lets every failed attempt be counted in the
+    turn's ``failed_calls``, so recovered throttling shows up as technical retries. The budget is
+    per turn when ``model_invocations`` is a ``ModelInvocationLog``; once it is spent the
+    ``BedrockThrottlingError`` propagates and the state's Catch writes the degraded frame. A
+    CONFIRMATION call is never retried: its failure is ignored by the caller.
+    """
+    log = model_invocations if isinstance(model_invocations, ModelInvocationLog) else None
+    local_retries = 0
+    while True:
+        failed_before = (log.failed_calls or 0) if log is not None else 0
+        try:
+            return _invoke_attempt(
+                harness_arn=harness_arn,
+                game_id=game_id,
+                power=power,
+                model_id=model_id,
+                messages=messages,
+                timeout_s=timeout_s,
+                model_invocations=model_invocations,
+                stage=stage,
+                provider=provider,
+                memory_window_years=memory_window_years,
+            )
+        except BedrockThrottlingError:
+            if log is not None and (log.failed_calls or 0) == failed_before:
+                # The Runtime did not report the failed call (or this is the legacy Harness).
+                log.failed_calls = failed_before + 1
+            used = log.throttling_retries if log is not None else local_retries
+            if stage == "CONFIRMATION" or used >= THROTTLING_RETRY_ATTEMPTS:
+                raise
+            if log is not None:
+                log.throttling_retries += 1
+            else:
+                local_retries += 1
+            delay = THROTTLING_BACKOFF_S * THROTTLING_BACKOFF_RATE**used
+            _log_event(
+                logging.WARNING,
+                "Model throttled; retrying in-process",
+                gameId=game_id,
+                power=power,
+                stage=stage,
+                retry=used + 1,
+                delaySeconds=delay,
+            )
+            time.sleep(delay)
+
+
+def _invoke_attempt(
     *,
     harness_arn: str,
     game_id: str,

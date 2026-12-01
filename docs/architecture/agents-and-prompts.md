@@ -234,8 +234,10 @@ each entry; `failedModelCalls = entries − usage events` is returned next to `m
 the bridge adds it to the frame's `tokenUsage.failedCallCount`. What it observes: every call the
 Runtime starts, including Strands-internal throttling retries and calls cancelled at the caller
 deadline. What it does not: retries inside a single provider SDK stream and automatic context
-summaries (excluded on purpose). A failure that ends the Lambda before an outcome frame is written
-(a Step Functions retry after `BedrockThrottlingError`) loses the Runtime's own count; the
+summaries (excluded on purpose). A throttled call is retried in the turn
+Lambda (up to 4 retries per turn), and each failed attempt, whether the Runtime reported it or not,
+is added to `failedCallCount`, so recovered throttling is counted. A failure that ends the Lambda
+before an outcome frame is written (retries exhausted, crash) loses the Runtime's own count; the
 Catch-written `DEGRADED_EVENT` is covered separately, see `data-model.md`. Failed calls have no usage
 metadata, so they are counted rather than recorded as zero-token invocations, which would create
 spend records. A response without `failedModelCalls` is unmeasured, never zero.

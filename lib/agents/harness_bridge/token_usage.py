@@ -17,6 +17,8 @@ class ModelInvocationLog(list[RuntimeModelInvocation]):
     def __init__(self, invocations: Iterable[RuntimeModelInvocation] = ()) -> None:
         super().__init__(invocations)
         self.failed_calls: int | None = None
+        # In-process throttling retries spent by this turn (see ``client._invoke_once``).
+        self.throttling_retries = 0
         self.model_id: str | None = None
         self.provider: str | None = None
 

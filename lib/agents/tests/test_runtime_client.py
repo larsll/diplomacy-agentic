@@ -335,6 +335,66 @@ def test_maps_a_socket_read_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
         _failing_invoke(monkeypatch, error)
 
 
+def _count_http_sends(monkeypatch: pytest.MonkeyPatch, error: Exception) -> list[object]:
+    """Make every real botocore HTTP send raise ``error`` and record it."""
+    sends: list[object] = []
+
+    def send(_session: object, request: object) -> None:
+        sends.append(request)
+        raise error
+
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-central-1")
+    monkeypatch.setattr("botocore.httpsession.URLLib3Session.send", send)
+    monkeypatch.setattr("time.sleep", Mock())
+    return sends
+
+
+def test_a_runtime_read_timeout_is_sent_exactly_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    sends = _count_http_sends(monkeypatch, ReadTimeoutError(endpoint_url="https://r.example.test"))
+
+    with pytest.raises(AgentTimeoutError):
+        invoke_runtime_once(
+            runtime_arn="arn:aws:bedrock-agentcore:eu-central-1:111111111111:runtime/test",
+            game_id="game-123",
+            power="FRANCE",
+            stage="ORDERS",
+            logical_turn_id="game-123:1901-SPRING:ORDERS:FRANCE",
+            messages=[],
+            timeout_s=90,
+        )
+
+    assert len(sends) == 1
+
+
+def test_a_harness_read_timeout_is_sent_exactly_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agents.harness_bridge import _agentcore_client
+    from agents.harness_bridge.client import _invoke_once
+
+    _agentcore_client.cache_clear()
+    sends = _count_http_sends(monkeypatch, ReadTimeoutError(endpoint_url="https://h.example.test"))
+
+    with pytest.raises(AgentTimeoutError):
+        _invoke_once(
+            harness_arn="arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/test",
+            game_id="game-123",
+            power="FRANCE",
+            model_id=None,
+            messages=[{"role": "user", "content": [{"text": "Submit your orders."}]}],
+            timeout_s=90,
+        )
+
+    assert len(sends) == 1
+    _agentcore_client.cache_clear()
+
+
+def test_the_runtime_client_makes_a_single_attempt() -> None:
+    config = _agentcore_runtime_client(90).meta.config
+
+    assert config.retries["total_max_attempts"] == 1
+
+
 @pytest.mark.parametrize("code", ["ThrottlingException", "TooManyRequestsException"])
 def test_maps_throttling_codes(monkeypatch: pytest.MonkeyPatch, code: str) -> None:
     with pytest.raises(BedrockThrottlingError):

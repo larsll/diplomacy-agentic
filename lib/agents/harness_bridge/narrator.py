@@ -7,7 +7,11 @@ from agents.adapter_types import AgentMalformedOutputError, AgentTimeoutError
 from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
 
-from ._common import _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS, _MIN_NARRATION_FIELD_LENGTH
+from ._common import (
+    _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS,
+    _MIN_NARRATION_FIELD_LENGTH,
+    _timeout_detail,
+)
 from .client import _invoke_once
 from .context import _render_narration_recap, _render_turn_context
 from .degrade import _write_narrator_degraded
@@ -65,6 +69,7 @@ def _narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
                 phase,
                 "TIMEOUT",
                 previous_summary,
+                _timeout_detail(timeout_s),
                 model_invocations=model_invocations,
             )
         except AgentMalformedOutputError as error:

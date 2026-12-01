@@ -1423,8 +1423,8 @@ def test_orders_frame_aggregates_runtime_retry_token_usage(
     }
 
 
-def test_runtime_model_unavailable_accounts_usage_and_raises_for_step_functions_retry(
-    monkeypatch: pytest.MonkeyPatch,
+def test_runtime_model_unavailable_accounts_usage_retries_in_process_and_then_raises(
+    monkeypatch: pytest.MonkeyPatch, throttling_sleep: Mock
 ) -> None:
     partial_usage = RuntimeModelInvocation("partial", "model-1", 900, 12, 0, 0, 3000)
     runtime_call = Mock(
@@ -1450,8 +1450,11 @@ def test_runtime_model_unavailable_accounts_usage_and_raises_for_step_functions_
             None,
         )
 
-    assert runtime_call.call_count == 1
-    account.assert_called_once_with("game-123", [partial_usage])
+    # One initial call plus four in-process retries, each accounted; then Step Functions' Catch.
+    assert runtime_call.call_count == 5
+    assert [call.args[0] for call in throttling_sleep.call_args_list] == [2.0, 4.0, 8.0, 16.0]
+    assert account.call_count == 5
+    account.assert_called_with("game-123", [partial_usage])
     frames.assert_not_called()
 
 
@@ -2373,6 +2376,7 @@ def test_narrator_turn_handler_degrades_on_timeout(monkeypatch: pytest.MonkeyPat
     assert frame["type"] == "DEGRADED_EVENT"
     assert frame["payload"]["power"] == "NARRATOR"
     assert frame["payload"]["reason"] == "TIMEOUT"
+    assert frame["payload"]["detail"] == "The model did not answer within the 90s call limit."
     assert frame["payload"]["fallback"] == "SKIP"
     assert frame["payload"]["stage"] == "NARRATION"
 
@@ -2626,6 +2630,7 @@ def test_diary_turn_handler_degrades_on_timeout(monkeypatch: pytest.MonkeyPatch)
     assert frame["type"] == "DEGRADED_EVENT"
     assert frame["payload"]["power"] == "FRANCE"
     assert frame["payload"]["reason"] == "TIMEOUT"
+    assert frame["payload"]["detail"] == "The model did not answer within the 90s call limit."
     assert frame["payload"]["fallback"] == "SKIP"
     assert frame["payload"]["stage"] == "DIARY"
 
@@ -4279,15 +4284,16 @@ def test_runtime_response_without_failed_calls_leaves_frame_unmeasured(
 
 
 @pytest.mark.parametrize(
-    ("stop_reason", "error"),
+    ("stop_reason", "error", "failed_calls"),
     [
-        ("model_unavailable", BedrockThrottlingError),
-        ("agent_busy", AgentBusyError),
-        ("max_tokens", AgentMalformedOutputError),
+        # The throttled call is retried in-process: 1 call + 4 retries, 2 failed calls each.
+        ("model_unavailable", BedrockThrottlingError, 10),
+        ("agent_busy", AgentBusyError, 2),
+        ("max_tokens", AgentMalformedOutputError, 2),
     ],
 )
 def test_failed_runtime_calls_are_recorded_before_the_call_raises(
-    monkeypatch: pytest.MonkeyPatch, stop_reason: str, error: type[Exception]
+    monkeypatch: pytest.MonkeyPatch, stop_reason: str, error: type[Exception], failed_calls: int
 ) -> None:
     from agents.harness_bridge.client import _invoke_once
     from agents.harness_bridge.token_usage import ModelInvocationLog
@@ -4312,8 +4318,30 @@ def test_failed_runtime_calls_are_recorded_before_the_call_raises(
             model_invocations=log,
         )
 
-    assert log.failed_calls == 2
+    assert log.failed_calls == failed_calls
     assert log.model_id == "requested-model"
+
+
+def test_a_confirmation_call_is_never_retried_on_throttling(
+    monkeypatch: pytest.MonkeyPatch, throttling_sleep: Mock
+) -> None:
+    from agents.harness_bridge.client import _invoke_once
+
+    runtime_call = Mock(return_value=RuntimeInvocation([], "", [], stop_reason="model_unavailable"))
+    monkeypatch.setattr("agents.harness_bridge.client.invoke_runtime_once", runtime_call)
+
+    with pytest.raises(BedrockThrottlingError):
+        _invoke_once(
+            harness_arn="arn:aws:bedrock-agentcore:eu-central-1:111111111111:runtime/x",
+            game_id="game-123",
+            power="FRANCE",
+            model_id=None,
+            messages=[],
+            stage="CONFIRMATION",
+        )
+
+    assert runtime_call.call_count == 1
+    throttling_sleep.assert_not_called()
 
 
 def test_salvage_with_nothing_legal_closes_the_final_tool_call_with_an_error(

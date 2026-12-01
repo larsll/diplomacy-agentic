@@ -8,7 +8,7 @@ from agents.adapter_types import AgentMalformedOutputError, AgentTimeoutError
 from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
 
-from ._common import _log_event, _memory_window_years
+from ._common import _log_event, _memory_window_years, _timeout_detail
 from .client import _invoke_once
 from .context import _render_turn_context
 from .degrade import _write_retreats_degraded
@@ -66,7 +66,12 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
             )
         except AgentTimeoutError:
             return _write_retreats_degraded(
-                game_id, power, phase, "TIMEOUT", model_invocations=model_invocations
+                game_id,
+                power,
+                phase,
+                "TIMEOUT",
+                _timeout_detail(timeout_s),
+                model_invocations=model_invocations,
             )
         except AgentMalformedOutputError as error:
             if attempt == retry_limit:

@@ -9,14 +9,16 @@ import { useParams } from "react-router-dom";
 import type { Frame } from "../api";
 import { getFrames } from "../api";
 import RetryStatisticsPanel from "../components/retryStatisticsPanel";
+import { COMPLIANCE_REASONS } from "../degradeReasons";
 
 interface DegradedCounts {
   ILLEGAL_ORDER: number;
   MALFORMED_OUTPUT: number;
   TIMEOUT: number;
+  OTHER: number;
 }
 
-const EMPTY_COUNTS: DegradedCounts = { ILLEGAL_ORDER: 0, MALFORMED_OUTPUT: 0, TIMEOUT: 0 };
+const EMPTY_COUNTS: DegradedCounts = { ILLEGAL_ORDER: 0, MALFORMED_OUTPUT: 0, TIMEOUT: 0, OTHER: 0 };
 
 export default function Scoreboard() {
   const { gameId = "" } = useParams();
@@ -53,9 +55,12 @@ export default function Scoreboard() {
           trajectory.push({ phase: payload.phase as string, counts });
         } else if (frame.type === "DEGRADED_EVENT") {
           const power = payload.power as string;
-          const reason = payload.reason as keyof DegradedCounts;
+          const reason = payload.reason as string;
           degraded[power] = degraded[power] ?? { ...EMPTY_COUNTS };
-          if (reason in degraded[power]) degraded[power][reason] += 1;
+          const bucket = (COMPLIANCE_REASONS as readonly string[]).includes(reason)
+            ? (reason as (typeof COMPLIANCE_REASONS)[number])
+            : "OTHER";
+          degraded[power][bucket] += 1;
         }
       }
       setSupplyCenterTrajectory(trajectory);
@@ -113,6 +118,11 @@ export default function Scoreboard() {
             { id: "illegal", header: "Illegal orders", cell: (item) => item.counts.ILLEGAL_ORDER },
             { id: "malformed", header: "Malformed output", cell: (item) => item.counts.MALFORMED_OUTPUT },
             { id: "timeout", header: "Timeouts", cell: (item) => item.counts.TIMEOUT },
+            {
+              id: "other",
+              header: "Other (agent busy, internal or provider errors)",
+              cell: (item) => item.counts.OTHER,
+            },
           ]}
           items={Object.entries(degradedByPower).map(([power, counts]) => ({ power, counts }))}
           empty={<Box textAlign="center">No degraded events recorded.</Box>}

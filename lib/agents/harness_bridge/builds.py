@@ -11,7 +11,7 @@ from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
 from orchestration.negotiation_context import diary_recorded
 
-from ._common import _log_event, _memory_window_years
+from ._common import _log_event, _memory_window_years, _timeout_detail
 from .client import _invoke_once
 from .context import _render_turn_context
 from .degrade import _write_builds_degraded
@@ -327,7 +327,12 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             if confirmed is _ForfeitOutcome.CONFIRMED:
                 return _write_confirmed_forfeit(game_id, power, phase, model_invocations)
             return write_degraded(
-                game_id, power, phase, "TIMEOUT", model_invocations=model_invocations
+                game_id,
+                power,
+                phase,
+                "TIMEOUT",
+                _timeout_detail(timeout_s),
+                model_invocations=model_invocations,
             )
         except AgentMalformedOutputError as error:
             if attempt == retry_limit:

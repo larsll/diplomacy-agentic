@@ -11,16 +11,17 @@ import { Construct } from "constructs";
 
 import { REPO_CODE_ASSET_EXCLUDES, StageStack, StageStackProps } from "./stage-stack";
 
-// Every agent turn retries a throttled/unavailable model this many times before its Catch writes
-// the TIMEOUT DEGRADED_EVENT, so the Catch can report how many attempts failed.
+// Every agent turn Lambda retries a throttled/unavailable model this many times before the state's
+// Catch writes the TIMEOUT DEGRADED_EVENT, so the Catch can report how many attempts failed. Keep
+// in step with THROTTLING_RETRY_ATTEMPTS in lib/agents/harness_bridge/client.py.
 const THROTTLING_RETRY_ATTEMPTS = 4;
 
-const throttlingRetry = {
-  errors: ["BedrockThrottlingError"],
-  interval: Duration.seconds(2),
-  backoffRate: 2,
-  maxAttempts: THROTTLING_RETRY_ATTEMPTS,
-};
+// A turn Lambda retries a throttled model itself (lib/agents/harness_bridge/client.py: 4 retries,
+// 2s then doubling backoff), so every failed call is counted in the frame's tokenUsage. The
+// budget covers up to five throttled calls (each up to the 90s model-call deadline), the 30s of
+// backoff, and the final successful call. The Step Functions task timeout leaves margin over it.
+const TURN_LAMBDA_TIMEOUT = Duration.seconds(600);
+const TURN_TASK_TIMEOUT = sfn.Timeout.duration(Duration.seconds(620));
 
 // Telemetry for the Catch-written DEGRADED_EVENT: the Lambda raised before it could write an
 // outcome frame, so the frame writer attaches `tokenUsage` from this instead. The Narrator state
@@ -136,7 +137,7 @@ export class OrchestrationStack extends StageStack {
       // Same pinned-boto3 layer as the Runtime client (agent-stack.ts) - the preinstalled runtime
       // boto3/botocore predates InvokeAgentRuntime's additionalParams/apiFormat fields.
       layers: [agentsLayer],
-      timeout: Duration.seconds(240),
+      timeout: TURN_LAMBDA_TIMEOUT,
       environment: {
         FRAMES_TABLE_NAME: props.framesTable.tableName,
         GAMES_TABLE_NAME: props.gamesTable.tableName,
@@ -165,7 +166,7 @@ export class OrchestrationStack extends StageStack {
       // Same pinned-boto3 layer as the Runtime client/NegotiationTurn - the preinstalled runtime
       // boto3/botocore predates InvokeAgentRuntime's additionalParams/apiFormat fields.
       layers: [agentsLayer],
-      timeout: Duration.seconds(240),
+      timeout: TURN_LAMBDA_TIMEOUT,
       environment: {
         FRAMES_TABLE_NAME: props.framesTable.tableName,
         GAMES_TABLE_NAME: props.gamesTable.tableName,
@@ -194,7 +195,7 @@ export class OrchestrationStack extends StageStack {
       handler: "agents.harness_bridge.retreats_turn_handler",
       code: repoCode,
       layers: [agentsLayer],
-      timeout: Duration.seconds(240),
+      timeout: TURN_LAMBDA_TIMEOUT,
       environment: {
         FRAMES_TABLE_NAME: props.framesTable.tableName,
         GAMES_TABLE_NAME: props.gamesTable.tableName,
@@ -223,7 +224,7 @@ export class OrchestrationStack extends StageStack {
       handler: "agents.harness_bridge.builds_turn_handler",
       code: repoCode,
       layers: [agentsLayer],
-      timeout: Duration.seconds(240),
+      timeout: TURN_LAMBDA_TIMEOUT,
       environment: {
         FRAMES_TABLE_NAME: props.framesTable.tableName,
         GAMES_TABLE_NAME: props.gamesTable.tableName,
@@ -254,7 +255,7 @@ export class OrchestrationStack extends StageStack {
       // Same pinned-boto3 layer as the Runtime client/NegotiationTurn - the preinstalled runtime
       // boto3/botocore predates InvokeAgentRuntime's additionalParams/apiFormat fields.
       layers: [agentsLayer],
-      timeout: Duration.seconds(240),
+      timeout: TURN_LAMBDA_TIMEOUT,
       environment: {
         FRAMES_TABLE_NAME: props.framesTable.tableName,
         GAMES_TABLE_NAME: props.gamesTable.tableName,
@@ -281,7 +282,7 @@ export class OrchestrationStack extends StageStack {
       handler: "agents.harness_bridge.diary_turn_handler",
       code: repoCode,
       layers: [agentsLayer],
-      timeout: Duration.seconds(240),
+      timeout: TURN_LAMBDA_TIMEOUT,
       environment: {
         FRAMES_TABLE_NAME: props.framesTable.tableName,
         GAMES_TABLE_NAME: props.gamesTable.tableName,
@@ -409,9 +410,8 @@ export class OrchestrationStack extends StageStack {
       }),
       payloadResponseOnly: true,
       resultPath: "$.result",
-      taskTimeout: sfn.Timeout.duration(Duration.seconds(260)),
+      taskTimeout: TURN_TASK_TIMEOUT,
     });
-    invokeNegotiationTurn.addRetry(throttlingRetry);
     const writeNegotiationInfraFailure = new sfnTasks.LambdaInvoke(
       this,
       "WriteNegotiationInfraFailure",
@@ -523,9 +523,8 @@ export class OrchestrationStack extends StageStack {
         "negotiationRound.$": "$.negotiationRound",
       }),
       payloadResponseOnly: true,
-      taskTimeout: sfn.Timeout.duration(Duration.seconds(260)),
+      taskTimeout: TURN_TASK_TIMEOUT,
     });
-    invokeOrdersTurn.addRetry(throttlingRetry);
     const writeOrdersInfraFailure = new sfnTasks.LambdaInvoke(this, "WriteOrdersInfraFailure", {
       lambdaFunction: frameWriter,
       payload: sfn.TaskInput.fromObject({
@@ -604,9 +603,8 @@ export class OrchestrationStack extends StageStack {
       }),
       payloadResponseOnly: true,
       resultPath: "$.narratorTurn",
-      taskTimeout: sfn.Timeout.duration(Duration.seconds(260)),
+      taskTimeout: TURN_TASK_TIMEOUT,
     });
-    invokeNarratorTurn.addRetry(throttlingRetry);
     const writeNarratorInfraFailure = new sfnTasks.LambdaInvoke(this, "WriteNarratorInfraFailure", {
       lambdaFunction: frameWriter,
       payload: sfn.TaskInput.fromObject({
@@ -670,9 +668,8 @@ export class OrchestrationStack extends StageStack {
         "config.$": "$.config",
       }),
       payloadResponseOnly: true,
-      taskTimeout: sfn.Timeout.duration(Duration.seconds(260)),
+      taskTimeout: TURN_TASK_TIMEOUT,
     });
-    invokeDiaryTurn.addRetry(throttlingRetry);
     const writeDiaryInfraFailure = new sfnTasks.LambdaInvoke(this, "WriteDiaryInfraFailure", {
       lambdaFunction: frameWriter,
       payload: sfn.TaskInput.fromObject({
@@ -730,9 +727,8 @@ export class OrchestrationStack extends StageStack {
         "config.$": "$.config",
       }),
       payloadResponseOnly: true,
-      taskTimeout: sfn.Timeout.duration(Duration.seconds(260)),
+      taskTimeout: TURN_TASK_TIMEOUT,
     });
-    invokeBuildsDiaryTurn.addRetry(throttlingRetry);
     const writeBuildsDiaryInfraFailure = new sfnTasks.LambdaInvoke(
       this,
       "WriteBuildsDiaryInfraFailure",
@@ -802,9 +798,8 @@ export class OrchestrationStack extends StageStack {
         "config.$": "$.config",
       }),
       payloadResponseOnly: true,
-      taskTimeout: sfn.Timeout.duration(Duration.seconds(260)),
+      taskTimeout: TURN_TASK_TIMEOUT,
     });
-    invokeRetreatTurn.addRetry(throttlingRetry);
     const writeRetreatsInfraFailure = new sfnTasks.LambdaInvoke(this, "WriteRetreatsInfraFailure", {
       lambdaFunction: frameWriter,
       payload: sfn.TaskInput.fromObject({
@@ -927,9 +922,8 @@ export class OrchestrationStack extends StageStack {
         "config.$": "$.config",
       }),
       payloadResponseOnly: true,
-      taskTimeout: sfn.Timeout.duration(Duration.seconds(260)),
+      taskTimeout: TURN_TASK_TIMEOUT,
     });
-    invokeBuildTurn.addRetry(throttlingRetry);
     const writeBuildsInfraFailure = new sfnTasks.LambdaInvoke(this, "WriteBuildsInfraFailure", {
       lambdaFunction: frameWriter,
       payload: sfn.TaskInput.fromObject({

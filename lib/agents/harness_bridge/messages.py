@@ -3,9 +3,6 @@
 import logging
 from typing import Any
 
-from botocore.exceptions import ClientError
-
-from agents.adapter_types import AgentMalformedOutputError, AgentTimeoutError
 from agents.runtime_bridge.client import RuntimeModelInvocation
 
 from ._common import _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS, _log_event
@@ -53,9 +50,9 @@ def _send_confirmation(
 ) -> None:
     """Record a final toolResult without generating another response on direct Runtimes.
 
-    The legacy Harness still invokes its model. A timeout or malformed reply is not fatal
-    to the caller: the action is already validated, and a failed confirmation must not
-    replace it with a fallback.
+    The legacy Harness still invokes its model. The action is already validated, so no failure of
+    this call (timeout, throttling, provider stop reason, connection error) may replace it with a
+    fallback or make Step Functions re-run the turn; every failure is logged and ignored.
     """
     try:
         _invoke_once(
@@ -70,8 +67,7 @@ def _send_confirmation(
             model_invocations=model_invocations,
             stage="CONFIRMATION",
         )
-    except (AgentTimeoutError, AgentMalformedOutputError, ClientError) as error:
-        # A legacy Harness streaming error must not clobber an already validated action.
+    except Exception as error:
         _log_event(
             logging.WARNING,
             "Confirmation call failed (ignored; action already validated)",

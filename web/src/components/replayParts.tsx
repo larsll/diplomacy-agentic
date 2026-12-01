@@ -7,6 +7,7 @@ import Divider from "@cloudscape-design/components/divider";
 
 import type { Frame } from "../api";
 import { PowerBadge } from "./powerBadge";
+import { degradeReasonLabel } from "../degradeReasons";
 import { formatOrder, str, strArray, tabForFrame, type TurnTabId } from "./replayFrameHelpers";
 
 export function NarrationCard({
@@ -109,8 +110,9 @@ export function FrameLine({
       }
       return (
         <Alert type="warning">
-          {str(payload, "power")} degraded ({str(payload, "reason")}) —
-          fallback: {str(payload, "fallback")}
+          {str(payload, "power")} degraded ({str(payload, "reason")}:{" "}
+          {degradeReasonLabel(str(payload, "reason"))}) — fallback:{" "}
+          {str(payload, "fallback")}
           {payload.detail ? `: ${str(payload, "detail")}` : ""}
         </Alert>
       );

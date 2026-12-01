@@ -38,8 +38,9 @@ def _safety_net(
     Step Functions' ``States.ALL`` catch currently hardcodes ``reason: "TIMEOUT"`` for *any*
     Lambda failure, which conflates a real timeout with, e.g., a stray ``KeyError`` (issue #32).
     This closes that gap at the source: ``BedrockThrottlingError`` and ``AgentTimeoutError`` are
-    re-raised untouched (preserving the SFN ``addRetry`` on throttling and the handler's own
-    TIMEOUT degrade). Any other unexpected exception is logged and degraded with a distinct
+    re-raised untouched (so a throttling error that outlived the in-process retries reaches the Step
+    Functions Catch, and the handler's own TIMEOUT degrade is preserved). Any other unexpected
+    exception is logged and degraded with a distinct
     ``UNEXPECTED_ERROR`` reason so it is never again mislabelled as a timeout. ``AgentBusyError``
     (the Runtime agent still held by an abandoned call) degrades immediately as ``AGENT_BUSY``:
     it is neither a timeout nor throttling, and retrying it only adds load. Provider

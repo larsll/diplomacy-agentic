@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import random
+import time
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -21,7 +24,16 @@ from config.catalog import (
 
 from .client import RuntimeModelInvocation
 
+logger = logging.getLogger(__name__)
+
 _CATALOG_PATH = Path(__file__).parents[2] / "config" / "model-catalog.json"
+# DynamoDB cancels a transaction with these reasons when it conflicts with another in-flight
+# transaction or is throttled; unlike ConditionalCheckFailed they say nothing about duplicates.
+_TRANSIENT_CANCELLATIONS = frozenset(
+    {"TransactionConflict", "ThrottlingError", "ProvisionedThroughputExceeded"}
+)
+_ACCOUNTING_ATTEMPTS = 5
+_ACCOUNTING_BACKOFF_S = 0.1
 
 
 def aggregate_usage(invocations: list[RuntimeModelInvocation]) -> dict[str, Any]:
@@ -109,48 +121,80 @@ def compute_cost_usd(
 
 
 def account_invocation_costs(game_id: str, invocations: list[RuntimeModelInvocation]) -> list[str]:
-    """Atomically account each measured Runtime call exactly once by invocation ID."""
+    """Atomically account each measured Runtime call exactly once by invocation ID.
+
+    A call whose cost cannot be recorded is logged at ERROR with its cost and the others are
+    still accounted: the model call has already been paid for, so it must not discard the turn.
+    """
     assumptions: list[str] = []
     for invocation in invocations:
         cost_usd, invocation_assumptions = compute_cost_usd([invocation])
         assumptions.extend(invocation_assumptions)
-        if cost_usd is not None:
+        if cost_usd is None:
+            continue
+        try:
             account_turn_cost(game_id, f"invocation:{invocation.invocation_id}", cost_usd)
+        except Exception:
+            logger.exception(
+                "Spend accounting failed; cost not recorded: game=%s invocation=%s cost_usd=%s",
+                game_id,
+                invocation.invocation_id,
+                cost_usd,
+            )
     return assumptions
 
 
+def _cancellation_codes(error: ClientError) -> list[str | None]:
+    return [reason.get("Code") for reason in error.response.get("CancellationReasons", [])]
+
+
 def account_turn_cost(game_id: str, logical_turn_id: str, cost_usd: Decimal | None) -> bool:
-    """Atomically add a turn's cost once, returning false for an already-accounted turn."""
+    """Atomically add a turn's cost once, returning false for an already-accounted turn.
+
+    The transaction's first item is the idempotency ``Put``; only its ``ConditionalCheckFailed``
+    cancellation means "already accounted". Up to seven turns update the same ``META`` item
+    concurrently, so a ``TransactionConflict`` (or throttling) cancellation is retried with
+    jitter, and the error is raised if the cost still cannot be recorded.
+    """
     if cost_usd is None:
         return False
     table_name = os.environ["GAMES_TABLE_NAME"]
     game_key = f"GAME#{game_id}"
-    try:
-        boto3.client("dynamodb").transact_write_items(
-            TransactItems=[
-                {
-                    "Put": {
-                        "TableName": table_name,
-                        "Item": {
-                            "PK": {"S": game_key},
-                            "SK": {"S": f"USAGE#{logical_turn_id}"},
-                            "costUsd": {"N": str(cost_usd)},
-                        },
-                        "ConditionExpression": "attribute_not_exists(PK)",
-                    }
+    transaction = [
+        {
+            "Put": {
+                "TableName": table_name,
+                "Item": {
+                    "PK": {"S": game_key},
+                    "SK": {"S": f"USAGE#{logical_turn_id}"},
+                    "costUsd": {"N": str(cost_usd)},
                 },
-                {
-                    "Update": {
-                        "TableName": table_name,
-                        "Key": {"PK": {"S": game_key}, "SK": {"S": "META"}},
-                        "UpdateExpression": "ADD totalSpendUsd :cost",
-                        "ExpressionAttributeValues": {":cost": {"N": str(cost_usd)}},
-                    }
-                },
-            ]
-        )
-    except ClientError as error:
-        if error.response["Error"]["Code"] == "TransactionCanceledException":
-            return False
-        raise
-    return True
+                "ConditionExpression": "attribute_not_exists(PK)",
+            }
+        },
+        {
+            "Update": {
+                "TableName": table_name,
+                "Key": {"PK": {"S": game_key}, "SK": {"S": "META"}},
+                "UpdateExpression": "ADD totalSpendUsd :cost",
+                "ExpressionAttributeValues": {":cost": {"N": str(cost_usd)}},
+            }
+        },
+    ]
+    for attempt in range(_ACCOUNTING_ATTEMPTS):
+        try:
+            boto3.client("dynamodb").transact_write_items(TransactItems=transaction)
+        except ClientError as error:
+            if error.response["Error"]["Code"] != "TransactionCanceledException":
+                raise
+            codes = _cancellation_codes(error)
+            if codes and codes[0] == "ConditionalCheckFailed":
+                return False
+            if not _TRANSIENT_CANCELLATIONS.intersection(codes):
+                raise
+            if attempt == _ACCOUNTING_ATTEMPTS - 1:
+                raise
+            time.sleep(random.uniform(0, _ACCOUNTING_BACKOFF_S * 2**attempt))
+        else:
+            return True
+    raise AssertionError("unreachable")  # pragma: no cover
