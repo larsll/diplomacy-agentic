@@ -67,7 +67,11 @@ hung game can still be aborted or deleted (both stop its execution). A game whos
 not exist (e.g. `create_game` could not start it) is reported `FAILED`, once it is older than a
 short grace period. Deleting a game removes its frames, `SEQ` counter and `USAGE#*` items, with
 the `META` item last so a failed delete can be retried. A Step Functions stop does not interrupt a
-turn Lambda that is already running; such a late turn can still write items for a deleted game.
+turn Lambda that is already running. After an abort, such a late turn can still append frames
+(for example `ORDER_SUBMITTED`) behind the terminal `ABORTED` frame for a few seconds, so
+`stats.frameCount` can undercount them and their spend is still recorded; after a delete it can
+still write items for the deleted game. This is accepted: the status is already terminal and
+correct.
 
 `stats` (present once the game has been finalized, idempotently — the write is guarded by
 `attribute_not_exists(stats)` and the status condition above): `frameCount` (replay frames), `turnCount` (distinct
