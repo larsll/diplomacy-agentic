@@ -771,7 +771,7 @@ describe.each(["dev", "prod"] as const)("%s game initialization workflow", (name
       ["MarkLastPowerStanding", "LAST_POWER_STANDING"],
       ["MarkTurnLimit", "TURN_LIMIT"],
     ]) {
-      expect(states[state!]).toMatchObject({
+      expect(states[state]).toMatchObject({
         Result: reason,
         ResultPath: "$.gameEndReason",
         Next: "ComputeStandings",
