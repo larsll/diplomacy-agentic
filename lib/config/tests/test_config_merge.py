@@ -1,5 +1,10 @@
+import copy
+import json
+from pathlib import Path
+
 import pytest
 
+import config.game_config
 from config.game_config import InvalidGameConfigError, merge_game_config
 
 
@@ -21,27 +26,72 @@ def test_partial_override_is_deeply_merged_with_defaults() -> None:
 
 
 @pytest.mark.parametrize(
-    "override",
+    ("override", "message"),
     [
-        {"timing": {"maxNegotiationRounds": 0}},
-        {"timing": {"maxImmobilizedSeasons": -1}},
-        {"timing": {"maxImmobilizedSeasons": 11}},
-        {"budget": {"maxSpendUsd": 0}},
-        {"powers": {"ENGLAND": {"modelId": "missing-model"}}},
-        {"powers": {"ENGLAND": {"provider": "bedrock"}}},
-        {"powers": {"ENGLAND": {"provider": "bedrock-runtime"}}},
-        {"powers": {"ENGLAND": {"modelId": "amazon.nova-pro"}}},
+        ({"timing": {"maxNegotiationRounds": 0}}, "0 is less than the minimum of 1"),
+        ({"timing": {"maxImmobilizedSeasons": -1}}, "-1 is less than the minimum of 0"),
+        ({"timing": {"maxImmobilizedSeasons": 11}}, "11 is greater than the maximum of 10"),
+        ({"budget": {"maxSpendUsd": 0}}, "0 is less than or equal to the minimum of 0"),
+        ({"powers": {"ENGLAND": {"modelId": "missing-model"}}}, "Unknown provider/model.*ENGLAND"),
+        # Rejected by the schema's provider enum, not by the catalog lookup.
+        ({"powers": {"ENGLAND": {"provider": "bedrock"}}}, "'bedrock' is not one of"),
+        # A valid provider paired with another provider's model fails the catalog lookup.
+        (
+            {"powers": {"ENGLAND": {"provider": "bedrock-runtime"}}},
+            "Unknown provider/model.*ENGLAND",
+        ),
+        (
+            {"powers": {"ENGLAND": {"modelId": "amazon.nova-pro"}}},
+            "Unknown provider/model.*ENGLAND",
+        ),
+        ({"bogus": 1}, "Additional properties are not allowed"),
+        ({"timing": {"bogus": 1}}, "Additional properties are not allowed"),
+        ({"powers": {"ATLANTIS": {}}}, "Additional properties are not allowed"),
+        ({"timing": None}, "None is not of type 'object'"),
+        ({"powers": {"ENGLAND": None}}, "None is not of type 'object'"),
     ],
 )
-def test_invalid_overrides_are_rejected(override: dict[str, object]) -> None:
-    with pytest.raises(InvalidGameConfigError):
+def test_invalid_overrides_are_rejected(override: dict[str, object], message: str) -> None:
+    with pytest.raises(InvalidGameConfigError, match=message):
         merge_game_config(override)
+
+
+def test_all_invalid_catalog_selections_are_reported_together() -> None:
+    with pytest.raises(InvalidGameConfigError, match="ENGLAND, FRANCE"):
+        merge_game_config(
+            {
+                "powers": {
+                    "FRANCE": {"modelId": "missing-model"},
+                    "ENGLAND": {"modelId": "missing-model"},
+                }
+            }
+        )
 
 
 @pytest.mark.parametrize("value", [0, -2, 2.5, "3"])
 def test_invalid_memory_window_is_rejected(value: object) -> None:
     with pytest.raises(InvalidGameConfigError):
         merge_game_config({"powers": {"ENGLAND": {"memoryWindowYears": value}}})
+
+
+def test_the_schema_provider_enum_matches_the_provider_registry() -> None:
+    config_dir = Path(config.game_config.__file__).parent
+    schema = json.loads((config_dir / "game-config.schema.json").read_text(encoding="utf-8"))
+    registry = json.loads((config_dir / "providers.json").read_text(encoding="utf-8"))
+
+    assert sorted(schema["$defs"]["power"]["properties"]["provider"]["enum"]) == sorted(registry)
+
+
+def test_merge_does_not_mutate_its_inputs() -> None:
+    defaults = merge_game_config()
+    snapshot = copy.deepcopy(defaults)
+    override = {"powers": {"FRANCE": {"promptOverride": "Be direct."}}}
+
+    merged = merge_game_config(override, defaults=defaults)
+    merged["powers"]["ENGLAND"]["promptOverride"] = "changed"
+
+    assert defaults == snapshot
+    assert override == {"powers": {"FRANCE": {"promptOverride": "Be direct."}}}
 
 
 def test_any_catalog_model_can_be_selected_per_game() -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from unittest.mock import Mock, patch
@@ -81,10 +82,26 @@ def _viewer_claims() -> dict[str, Any]:
     return {"sub": "user-1", "cognito:groups": ["GameViewers"]}
 
 
+def _ago(seconds: float = 0) -> str:
+    return (datetime.now(UTC) - timedelta(seconds=seconds)).isoformat()
+
+
+@pytest.fixture(autouse=True)
+def _deployed_environment(monkeypatch: Any) -> None:
+    # Hung detection reads the frames table; without these a RUNNING game's activity lookup
+    # fails silently and the game stays RUNNING by accident. Tests that read a RUNNING game must
+    # provision the frames table and use timestamps relative to now.
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
+    monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
+    monkeypatch.setenv("HUNG_AFTER_SECONDS", "3600")
+
+
 @mock_aws
 def test_get_game_returns_meta_item(monkeypatch: Any) -> None:
     dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
     table = _games_table(dynamodb)
+    _frames_table(dynamodb)
     table.put_item(
         Item={
             "PK": "GAME#abc",
@@ -92,12 +109,10 @@ def test_get_game_returns_meta_item(monkeypatch: Any) -> None:
             "status": "RUNNING",
             "resolvedConfig": {"map": "standard"},
             "totalSpendUsd": Decimal("1.5"),
-            "createdAt": "2026-01-01T00:00:00+00:00",
+            "createdAt": _ago(60),
             "createdBy": "user-1",
         }
     )
-    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
-    monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
 
     with patch("api.get_game.boto3.client", return_value=_stepfunctions_stub("RUNNING")):
         response = get_game(
@@ -109,7 +124,10 @@ def test_get_game_returns_meta_item(monkeypatch: Any) -> None:
         )
 
     assert response["statusCode"] == 200
-    assert json.loads(response["body"])["totalSpendUsd"] == 1.5
+    body = json.loads(response["body"])
+    assert body["totalSpendUsd"] == 1.5
+    assert body["status"] == "RUNNING"
+    assert table.get_item(Key={"PK": "GAME#abc", "SK": "META"})["Item"]["status"] == "RUNNING"
 
 
 def _spend_breakdown_for(monkeypatch: Any, frames_to_write: list[dict[str, Any]]) -> dict[str, Any]:
@@ -123,7 +141,7 @@ def _spend_breakdown_for(monkeypatch: Any, frames_to_write: list[dict[str, Any]]
             "status": "RUNNING",
             "resolvedConfig": {"map": "standard"},
             "totalSpendUsd": Decimal("0.3"),
-            "createdAt": "2026-01-01T00:00:00+00:00",
+            "createdAt": _ago(120),
             "createdBy": "user-1",
         }
     )
@@ -133,13 +151,10 @@ def _spend_breakdown_for(monkeypatch: Any, frames_to_write: list[dict[str, Any]]
                 "PK": "GAME#abc",
                 "SK": f"FRAME#{sequence:05d}",
                 "phase": "1901-SPRING-MOVEMENT",
-                "timestamp": "2026-01-01T00:00:00+00:00",
+                "timestamp": _ago(60),
                 **frame,
             }
         )
-    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
-    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
-    monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
 
     with patch("api.get_game.boto3.client", return_value=_stepfunctions_stub("RUNNING")):
         response = get_game(
@@ -149,7 +164,9 @@ def _spend_breakdown_for(monkeypatch: Any, frames_to_write: list[dict[str, Any]]
             },
             None,
         )
-    breakdown: dict[str, Any] = json.loads(response["body"])["spendBreakdown"]
+    body = json.loads(response["body"])
+    assert body["status"] == "RUNNING"
+    breakdown: dict[str, Any] = body["spendBreakdown"]
     return breakdown
 
 
@@ -362,10 +379,8 @@ def test_get_game_returns_404_when_missing(monkeypatch: Any) -> None:
 def test_list_games_sorts_newest_first(monkeypatch: Any) -> None:
     dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
     table = _games_table(dynamodb)
-    game_records = [
-        ("older", "2026-01-01T00:00:00+00:00"),
-        ("newer", "2026-02-01T00:00:00+00:00"),
-    ]
+    _frames_table(dynamodb)
+    game_records = [("older", _ago(600)), ("newer", _ago(300))]
     for game_id, created_at in game_records:
         table.put_item(
             Item={
@@ -378,8 +393,6 @@ def test_list_games_sorts_newest_first(monkeypatch: Any) -> None:
                 "totalSpendUsd": Decimal("0"),
             }
         )
-    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
-    monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
 
     with patch("api.list_games.boto3.client", return_value=_stepfunctions_stub("RUNNING")):
         response = list_games(
@@ -442,6 +455,7 @@ def test_list_games_serializes_decimal_stats(monkeypatch: Any) -> None:
 def test_list_games_paginates_in_pages_of_twenty(monkeypatch: Any) -> None:
     dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
     table = _games_table(dynamodb)
+    _frames_table(dynamodb)
     for index in range(25):
         table.put_item(
             Item={
@@ -449,13 +463,11 @@ def test_list_games_paginates_in_pages_of_twenty(monkeypatch: Any) -> None:
                 "SK": "META",
                 "recordType": "GAME",
                 "status": "RUNNING",
-                "createdAt": f"2026-01-{index + 1:02d}T00:00:00+00:00",
+                "createdAt": _ago((25 - index) * 10),
                 "createdBy": "user-1",
                 "totalSpendUsd": Decimal("0"),
             }
         )
-    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
-    monkeypatch.setenv("STATE_MACHINE_ARN", _STATE_MACHINE_ARN)
 
     with patch("api.list_games.boto3.client", return_value=_stepfunctions_stub("RUNNING")):
         first = list_games(
