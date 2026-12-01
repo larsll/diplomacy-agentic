@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getUserRole, redirectToLogin } from "./auth";
+import { ensureAuthenticated, getIdToken, getUserRole, redirectToLogin, signOut } from "./auth";
 
 const DOMAIN = "example.auth.us-east-1.amazoncognito.com";
 const CLIENT_ID = "test-client-id";
@@ -34,18 +34,18 @@ describe("redirectToLogin (issue 92)", () => {
     sessionStorage.clear();
   });
 
-  it("is a no-op when auth is not configured", () => {
+  it("is a no-op when auth is not configured", async () => {
     vi.unstubAllEnvs();
     vi.stubEnv("VITE_COGNITO_DOMAIN", "");
     vi.stubEnv("VITE_COGNITO_CLIENT_ID", "");
 
     sessionStorage.setItem("ai-diplomacy.auth", "{}");
 
-    void redirectToLogin();
+    await redirectToLogin();
 
     expect(assignedUrls).toHaveLength(0);
     // Session is preserved because there is nothing to sign in against.
-    expect(sessionStorage.getItem("ai-diplomacy.auth")).not.toBeNull();
+    expect(sessionStorage.getItem("ai-diplomacy.auth")).toBe("{}");
   });
 
   it("clears the cached session and PKCE verifier, then redirects to the Hosted UI authorize endpoint", async () => {
@@ -144,5 +144,168 @@ describe("getUserRole (issue 118)", () => {
     vi.stubEnv("VITE_COGNITO_DOMAIN", "");
     vi.stubEnv("VITE_COGNITO_CLIENT_ID", "");
     expect(getUserRole()).toBe("creator");
+  });
+});
+
+describe("sessions: ensureAuthenticated, expiry and signOut", () => {
+  const SESSION_KEY = "ai-diplomacy.auth";
+  const VERIFIER_KEY = "ai-diplomacy.pkce-verifier";
+  const NOW = new Date("2026-09-01T00:00:00Z").getTime();
+  const realLocation = window.location;
+  const assigned: string[] = [];
+
+  function stubLocation(search: string): void {
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...realLocation, search, pathname: "/games", assign: (url: string) => assigned.push(url) },
+    });
+  }
+
+  function saveSession(expiresAt: number): void {
+    sessionStorage.setItem(
+      SESSION_KEY,
+      JSON.stringify({ idToken: "id-1", accessToken: "at-1", expiresAt }),
+    );
+  }
+
+  function tokenResponse(ok: boolean, status = 200): Response {
+    return {
+      ok,
+      status,
+      json: async () => ({ id_token: "id-2", access_token: "at-2", refresh_token: "rt-2", expires_in: 3600 }),
+    } as Response;
+  }
+
+  beforeEach(() => {
+    sessionStorage.clear();
+    assigned.length = 0;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    vi.stubEnv("VITE_COGNITO_DOMAIN", DOMAIN);
+    vi.stubEnv("VITE_COGNITO_CLIENT_ID", CLIENT_ID);
+    stubLocation("");
+    vi.stubGlobal("crypto", {
+      getRandomValues: (arr: Uint8Array) => arr,
+      subtle: { digest: async () => new ArrayBuffer(32) },
+    });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(window, "location", { configurable: true, value: realLocation });
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    sessionStorage.clear();
+  });
+
+  it("returns an unexpired cached session without any network call or redirect", async () => {
+    saveSession(NOW + 60_000);
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(ensureAuthenticated()).resolves.toMatchObject({ idToken: "id-1", accessToken: "at-1" });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(assigned).toHaveLength(0);
+    expect(getIdToken()).toBe("id-1");
+  });
+
+  it("treats an expired session as signed out and sends the user to the Hosted UI", async () => {
+    saveSession(NOW - 1);
+
+    expect(getIdToken()).toBeNull();
+    expect(getUserRole()).toBeNull();
+    void ensureAuthenticated();
+    await vi.waitFor(() => expect(assigned).toHaveLength(1));
+
+    expect(new URL(assigned[0]).pathname).toBe("/oauth2/authorize");
+  });
+
+  it("is disabled without Cognito configuration: no token and no redirect", async () => {
+    vi.stubEnv("VITE_COGNITO_DOMAIN", "");
+    vi.stubEnv("VITE_COGNITO_CLIENT_ID", "");
+
+    await expect(ensureAuthenticated()).resolves.toMatchObject({ idToken: "", expiresAt: Infinity });
+
+    expect(getIdToken()).toBeNull();
+    expect(assigned).toHaveLength(0);
+  });
+
+  it("exchanges the authorization code, stores the session and strips the code from the URL", async () => {
+    stubLocation("?code=abc");
+    sessionStorage.setItem(VERIFIER_KEY, "verifier-1");
+    const fetchMock = vi.fn().mockResolvedValue(tokenResponse(true));
+    vi.stubGlobal("fetch", fetchMock);
+    const replaceState = vi.spyOn(window.history, "replaceState").mockImplementation(() => {});
+
+    const session = await ensureAuthenticated();
+
+    expect(session).toEqual({
+      idToken: "id-2",
+      accessToken: "at-2",
+      refreshToken: "rt-2",
+      expiresAt: NOW + 3600 * 1000,
+    });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(`https://${DOMAIN}/oauth2/token`);
+    expect(init.method).toBe("POST");
+    const body = new URLSearchParams(init.body as string);
+    expect(Object.fromEntries(body)).toEqual({
+      grant_type: "authorization_code",
+      client_id: CLIENT_ID,
+      code: "abc",
+      redirect_uri: window.location.origin,
+      code_verifier: "verifier-1",
+    });
+    expect(sessionStorage.getItem(VERIFIER_KEY)).toBeNull();
+    expect(getIdToken()).toBe("id-2");
+    expect(replaceState).toHaveBeenCalledWith({}, "", "/games");
+    expect(assigned).toHaveLength(0);
+  });
+
+  it("rejects without storing a session when the token endpoint refuses the code", async () => {
+    stubLocation("?code=abc");
+    sessionStorage.setItem(VERIFIER_KEY, "verifier-1");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(tokenResponse(false, 400)));
+
+    await expect(ensureAuthenticated()).rejects.toThrow("Token exchange failed: 400");
+
+    expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
+    expect(getIdToken()).toBeNull();
+  });
+
+  it("refuses to exchange a code when the PKCE verifier is missing", async () => {
+    stubLocation("?code=abc");
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(ensureAuthenticated()).rejects.toThrow("Missing PKCE verifier");
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("signOut discards the session and redirects to the Cognito logout endpoint", () => {
+    saveSession(NOW + 60_000);
+
+    signOut();
+
+    expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
+    expect(assigned).toHaveLength(1);
+    const url = new URL(assigned[0]);
+    expect(url.origin).toBe(`https://${DOMAIN}`);
+    expect(url.pathname).toBe("/logout");
+    expect(url.searchParams.get("client_id")).toBe(CLIENT_ID);
+    expect(url.searchParams.get("logout_uri")).toBe(window.location.origin);
+  });
+
+  it("signOut does nothing when auth is disabled", () => {
+    vi.stubEnv("VITE_COGNITO_DOMAIN", "");
+    saveSession(NOW + 60_000);
+
+    signOut();
+
+    expect(sessionStorage.getItem(SESSION_KEY)).not.toBeNull();
+    expect(assigned).toHaveLength(0);
   });
 });

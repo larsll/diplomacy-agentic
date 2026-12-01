@@ -1,5 +1,5 @@
 import createWrapper from "@cloudscape-design/components/test-utils/dom";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -103,11 +103,68 @@ describe("GamesList", () => {
 
     expect(deleteButton.disabled).toBe(false);
 
-    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     await userEvent.click(deleteButton);
-    vi.restoreAllMocks();
 
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("g-9"));
     expect(deleteGame).toHaveBeenCalledWith("g-9");
+    await waitFor(() => expect(screen.queryByText("g-9")).not.toBeInTheDocument());
+    expect(createWrapper(container).findTable()!.findRows()).toHaveLength(0);
+    vi.restoreAllMocks();
+  });
+
+  it("keeps the row and shows the error when a deletion fails", async () => {
+    vi.mocked(listGames).mockResolvedValue({
+      games: [game({ gameId: "g-11" }), game({ gameId: "g-12" })],
+      nextCursor: undefined,
+    });
+    vi.mocked(deleteGame).mockRejectedValue(new Error("Forbidden"));
+
+    const { container } = render(<GamesList />);
+    await screen.findByText("g-11");
+    const table = createWrapper(container).findTable()!;
+    const rowOf = (id: string) =>
+      table.findRows().findIndex((row) => row.getElement().textContent?.includes(id)) + 1;
+    await userEvent.click(table.findRowSelectionArea(rowOf("g-11"))!.getElement() as HTMLElement);
+
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await userEvent.click(container.querySelector("button")!);
+
+    expect(await screen.findByText("Forbidden")).toBeInTheDocument();
+    expect(screen.getByText("g-11")).toBeInTheDocument();
+    expect(screen.getByText("g-12")).toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
+
+  it("follows every page cursor and accumulates the rows", async () => {
+    vi.mocked(listGames)
+      .mockResolvedValueOnce({ games: [game({ gameId: "p1-a" })], nextCursor: "c1" })
+      .mockResolvedValueOnce({ games: [game({ gameId: "p2-a" })], nextCursor: "c2" })
+      .mockResolvedValueOnce({ games: [game({ gameId: "p3-a" })], nextCursor: undefined });
+
+    render(<GamesList />);
+
+    expect(await screen.findByText("p3-a")).toBeInTheDocument();
+    expect(screen.getByText("p1-a")).toBeInTheDocument();
+    expect(screen.getByText("p2-a")).toBeInTheDocument();
+    expect(vi.mocked(listGames).mock.calls).toEqual([
+      [undefined, undefined],
+      [undefined, "c1"],
+      [undefined, "c2"],
+    ]);
+  });
+
+  it("shows the first page and the error when a later page fails", async () => {
+    vi.mocked(listGames)
+      .mockResolvedValueOnce({ games: [game({ gameId: "p1-a" })], nextCursor: "c1" })
+      .mockRejectedValueOnce(new Error("Throttled"));
+
+    const { container } = render(<GamesList />);
+
+    expect(await screen.findByText("Throttled")).toBeInTheDocument();
+    const rows = createWrapper(container).findTable()!.findRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].getElement().textContent).toContain("p1-a");
   });
 
   it("does not delete when the confirmation is dismissed", async () => {
