@@ -335,7 +335,7 @@ def test_a_failed_builds_turn_degrades_and_the_owed_build_is_forfeited(deploy: D
     run = _dislodgement_game(deploy, build=[_BUILD_VIENNA], fail="BUILDS")
 
     # The Lambda labels the fallback by what is owed (SKIP for builds, DISBAND for disbands) but
-    # the Step Functions catch always writes "SKIP", so the label is not asserted here.
+    # the Step Functions catch always writes "SKIP", so the label is not asserted here (#212).
     assert [
         (frame["phase"], frame["payload"]["stage"]) for frame in run.frames_of("DEGRADED_EVENT")
     ] == [(_WINTER, "BUILDS")]
