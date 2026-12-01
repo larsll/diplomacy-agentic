@@ -146,8 +146,14 @@ $(EMULATOR_BIN):
 	scripts/install_aws_emulator.sh $(EMULATOR_VERSION) $(EMULATOR_DIR)
 
 # No $(CDK_CONTEXT): the emulator app must not pick up build.config's domain or external providers.
+# AWS credentials are hidden from the CDK CLI: with them it resolves a real account, which then
+# appears as a literal in IAM trust policies and cannot be assumed in the emulator's account.
 emulator.synth:						## Synth the app (namespace `emulator`, no Docker bundling) into .emulator/cdk.out
-	cd cdk && npx cdk synth -c namespace=emulator -c bundlePythonDependencies=false \
+	cd cdk && env -u AWS_PROFILE -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN \
+	    -u AWS_WEB_IDENTITY_TOKEN_FILE -u AWS_CONTAINER_CREDENTIALS_RELATIVE_URI \
+	    -u AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_SHARED_CREDENTIALS_FILE=/dev/null \
+	    AWS_CONFIG_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true \
+	    npx cdk synth -c namespace=emulator -c bundlePythonDependencies=false \
 	    -o ../$(EMULATOR_DIR)/cdk.out --quiet
 	-@python3 -m scripts.prune_cdk_out $(EMULATOR_DIR)/cdk.out
 
