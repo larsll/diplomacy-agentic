@@ -32,8 +32,12 @@ def _agentcore_client(read_timeout_s: int) -> Any:
     # streaming response mid-generation. That abrupt disconnect is what causes the harness-side
     # "Failed to detach context" OpenTelemetry errors (GeneratorExit thrown into its still-
     # running event loop) - an explicit read_timeout matching the caller's own budget avoids it.
+    # One attempt only: an SDK re-send of a timed-out or 5xx call would start another model turn.
     return boto3.client(
-        "bedrock-agentcore", config=Config(read_timeout=read_timeout_s, connect_timeout=10)
+        "bedrock-agentcore",
+        config=Config(
+            read_timeout=read_timeout_s, connect_timeout=10, retries={"total_max_attempts": 1}
+        ),
     )
 
 

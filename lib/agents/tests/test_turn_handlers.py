@@ -16,7 +16,7 @@ from unittest.mock import Mock
 
 import boto3
 import pytest
-from botocore.exceptions import ReadTimeoutError
+from botocore.exceptions import ConnectTimeoutError, ReadTimeoutError
 
 from agents.adapter_types import (
     AgentBusyError,
@@ -558,6 +558,29 @@ def test_the_safety_net_lets_throttling_reach_step_functions(
         stage.handler(stage.event(retry_limit=0), None)
 
     rig.frames.assert_not_called()
+
+
+@pytest.mark.parametrize("stage", _STAGE_PARAMS)
+@pytest.mark.parametrize(
+    "error",
+    [
+        BedrockThrottlingError("ThrottlingException"),
+        ProviderConfigurationError("not configured"),
+        ConnectTimeoutError(endpoint_url="https://example.test"),
+        KeyError("unexpected"),
+    ],
+    ids=["throttled", "provider-stop", "connection", "unexpected"],
+)
+def test_a_failed_confirmation_call_never_discards_a_validated_sheet(
+    stage: _Stage, error: Exception, rig: _Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.harness = _Harness([_submit(stage.legal)])
+    monkeypatch.setattr("agents.harness_bridge.messages._invoke_once", Mock(side_effect=error))
+
+    result = stage.handler(stage.event(retry_limit=1), None)
+
+    assert result == {"power": stage.power, "orders": stage.legal}
+    assert [frame["type"] for frame in rig.written()] == ["ORDER_SUBMITTED"]
 
 
 # --- negotiation failure paths -----------------------------------------------------------------

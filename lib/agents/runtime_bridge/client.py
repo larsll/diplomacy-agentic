@@ -47,9 +47,13 @@ class RuntimeInvocation:
 
 @cache
 def _agentcore_runtime_client(read_timeout_s: int) -> Any:
+    # InvokeAgentRuntime is not idempotent: every SDK re-send starts another model turn on the
+    # same session. One attempt only; retry policy belongs to the handlers and Step Functions.
     return boto3.client(
         "bedrock-agentcore",
-        config=Config(read_timeout=read_timeout_s, connect_timeout=10),
+        config=Config(
+            read_timeout=read_timeout_s, connect_timeout=10, retries={"total_max_attempts": 1}
+        ),
     )
 
 

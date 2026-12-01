@@ -206,6 +206,77 @@ def test_unexpected_dynamodb_errors_are_not_swallowed(monkeypatch: pytest.Monkey
         account_turn_cost("game-1", "turn-1", Decimal("0.123"))
 
 
+def _cancelled(*reasons: str) -> ClientError:
+    return ClientError(
+        {
+            "Error": {"Code": "TransactionCanceledException", "Message": "cancelled"},
+            "CancellationReasons": [{"Code": reason} for reason in reasons],
+        },
+        "TransactWriteItems",
+    )
+
+
+@pytest.fixture
+def dynamodb(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    client = Mock()
+    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+    monkeypatch.setattr("agents.runtime_bridge.usage.boto3.client", Mock(return_value=client))
+    monkeypatch.setattr("agents.runtime_bridge.usage.time.sleep", Mock())
+    return client
+
+
+def test_only_a_failed_idempotency_check_means_already_accounted(dynamodb: Mock) -> None:
+    dynamodb.transact_write_items.side_effect = _cancelled("ConditionalCheckFailed", "None")
+
+    assert account_turn_cost("game-1", "turn-1", Decimal("0.123")) is False
+    assert dynamodb.transact_write_items.call_count == 1
+
+
+def test_a_transaction_conflict_is_retried_until_the_cost_is_recorded(dynamodb: Mock) -> None:
+    dynamodb.transact_write_items.side_effect = [
+        _cancelled("None", "TransactionConflict"),
+        _cancelled("TransactionConflict", "None"),
+        {},
+    ]
+
+    assert account_turn_cost("game-1", "turn-1", Decimal("0.123")) is True
+    assert dynamodb.transact_write_items.call_count == 3
+
+
+def test_a_persistent_transaction_conflict_is_raised_not_dropped(dynamodb: Mock) -> None:
+    dynamodb.transact_write_items.side_effect = _cancelled("None", "TransactionConflict")
+
+    with pytest.raises(ClientError):
+        account_turn_cost("game-1", "turn-1", Decimal("0.123"))
+    assert dynamodb.transact_write_items.call_count == 5
+
+
+@pytest.mark.parametrize("reasons", [("None", "ValidationError"), ()])
+def test_other_cancellations_are_raised_immediately(
+    dynamodb: Mock, reasons: tuple[str, ...]
+) -> None:
+    dynamodb.transact_write_items.side_effect = _cancelled(*reasons)
+
+    with pytest.raises(ClientError):
+        account_turn_cost("game-1", "turn-1", Decimal("0.123"))
+    assert dynamodb.transact_write_items.call_count == 1
+
+
+def test_a_failed_accounting_is_logged_and_does_not_stop_the_other_calls(
+    dynamodb: Mock, caplog: pytest.LogCaptureFixture
+) -> None:
+    dynamodb.transact_write_items.side_effect = [
+        _cancelled("None", "ValidationError"),
+        {},
+    ]
+
+    account_invocation_costs("game-1", [_invocation(), _invocation(invocation_id="call-2")])
+
+    assert dynamodb.transact_write_items.call_count == 2
+    assert "cost not recorded" in caplog.text
+    assert "invocation=call-1" in caplog.text
+
+
 def _write_catalog(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, entries: list[dict[str, object]]
 ) -> None:
