@@ -15,8 +15,10 @@ from decimal import Decimal
 from typing import Any
 
 import boto3
+import pytest
 from moto import mock_aws
 
+from api import authz
 from api.abort_game import lambda_handler as abort_game
 from api.create_game import lambda_handler as create_game
 from api.delete_game import lambda_handler as delete_game
@@ -168,3 +170,61 @@ def test_create_abort_delete_are_restricted_to_creators(monkeypatch: Any) -> Non
     # a creator's delete succeeds (their own stopped game).
     assert abort_game(_event("creator", {"gameId": "abc"}), None)["statusCode"] == 409
     assert delete_game(_event("creator", {"gameId": "abc"}), None)["statusCode"] == 200
+
+
+def _claims_event(claims: object) -> dict[str, Any]:
+    return {"requestContext": {"authorizer": {"claims": claims}}}
+
+
+@pytest.mark.parametrize(
+    ("event", "role"),
+    [
+        (_claims_event({"cognito:groups": ["GameCreators"]}), authz.CREATOR),
+        (_claims_event({"cognito:groups": ["GameViewers"]}), authz.VIEWER),
+        (_claims_event({"cognito:groups": ["GameViewers", "GameCreators"]}), authz.CREATOR),
+        # API Gateway can flatten a multi-group claim into one string.
+        (_claims_event({"cognito:groups": "GameCreators"}), authz.CREATOR),
+        (_claims_event({"cognito:groups": "GameViewers,GameCreators"}), authz.CREATOR),
+        (_claims_event({"cognito:groups": "GameViewers, GameCreators"}), authz.CREATOR),
+        (_claims_event({"cognito:groups": "GameViewers, other"}), authz.VIEWER),
+        (_claims_event({"cognito:groups": ["gamecreators"]}), authz.NONE),
+        (_claims_event({"cognito:groups": "NotGameCreators"}), authz.NONE),
+        (_claims_event({"cognito:groups": []}), authz.NONE),
+        (_claims_event({"cognito:groups": ""}), authz.NONE),
+        (_claims_event({"cognito:groups": None}), authz.NONE),
+        (_claims_event({}), authz.NONE),
+        (_claims_event("not-a-mapping"), authz.NONE),
+        ({"requestContext": {"authorizer": None}}, authz.NONE),
+        ({"requestContext": {}}, authz.NONE),
+        ({}, authz.NONE),
+    ],
+)
+def test_role_is_derived_from_the_cognito_group_claim(event: dict[str, Any], role: str) -> None:
+    assert authz.user_role(event) == role
+
+
+@pytest.mark.parametrize(
+    ("role", "allowed", "permitted"),
+    [
+        (authz.CREATOR, {authz.CREATOR}, True),
+        (authz.VIEWER, {authz.CREATOR}, False),
+        (authz.NONE, {authz.CREATOR}, False),
+        (authz.CREATOR, {authz.CREATOR, authz.VIEWER}, True),
+        (authz.VIEWER, {authz.CREATOR, authz.VIEWER}, True),
+        (authz.NONE, {authz.CREATOR, authz.VIEWER}, False),
+    ],
+)
+def test_require_role_permits_only_the_allowed_roles(
+    role: str, allowed: set[str], permitted: bool
+) -> None:
+    groups = {
+        authz.CREATOR: ["GameCreators"],
+        authz.VIEWER: ["GameViewers"],
+        authz.NONE: [],
+    }[role]
+
+    denied = authz.require_role(_claims_event({"cognito:groups": groups}), allowed)
+
+    assert (denied is None) is permitted
+    if denied is not None:
+        assert denied["statusCode"] == 403

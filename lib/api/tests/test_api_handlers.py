@@ -4,9 +4,10 @@ from typing import Any
 from unittest.mock import Mock, patch
 
 import boto3
+import pytest
 from moto import mock_aws
 
-from api.create_game import lambda_handler
+from api.create_game import _budget_warning, lambda_handler
 from config.game_config import merge_game_config
 
 
@@ -71,31 +72,100 @@ def test_create_game_persists_resolved_config_then_starts_execution(monkeypatch:
     assert stored_game["resolvedConfig"]["promptVersion"] == "ssm-v1"
     assert stored_game["resolvedConfig"]["budget"]["maxSpendUsd"] == Decimal("5.0")
     execution_client.start_execution.assert_called_once()
+    start = execution_client.start_execution.call_args.kwargs
+    assert start["stateMachineArn"] == "arn:aws:states:eu-central-1:111111111111:stateMachine:stub"
+    # The execution name is the game ID: the read handlers rebuild the execution ARN from it.
+    assert start["name"] == response_body["gameId"]
+    assert json.loads(start["input"]) == {
+        "gameId": response_body["gameId"],
+        "config": json.loads(json.dumps(stored_game["resolvedConfig"], default=float)),
+    }
+    assert stored_game["status"] == "RUNNING"
+    assert stored_game["recordType"] == "GAME"
+    assert response_body["status"] == "RUNNING"
     assert response_body["costEstimateUsd"]["minimum"] > 0
     assert response_body["costEstimateUsd"]["maximum"] > response_body["costEstimateUsd"]["minimum"]
-    # Default deployment models are cheap enough that the default $5 budget is expected
-    # to trigger the "budget much higher than estimate" warning; that's not a bug.
-    assert response_body.get("warning") in (
-        None,
-        "The configured budget is much higher than the estimated game cost.",
-    )
+    # The default $5 budget lies within the estimated range, so no warning is expected.
+    assert "warning" not in response_body
+
+
+def _creator_event(body: object) -> dict[str, Any]:
+    return {
+        "body": body if isinstance(body, str) else json.dumps(body),
+        "requestContext": {
+            "authorizer": {"claims": {"sub": "user-123", "cognito:groups": ["GameCreators"]}}
+        },
+    }
 
 
 def test_create_game_rejects_invalid_config_without_starting_execution(monkeypatch: Any) -> None:
     monkeypatch.setenv("GAMES_TABLE_NAME", "unused")
     monkeypatch.setenv("STATE_MACHINE_ARN", "unused")
 
-    with patch("api.create_game._load_default_config", return_value=merge_game_config()):
-        response = lambda_handler(
-            {
-                "body": json.dumps({"budget": {"maxSpendUsd": 0}}),
-                "requestContext": {
-                    "authorizer": {
-                        "claims": {"sub": "user-123", "cognito:groups": ["GameCreators"]}
-                    }
-                },
-            },
-            None,
-        )
+    with (
+        patch("api.create_game._load_default_config", return_value=merge_game_config()),
+        patch("api.create_game.boto3") as boto,
+    ):
+        response = lambda_handler(_creator_event({"budget": {"maxSpendUsd": 0}}), None)
 
     assert response["statusCode"] == 400
+    assert "minimum of 0" in json.loads(response["body"])["message"]
+    boto.resource.assert_not_called()
+    boto.client.assert_not_called()
+
+
+def test_create_game_rejects_malformed_json_without_starting_execution(monkeypatch: Any) -> None:
+    monkeypatch.setenv("GAMES_TABLE_NAME", "unused")
+    monkeypatch.setenv("STATE_MACHINE_ARN", "unused")
+
+    with (
+        patch("api.create_game._load_default_config", return_value=merge_game_config()),
+        patch("api.create_game.boto3") as boto,
+    ):
+        response = lambda_handler(_creator_event("{not json"), None)
+
+    assert response["statusCode"] == 400
+    boto.resource.assert_not_called()
+    boto.client.assert_not_called()
+
+
+def _create_with_budget(deployed_tables: Any, budget: float) -> dict[str, Any]:
+    stepfunctions = Mock()
+    with (
+        patch("api.create_game._load_default_config", return_value=merge_game_config()),
+        patch("api.create_game.boto3.client", return_value=stepfunctions),
+    ):
+        response = lambda_handler(_creator_event({"budget": {"maxSpendUsd": budget}}), None)
+    assert response["statusCode"] == 201
+    stepfunctions.start_execution.assert_called_once()
+    body: dict[str, Any] = json.loads(response["body"])
+    return body
+
+
+def test_a_budget_far_below_the_estimate_warns(deployed_tables: Any) -> None:
+    body = _create_with_budget(deployed_tables, 0.01)
+
+    assert body["warning"] == "The configured budget is below the estimated game cost."
+
+
+def test_a_budget_far_above_the_estimate_warns(deployed_tables: Any) -> None:
+    body = _create_with_budget(deployed_tables, 1000)
+
+    assert body["warning"] == "The configured budget is much higher than the estimated game cost."
+
+
+_ESTIMATE = {"minimum": 2.0, "maximum": 4.0}
+
+
+@pytest.mark.parametrize(
+    ("budget", "expected"),
+    [
+        (1.99, "The configured budget is below the estimated game cost."),
+        (2.0, None),
+        (4.0, None),
+        (20.0, None),
+        (20.01, "The configured budget is much higher than the estimated game cost."),
+    ],
+)
+def test_budget_warning_boundaries(budget: float, expected: str | None) -> None:
+    assert _budget_warning(budget, _ESTIMATE) == expected
