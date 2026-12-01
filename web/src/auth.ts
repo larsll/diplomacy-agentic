@@ -37,11 +37,19 @@ function config(): CognitoConfig {
   return { domain, clientId, redirectUri: window.location.origin };
 }
 
-function loadSession(): AuthSession | null {
+function loadStoredSession(): AuthSession | null {
   const raw = sessionStorage.getItem(SESSION_KEY);
   if (!raw) return null;
-  const session = JSON.parse(raw) as AuthSession;
-  return session.expiresAt > Date.now() ? session : null;
+  try {
+    return JSON.parse(raw) as AuthSession;
+  } catch {
+    return null;
+  }
+}
+
+function loadSession(): AuthSession | null {
+  const session = loadStoredSession();
+  return session && session.expiresAt > Date.now() ? session : null;
 }
 
 function saveSession(session: AuthSession): void {
@@ -104,6 +112,45 @@ async function exchangeCodeForTokens(code: string): Promise<AuthSession> {
   };
 }
 
+// Cognito's refresh grant returns fresh id/access tokens but not a new refresh token.
+async function refreshTokens(refreshToken: string): Promise<AuthSession | null> {
+  const { domain, clientId } = config();
+  const response = await fetch(`https://${domain}/oauth2/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: clientId,
+      refresh_token: refreshToken,
+    }).toString(),
+  }).catch(() => null);
+  if (!response?.ok) return null;
+  const tokens = await response.json();
+  return {
+    idToken: tokens.id_token,
+    accessToken: tokens.access_token,
+    refreshToken,
+    expiresAt: Date.now() + tokens.expires_in * 1000,
+  };
+}
+
+/**
+ * Renews an expired session with the stored refresh token, falling back to the Hosted UI sign-in
+ * when there is none or it no longer works. Resolves true when a fresh session is stored; when it
+ * redirects, the promise never resolves.
+ */
+export async function renewSession(): Promise<boolean> {
+  if (isAuthDisabled()) return true;
+  const refreshToken = loadStoredSession()?.refreshToken;
+  const renewed = refreshToken ? await refreshTokens(refreshToken) : null;
+  if (renewed) {
+    saveSession(renewed);
+    return true;
+  }
+  await redirectToLogin();
+  return new Promise(() => {});
+}
+
 /** Ensures a valid session exists, redirecting to Hosted UI or completing the code exchange. */
 export async function ensureAuthenticated(): Promise<AuthSession> {
   if (isAuthDisabled()) return { idToken: "", accessToken: "", expiresAt: Infinity };
@@ -111,12 +158,27 @@ export async function ensureAuthenticated(): Promise<AuthSession> {
   const existing = loadSession();
   if (existing) return existing;
 
+  const refreshToken = loadStoredSession()?.refreshToken;
+  if (refreshToken) {
+    const renewed = await refreshTokens(refreshToken);
+    if (renewed) {
+      saveSession(renewed);
+      return renewed;
+    }
+    sessionStorage.removeItem(SESSION_KEY);
+  }
+
   const code = new URLSearchParams(window.location.search).get("code");
   if (code) {
-    const session = await exchangeCodeForTokens(code);
-    saveSession(session);
-    window.history.replaceState({}, "", window.location.pathname);
-    return session;
+    // The code is single-use: drop it from the URL even when the exchange fails (a stale or
+    // replayed code), so a reload starts a fresh sign-in instead of failing the same way.
+    try {
+      const session = await exchangeCodeForTokens(code);
+      saveSession(session);
+      return session;
+    } finally {
+      window.history.replaceState({}, "", window.location.pathname);
+    }
   }
 
   await redirectToHostedUi();

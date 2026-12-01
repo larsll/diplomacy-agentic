@@ -14,6 +14,7 @@ import {
   type GameDetail,
 } from "../api";
 import { getUserRole } from "../auth";
+import * as frameLoader from "../frameLoader";
 import type { BoardPayload } from "../components/replayMapSvg";
 import type ScoreStatisticsPanel from "../components/scoreStatisticsPanel";
 import { summarizeOrderStatistics } from "../replayStatistics";
@@ -27,6 +28,11 @@ vi.mock("../api", async (importOriginal) => ({
   getConfig: vi.fn(),
   getFrames: vi.fn(),
   getGame: vi.fn(),
+}));
+
+vi.mock("../frameLoader", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../frameLoader")>(),
+  loadFrames: vi.fn(),
 }));
 
 vi.mock("../auth", async (importOriginal) => ({
@@ -63,6 +69,7 @@ describe("summarizeOrderStatistics", () => {
         ]),
         frame("DEGRADED_EVENT", "1901-SPRING-MOVEMENT", {
           power: "FRANCE",
+          stage: "ORDERS",
           rejected: [
             { order: { type: "MOVE", location: "Paris" } },
             { order: { type: "BUILD", location: "Paris" } },
@@ -70,8 +77,13 @@ describe("summarizeOrderStatistics", () => {
         }),
         frame("DEGRADED_EVENT", "1901-WINTER-ADJUSTMENT", {
           power: "FRANCE",
+          stage: "BUILDS",
           rejected: [{ order: { type: "BUILD", location: "Paris" } }],
         }),
+        // Diary, negotiation and narration failures are not order failures.
+        frame("DEGRADED_EVENT", "1901-SPRING-MOVEMENT", { power: "FRANCE", stage: "DIARY" }),
+        frame("DEGRADED_EVENT", "1901-SPRING-MOVEMENT", { power: "FRANCE", stage: "NEGOTIATION" }),
+        frame("DEGRADED_EVENT", "1901-SPRING-MOVEMENT", { power: "FRANCE" }),
       ],
       ["FRANCE"],
     );
@@ -90,7 +102,7 @@ describe("summarizeOrderStatistics", () => {
         bounced: 1,
         supportCut: 1,
         invalid: 1,
-        degraded: 1,
+        degraded: 2,
       }),
     ]);
   });
@@ -122,8 +134,10 @@ describe("summarizeOrderStatistics", () => {
         ]),
         // A non-array resolution payload is ignored.
         frame("RESOLUTION", "1901-FALL-MOVEMENT", { power: "FRANCE", result: "succeeded" }),
-        frame("DEGRADED_EVENT", "1901-FALL-RETREATS", { power: "FRANCE" }),
-        frame("DEGRADED_EVENT", "1901-FALL-MOVEMENT", { power: undefined }),
+        frame("DEGRADED_EVENT", "1901-FALL-RETREATS", { power: "FRANCE", stage: "RETREATS" }),
+        frame("DEGRADED_EVENT", "1901-FALL-MOVEMENT", { power: undefined, stage: "ORDERS" }),
+        // A non-power actor never gets a row, even on an order stage.
+        frame("DEGRADED_EVENT", "1901-FALL-MOVEMENT", { power: "NARRATOR", stage: "ORDERS" }),
       ],
       ["ITALY", "FRANCE"],
     );
@@ -147,7 +161,7 @@ describe("summarizeOrderStatistics", () => {
       convoyDisrupted: 1,
       other: 2,
       invalid: 0,
-      // Only adjustment-phase degrades are excluded; a retreat-phase degrade counts.
+      // Only order-stage degrades (ORDERS, RETREATS, BUILDS) count.
       degraded: 1,
     });
     expect(statistics[1]).toMatchObject({ power: "GERMANY", moved: 1, offensive: 1 });
@@ -190,6 +204,8 @@ function seq(sequence: number, phase: string, type: string, payload: unknown = {
   return { ...frame(type, phase, payload), sequence: String(sequence).padStart(8, "0") };
 }
 
+const realLoadFrames = (await vi.importActual<typeof import("../frameLoader")>("../frameLoader")).loadFrames;
+
 describe("Replay page", () => {
   let panelContent: SplitPanelContent | null;
   let container: HTMLElement;
@@ -213,6 +229,8 @@ describe("Replay page", () => {
     vi.mocked(getGame).mockResolvedValue(GAME);
     vi.mocked(getConfig).mockResolvedValue({ defaultConfig: GAME.resolvedConfig, modelCatalog: [] });
     vi.mocked(getUserRole).mockReturnValue("creator");
+    // Everything but the truncation test uses the real pager, driven through the mocked API.
+    vi.mocked(frameLoader.loadFrames).mockImplementation(realLoadFrames);
     panelContent = null;
     user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   });
@@ -382,15 +400,120 @@ describe("Replay page", () => {
       expect(getFrames).toHaveBeenCalledTimes(calls);
     });
 
-    it("aborts the game for a creator and shows it as aborted", async () => {
+    it("aborts the game, then shows the server's final status and frames", async () => {
       vi.mocked(abortGame).mockResolvedValue({ gameId: "game-1", status: "ABORTED" });
       await renderPage();
+      // The abort frame carries the placeholder phase "N/A", not a game phase.
+      const aborted = seq(2, "N/A", "ABORTED");
+      vi.mocked(getGame).mockResolvedValue({ ...GAME, status: "ABORTED" });
+      vi.mocked(getFrames).mockResolvedValue({ frames: [aborted] });
 
       await user.click(button("Abort game")!);
 
       expect(abortGame).toHaveBeenCalledWith("game-1");
+      expect(getFrames).toHaveBeenLastCalledWith("game-1", frameCursorAfter("game-1", FIRST.sequence));
       expect(heading()).toContain("ABORTED");
       expect(button("Abort game")).toBeUndefined();
+      // The abort frame joins the last real turn, so the board is still shown.
+      expect(heading()).toContain(SPRING);
+      expect(heading()).not.toContain("N/A");
+      expect(mapText()).toBe(SPRING);
+      expect(scoreProps().selectedPhase).toBe(SPRING);
+    });
+
+    it("shows the error and keeps the game running when the abort fails", async () => {
+      vi.mocked(abortGame).mockRejectedValue(new Error("Forbidden"));
+      await renderPage();
+      vi.mocked(getFrames).mockResolvedValue({ frames: [] });
+
+      await user.click(button("Abort game")!);
+
+      expect(container.textContent).toContain("Forbidden");
+      expect(heading()).toContain("RUNNING");
+      expect(button("Abort game")).toBeDefined();
+    });
+
+    it("picks up the real status when the abort loses a race with the game ending", async () => {
+      vi.mocked(abortGame).mockRejectedValue(new Error("Game is not running"));
+      await renderPage();
+      vi.mocked(getGame).mockResolvedValue({ ...GAME, status: "COMPLETED" });
+      vi.mocked(getFrames).mockResolvedValue({ frames: [seq(2, FALL, "BOARD_STATE", board(FALL))] });
+
+      await user.click(button("Abort game")!);
+
+      expect(container.textContent).toContain("Game is not running");
+      expect(heading()).toContain("COMPLETED");
+      expect(mapText()).toBe(FALL);
+    });
+
+    it("drains every page written since the last poll before it reports the game finished", async () => {
+      await renderPage();
+      const second = seq(2, FALL, "BOARD_STATE", board(FALL));
+      const third = seq(3, FALL, "GAME_END");
+      vi.mocked(getGame).mockResolvedValue({ ...GAME, status: "COMPLETED" });
+      vi.mocked(getFrames)
+        .mockResolvedValueOnce({ frames: [second], nextCursor: "more" })
+        .mockResolvedValueOnce({ frames: [third] });
+
+      await advance(4000);
+
+      expect(vi.mocked(getFrames).mock.calls.slice(-2)).toEqual([
+        ["game-1", frameCursorAfter("game-1", FIRST.sequence)],
+        ["game-1", "more"],
+      ]);
+      expect(heading()).toContain("COMPLETED");
+      expect(scoreProps().cumulativeFrames).toEqual([FIRST, second, third]);
+    });
+
+    it("reads the status before the frames so a finished status never lacks its frames", async () => {
+      await renderPage();
+      const order: string[] = [];
+      vi.mocked(getGame).mockImplementation(async () => {
+        order.push("game");
+        return { ...GAME, status: "RUNNING" };
+      });
+      vi.mocked(getFrames).mockImplementation(async () => {
+        order.push("frames");
+        return { frames: [] };
+      });
+
+      await advance(4000);
+
+      expect(order).toEqual(["game", "frames"]);
+    });
+  });
+
+  describe("long games", () => {
+    it("loads far beyond five pages", async () => {
+      vi.mocked(getGame).mockResolvedValue(GAME);
+      let page = 0;
+      vi.mocked(getFrames).mockImplementation(async () => {
+        page += 1;
+        return {
+          frames: [seq(page, page === 12 ? FALL : SPRING, "BOARD_STATE", board(page === 12 ? FALL : SPRING))],
+          nextCursor: page < 12 ? `c${page}` : undefined,
+        };
+      });
+
+      await renderPage();
+
+      expect(getFrames).toHaveBeenCalledTimes(12);
+      expect(mapText()).toBe(FALL);
+      expect(container.textContent).not.toContain("Frame limit reached");
+    });
+
+    it("says so when the frame limit cuts the game short", async () => {
+      vi.mocked(getGame).mockResolvedValue(GAME);
+      vi.mocked(frameLoader.loadFrames).mockImplementation(async (_gameId, options) => {
+        const frames = [seq(1, SPRING, "BOARD_STATE", board(SPRING))];
+        options?.onPage?.(frames);
+        return { frames, truncated: true };
+      });
+
+      await renderPage();
+
+      expect(container.textContent).toContain("Frame limit reached");
+      expect(mapText()).toBe(SPRING);
     });
   });
 });

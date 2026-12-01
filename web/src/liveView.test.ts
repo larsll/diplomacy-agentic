@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Frame } from "./api";
 import {
   aggregateTokenUsage,
+  attachPhaselessFrames,
   buildSeasonSteps,
   calculateTokenUsageCost,
   formatCostUsd,
@@ -510,5 +511,32 @@ describe("groupByPhase", () => {
       frame({ sequence: "1", phase: "weird-phase", type: "MESSAGE" }),
     ];
     expect(groupByPhase(frames)[0].label).toBe("weird-phase");
+  });
+});
+
+describe("attachPhaselessFrames", () => {
+  const f = (sequence: string, phase: string, type = "BOARD_STATE") => frame({ sequence, phase, type });
+
+  it("joins a frame without a game phase to the last real phase before it", () => {
+    const frames = [f("1", "1901-SPRING-MOVEMENT"), f("2", "1901-FALL-MOVEMENT"), f("3", "N/A", "ABORTED")];
+
+    const result = attachPhaselessFrames(frames);
+
+    expect(result.map((item) => item.phase)).toEqual([
+      "1901-SPRING-MOVEMENT",
+      "1901-FALL-MOVEMENT",
+      "1901-FALL-MOVEMENT",
+    ]);
+    expect(result[2]).toMatchObject({ sequence: "3", type: "ABORTED" });
+    // The input frames are never mutated.
+    expect(frames[2].phase).toBe("N/A");
+  });
+
+  it("leaves leading phaseless frames alone and returns the same array when nothing changes", () => {
+    const leading = [f("1", "N/A", "ABORTED")];
+    expect(attachPhaselessFrames(leading)).toEqual(leading);
+
+    const normal = [f("1", "1901-SPRING-MOVEMENT")];
+    expect(attachPhaselessFrames(normal)).toBe(normal);
   });
 });

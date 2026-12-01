@@ -8,6 +8,8 @@ const auth = vi.hoisted(() => ({
   staticData: false,
   role: "creator" as "creator" | "viewer" | "none" | null,
   ensureAuthenticated: vi.fn(),
+  renewSession: vi.fn(),
+  redirectToLogin: vi.fn(),
   signOut: vi.fn(),
   replayThrows: false,
 }));
@@ -18,6 +20,8 @@ vi.mock("./auth", () => ({
   },
   getUserRole: () => auth.role,
   ensureAuthenticated: auth.ensureAuthenticated,
+  renewSession: auth.renewSession,
+  redirectToLogin: auth.redirectToLogin,
   signOut: auth.signOut,
 }));
 
@@ -47,6 +51,8 @@ describe("App", () => {
     auth.role = "creator";
     auth.replayThrows = false;
     auth.signOut.mockReset();
+    auth.renewSession.mockReset().mockReturnValue(new Promise(() => undefined));
+    auth.redirectToLogin.mockReset();
     auth.ensureAuthenticated.mockReset().mockResolvedValue({});
     openAt("/");
   });
@@ -70,6 +76,20 @@ describe("App", () => {
     });
   });
 
+  describe("sign-in failure", () => {
+    it("shows the error and lets the user sign in again", async () => {
+      auth.ensureAuthenticated.mockRejectedValue(new Error("Missing PKCE verifier; restart sign-in."));
+      render(<App />);
+
+      expect(await screen.findByText("Missing PKCE verifier; restart sign-in.")).toBeInTheDocument();
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+
+      expect(auth.redirectToLogin).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("role gating on the home route", () => {
     it("gives creators the new-game form", async () => {
       auth.role = "creator";
@@ -87,13 +107,35 @@ describe("App", () => {
       expect(screen.queryByText("page:new-game")).not.toBeInTheDocument();
     });
 
-    it.each(["none", null] as const)("shows access denied for the %s role", async (role) => {
-      auth.role = role;
+    it("shows access denied for a user without a game group", async () => {
+      auth.role = "none";
       await renderApp();
 
       expect(await screen.findByText("Access denied")).toBeInTheDocument();
       expect(screen.queryByText("page:new-game")).not.toBeInTheDocument();
       expect(screen.queryByText("page:games-list")).not.toBeInTheDocument();
+      expect(auth.renewSession).not.toHaveBeenCalled();
+    });
+
+    it("renews an expired session instead of showing access denied", async () => {
+      auth.role = null;
+      auth.renewSession.mockImplementation(async () => {
+        auth.role = "creator";
+        return true;
+      });
+      render(<App />);
+
+      expect(await screen.findByText("page:new-game")).toBeInTheDocument();
+      expect(auth.renewSession).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText("Access denied")).not.toBeInTheDocument();
+    });
+
+    it("never shows access denied while an expired session is being renewed", async () => {
+      auth.role = null;
+      render(<App />);
+
+      await waitFor(() => expect(auth.renewSession).toHaveBeenCalled());
+      expect(screen.queryByText("Access denied")).not.toBeInTheDocument();
     });
   });
 

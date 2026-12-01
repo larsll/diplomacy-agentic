@@ -50,6 +50,9 @@ function isAdjustmentOrder(value: unknown): boolean {
   return order.type === "BUILD" || order.type === "DISBAND" || order.type === "WAIVE";
 }
 
+// DEGRADED_EVENT stages that concern a power's orders (see cdk/lib/orchestration-stack.ts).
+const ORDER_STAGES = new Set(["ORDERS", "RETREATS", "BUILDS"]);
+
 export function summarizeOrderStatistics(
   frames: Frame[],
   powers: string[],
@@ -108,8 +111,9 @@ export function summarizeOrderStatistics(
 
     if (frame.type === "DEGRADED_EVENT") {
       const payload = frame.payload as Record<string, unknown>;
-      if (frame.phase.endsWith("-ADJUSTMENT")) continue;
-      const statistic = statisticFor(payload.power);
+      if (!ORDER_STAGES.has(payload.stage as string)) continue;
+      // Only powers that issued orders get a row; the narrator and other actors never do.
+      const statistic = typeof payload.power === "string" ? byPower[payload.power] : undefined;
       if (!statistic) continue;
       statistic.degraded += 1;
       if (Array.isArray(payload.rejected)) {
