@@ -334,8 +334,8 @@ def test_a_failed_retreat_turn_degrades_to_a_disband_and_the_game_goes_on(
 def test_a_failed_builds_turn_degrades_and_the_owed_build_is_forfeited(deploy: Deploy) -> None:
     run = _dislodgement_game(deploy, build=[_BUILD_VIENNA], fail="BUILDS")
 
-    # The fallback label differs between the catch ("SKIP") and the Lambda ("DISBAND"); the label
-    # is not asserted here because which one is right is undecided (#176).
+    # The Lambda labels the fallback by what is owed (SKIP for builds, DISBAND for disbands) but
+    # the Step Functions catch always writes "SKIP", so the label is not asserted here.
     assert [
         (frame["phase"], frame["payload"]["stage"]) for frame in run.frames_of("DEGRADED_EVENT")
     ] == [(_WINTER, "BUILDS")]

@@ -77,7 +77,9 @@ def validate_adjustment_orders(
     updated_ownership, adjustment_counts = calculate_adjustments(ownership_map, units_by_player)
     player = players[power]
     required_count = adjustment_counts[player.name]
+    submitted_count = 0
     for submitted, order in enumerate(orders, start=1):
+        submitted_count = submitted
         try:
             if order["type"] == "BUILD":
                 if required_count <= 0:
@@ -118,6 +120,13 @@ def validate_adjustment_orders(
                 f"Too many adjustment orders submitted for {power}: permitted "
                 f"{abs(required_count)}, received {submitted}."
             )
+    # Unlike builds, which may be waived, a power over its supply-center count must disband
+    # exactly that many units; a short sheet would be filled in alphabetically by the rules.
+    if required_count < 0 and submitted_count < abs(required_count):
+        raise IllegalOrderError(
+            f"{power} must disband {abs(required_count)} unit(s) this phase but submitted "
+            f"{submitted_count} DISBAND order(s). Submit a DISBAND order for each unit to remove."
+        )
 
 
 def validate_adjustment_orders_partial(
@@ -295,6 +304,9 @@ def adjudicate_adjustments(
         updated_ownership, adjustment_counts, units_by_player, commands
     )
     serialized_units = _serialize_units(resolved_units)
+    defaulted_disbands = _civil_disorder_disbands(
+        units_by_player, resolved_units, commands, adjustment_counts
+    )
     return {
         **dict(state),
         "phase": _phase_after_adjustments(state["phase"]),
@@ -313,20 +325,51 @@ def adjudicate_adjustments(
             state,
             adjustment_counts,
             orders_by_power,
-            _adjustment_order_outcomes(orders_by_power, serialized_units),
+            _adjustment_order_outcomes(orders_by_power, serialized_units, defaulted_disbands),
         ),
     }
+
+
+def _civil_disorder_disbands(
+    units_before: Mapping[str, set[Unit]],
+    units_after: Mapping[str, set[Unit]],
+    commands: Sequence[Any],
+    adjustment_counts: Mapping[str, int],
+) -> dict[str, list[str]]:
+    """Locations pydip removed under its civil-disorder rule, per power.
+
+    A power that owes disbands but submits too few has the shortfall removed in alphabetical
+    order. A unit is only reported when no submitted disband order named it.
+    """
+    ordered = {
+        (command.player.name, command.unit.position)
+        for command in commands
+        if isinstance(command, AdjustmentDisbandCommand)
+    }
+    defaulted: dict[str, list[str]] = {}
+    for player_name, count in adjustment_counts.items():
+        if count >= 0:
+            continue
+        removed = units_before[player_name] - units_after[player_name]
+        locations = sorted(
+            unit.position for unit in removed if (player_name, unit.position) not in ordered
+        )
+        if locations:
+            defaulted[_POWER_FROM_PYDIP[player_name]] = locations
+    return defaulted
 
 
 def _adjustment_order_outcomes(
     orders_by_power: Mapping[str, Iterable[Mapping[str, Any]]],
     new_units: Sequence[Mapping[str, Any]],
+    defaulted_disbands: Mapping[str, Sequence[str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Summarize every submitted build/disband order's outcome, for models and the replay UI.
 
-    Every record is stamped ``attributedTo: "AGENT"`` (builds/disbands are always agent-driven, so
-    there is no SYSTEM_DEFAULT record here) and ``classification: "UNKNOWN"`` — the build
-    phase has no offensive/defensive intent (ADR 0010).
+    Every submitted record is stamped ``attributedTo: "AGENT"`` and ``classification:
+    "UNKNOWN"`` — the build phase has no offensive/defensive intent (ADR 0010). Units removed by
+    the civil-disorder rule because the power submitted too few disbands are appended as distinct
+    ``attributedTo: "SYSTEM_DEFAULT"`` records, never collapsed into the agent's records.
     """
     new_unit_keys = {(u["power"], u["type"], u["location"]) for u in new_units}
     outcomes: list[dict[str, Any]] = []
@@ -350,6 +393,18 @@ def _adjustment_order_outcomes(
                     "power": power,
                     "attributedTo": "AGENT",
                     "result": result,
+                    "classification": "UNKNOWN",
+                }
+            )
+    for power, locations in sorted((defaulted_disbands or {}).items()):
+        for location in locations:
+            outcomes.append(
+                {
+                    "type": "DISBAND",
+                    "location": location,
+                    "power": power,
+                    "attributedTo": "SYSTEM_DEFAULT",
+                    "result": "disbanded",
                     "classification": "UNKNOWN",
                 }
             )

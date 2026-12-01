@@ -1,6 +1,7 @@
 """Builds-phase turn handler, including the build-forfeiture confirmation flow (issue #33)."""
 
 import enum
+import functools
 import logging
 from datetime import UTC, datetime
 from typing import Any
@@ -274,6 +275,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
         }
     ]
     model_invocations: list[RuntimeModelInvocation] = ModelInvocationLog()
+    write_degraded = functools.partial(_write_builds_degraded, required_count=required_count)
 
     for attempt in range(retry_limit + 1):
         try:
@@ -295,7 +297,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             )
             if isinstance(confirmed, dict):
                 return confirmed
-            return _write_builds_degraded(
+            return write_degraded(
                 game_id, power, phase, "TIMEOUT", model_invocations=model_invocations
             )
         except AgentMalformedOutputError as error:
@@ -306,7 +308,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 )
                 if isinstance(confirmed, dict):
                     return confirmed
-                return _write_builds_degraded(
+                return write_degraded(
                     game_id,
                     power,
                     phase,
@@ -325,8 +327,9 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
         )
         if submit_orders_call is None or "orders" not in submit_orders_call["input"]:
             detail = (
-                "You did not call submit_orders this turn. Call submit_orders with exactly one "
-                "BUILD or DISBAND order for every unit you control."
+                "You did not call submit_orders this turn. Call submit_orders with your "
+                "BUILD orders (up to the number you are owed) or exactly the number of DISBAND "
+                "orders you must make."
             )
             if attempt == retry_limit:
                 # Issue #33: a final no-tool sheet forfeits the build quota.
@@ -335,7 +338,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 )
                 if isinstance(confirmed, dict):
                     return confirmed
-                return _write_builds_degraded(
+                return write_degraded(
                     game_id,
                     power,
                     phase,
@@ -385,7 +388,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 if isinstance(confirmed, dict):
                     return confirmed
                 if isinstance(confirmed, _ForfeitFailure):
-                    return _write_builds_degraded(
+                    return write_degraded(
                         game_id,
                         power,
                         phase,
@@ -461,7 +464,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             # detail/warnings, not the stale ones from the pre-confirmation attempt that
             # prompted the re-ask.
             if isinstance(confirmed, _ForfeitFailure):
-                return _write_builds_degraded(
+                return write_degraded(
                     game_id,
                     power,
                     phase,
@@ -471,7 +474,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                     rejected=confirmed.rejected,
                     model_invocations=model_invocations,
                 )
-            return _write_builds_degraded(
+            return write_degraded(
                 game_id,
                 power,
                 phase,

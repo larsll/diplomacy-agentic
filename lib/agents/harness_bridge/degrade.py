@@ -226,10 +226,14 @@ def _write_builds_degraded(
     warnings: list[str] | None = None,
     rejected: list[dict[str, Any]] | None = None,
     model_invocations: list[RuntimeModelInvocation] | None = None,
+    required_count: int | None = None,
 ) -> dict[str, Any]:
+    # A power owed builds forfeits them (SKIP); a power owed disbands is disbanded by the rules'
+    # civil-disorder default (DISBAND). Without a count, fall back to the label for builds.
+    fallback = "DISBAND" if isinstance(required_count, int) and required_count < 0 else "SKIP"
     _log_event(
         logging.WARNING,
-        "Degrading builds turn to DISBAND",
+        f"Degrading builds turn to {fallback}",
         gameId=game_id,
         power=power,
         phase=phase,
@@ -240,7 +244,7 @@ def _write_builds_degraded(
     payload: dict[str, Any] = {
         "power": power,
         "reason": reason,
-        "fallback": "DISBAND",
+        "fallback": fallback,
         "stage": "BUILDS",
         "detail": detail,
     }
