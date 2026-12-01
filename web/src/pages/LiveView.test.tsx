@@ -273,7 +273,7 @@ describe("live replay", () => {
       stage: "NARRATION", reason: "TIMEOUT", fallback: "NONE",
     })]);
     expect(createWrapper(container).findTabs()!.findTabLinkById("narrator")).not.toBeNull();
-    expect(container.textContent?.match(/degraded \(TIMEOUT\)/g)).toHaveLength(1);
+    expect(container.textContent?.match(/degraded \(TIMEOUT:/g)).toHaveLength(1);
     expect(container.textContent).not.toContain("no briefing is available");
   });
 
@@ -285,7 +285,7 @@ describe("live replay", () => {
       }),
     ]);
     expect(container.textContent).toContain("Round 1");
-    expect(container.textContent?.match(/degraded \(MALFORMED_OUTPUT\)/g)).toHaveLength(1);
+    expect(container.textContent?.match(/degraded \(MALFORMED_OUTPUT:/g)).toHaveLength(1);
   });
 
   it("bounds historical score and statistics to the expanded phase and follows live again", async () => {

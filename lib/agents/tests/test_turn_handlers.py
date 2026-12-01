@@ -458,6 +458,7 @@ def test_a_model_timeout_degrades_without_retrying(stage: _Stage, rig: _Rig) -> 
     assert len(rig.harness.calls) == stage.timeout_calls
     (frame,) = rig.written()
     assert frame["payload"]["reason"] == "TIMEOUT"
+    assert frame["payload"]["detail"] == "The model did not answer within the 90s call limit."
     assert frame["payload"]["fallback"] == stage.fallback
 
 
@@ -654,6 +655,7 @@ def test_negotiation_timeout_degrades_to_skip_without_retrying(negotiation_rig: 
     (frame,) = negotiation_rig.written()
     assert frame["type"] == "DEGRADED_EVENT"
     assert frame["payload"]["reason"] == "TIMEOUT"
+    assert frame["payload"]["detail"] == "The model did not answer within the 90s call limit."
     assert frame["payload"]["fallback"] == "SKIP"
     assert frame["payload"]["round"] == 2
 

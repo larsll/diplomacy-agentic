@@ -175,6 +175,27 @@ def test_infra_failure_of_another_kind_counts_one_failed_attempt_without_model()
     assert "modelId" not in frame["payload"]["tokenUsage"]
 
 
+def test_infra_failure_detail_explains_the_error_and_keeps_the_raw_cause() -> None:
+    def detail(error_type: str, cause: str | None) -> str:
+        frame = _catch_frame()
+        if cause is not None:
+            frame["payload"]["detail"] = cause
+        return str(
+            _with_infra_failure_usage(
+                frame, {"infraFailure": {"errorType": error_type, "retryAttempts": 4}}
+            )["payload"]["detail"]
+        )
+
+    assert (
+        detail("BedrockThrottlingError", "slow") == "Model stayed throttled after 4 retries: slow"
+    )
+    assert detail("States.Timeout", None) == "Turn exceeded the Step Functions task timeout"
+    assert detail("Sandbox.Timedout", "x") == "Turn exceeded the Lambda timeout: x"
+    assert detail("KeyError", "boom") == (
+        "Turn failed before it could record a result (KeyError): boom"
+    )
+
+
 def test_frames_without_infra_failure_or_with_usage_are_unchanged() -> None:
     plain = _catch_frame()
     assert _with_infra_failure_usage(plain, {}) is plain

@@ -2376,6 +2376,7 @@ def test_narrator_turn_handler_degrades_on_timeout(monkeypatch: pytest.MonkeyPat
     assert frame["type"] == "DEGRADED_EVENT"
     assert frame["payload"]["power"] == "NARRATOR"
     assert frame["payload"]["reason"] == "TIMEOUT"
+    assert frame["payload"]["detail"] == "The model did not answer within the 90s call limit."
     assert frame["payload"]["fallback"] == "SKIP"
     assert frame["payload"]["stage"] == "NARRATION"
 
@@ -2629,6 +2630,7 @@ def test_diary_turn_handler_degrades_on_timeout(monkeypatch: pytest.MonkeyPatch)
     assert frame["type"] == "DEGRADED_EVENT"
     assert frame["payload"]["power"] == "FRANCE"
     assert frame["payload"]["reason"] == "TIMEOUT"
+    assert frame["payload"]["detail"] == "The model did not answer within the 90s call limit."
     assert frame["payload"]["fallback"] == "SKIP"
     assert frame["payload"]["stage"] == "DIARY"
 

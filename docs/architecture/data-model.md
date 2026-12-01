@@ -101,6 +101,10 @@ Example payloads:
 // or unusable, or the provider rejected the key); their `detail` is fixed text with no key value.
 // `PROVIDER_POLICY_VIOLATION` (OpenAI/Mantle flagged the request as violating its usage policy) is
 // likewise provider-side; it keeps the stage's normal fallback and its `detail` is fixed text.
+// A `TIMEOUT` written by a turn handler carries the model call limit in `detail`; one written by
+// the state-machine Catch (Lambda/task timeout, crash, exhausted throttling retries) is prefixed
+// with a plain-language cause followed by the raw AWS error. The UI shows each reason code with a
+// short explanation, and the Scoreboard counts all non-compliance reasons under "Other".
 // `stage` identifies which state-machine phase produced the failure, so the Replay UI can route
 // the event to the tab it belongs with instead of always showing it under adjudication.
 // `fallback` is `HOLD` (orders), `DISBAND` (retreats/builds), or `SKIP` (negotiation/narration/

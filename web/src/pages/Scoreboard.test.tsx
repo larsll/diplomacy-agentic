@@ -80,8 +80,9 @@ describe("Scoreboard", () => {
         frame("DEGRADED_EVENT", { power: "FRANCE", reason: "ILLEGAL_ORDER" }),
         frame("DEGRADED_EVENT", { power: "GERMANY", reason: "TIMEOUT" }),
         frame("DEGRADED_EVENT", { power: "FRANCE", reason: "MALFORMED_OUTPUT" }),
-        // An unknown reason must not be counted under any column.
+        // An unknown reason is counted under "Other" rather than silently dropped.
         frame("DEGRADED_EVENT", { power: "GERMANY", reason: "SOMETHING_NEW" }),
+        frame("DEGRADED_EVENT", { power: "GERMANY", reason: "PROVIDER_AUTH_FAILED" }),
       ],
       nextCursor: undefined,
     });
@@ -95,12 +96,12 @@ describe("Scoreboard", () => {
     const rows = degradedTable.findRows().map((row) =>
       row.findAll("td").map((cell) => cell.getElement().textContent),
     );
-    // Row order is insertion order, so compare as a set: [power, illegal, malformed, timeouts].
+    // Row order is insertion order, so compare as a set: [power, illegal, malformed, timeouts, other].
     expect(rows).toHaveLength(2);
     expect(rows).toEqual(
       expect.arrayContaining([
-        ["FRANCE", "2", "1", "0"],
-        ["GERMANY", "0", "0", "1"],
+        ["FRANCE", "2", "1", "0", "0"],
+        ["GERMANY", "0", "0", "1", "2"],
       ]),
     );
   });
