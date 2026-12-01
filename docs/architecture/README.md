@@ -38,6 +38,14 @@ frame-by-frame transcript in DynamoDB — not a live socket into an in-progress 
                                                                    └─────────────┘
 ```
 
+### AWS service view
+
+![AWS architecture](aws-architecture.png)
+
+Generated from [diagrams/aws_architecture.py](diagrams/aws_architecture.py) with the official AWS
+icons (needs Pillow, cairosvg, and `AWS_ICON_DIR`; see the script docstring); regenerate it when
+the CDK stacks change.
+
 ## Component docs
 
 - [data-model.md](data-model.md) — `GameConfig`, DynamoDB tables, frame types.
