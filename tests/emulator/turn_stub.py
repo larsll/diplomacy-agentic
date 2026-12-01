@@ -17,6 +17,9 @@ variable (JSON; every key is optional):
 - ``orders``: ``{phase: {power: [order, ...]}}`` submitted by orders, retreats and builds turns;
   a power with no scripted orders submits none.
 - ``spendUsdPerOrdersTurn``: cost each orders turn adds to the game's ``totalSpendUsd``.
+
+The scenario's ``startingBoard`` key is not read here: it is consumed by the Engine Lambda (see
+``engine_seed.py``) and left out of this environment variable.
 """
 
 from __future__ import annotations

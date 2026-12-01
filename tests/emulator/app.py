@@ -10,6 +10,9 @@ state machine's definition. Two substitutions are unavoidable:
 - the agent turn Lambdas (``agents.harness_bridge.*``) need AgentCore Runtime, which the emulator
   does not implement, so they run ``tests/emulator/turn_stub.py`` under the same handler names.
 
+A scenario's ``startingBoard`` additionally swaps the Engine's ``initialize`` result (see
+``engine_seed.py``) so tests can start from a position next to a game-ending state.
+
 API handlers run in this process with the environment the Api stack gives them.
 """
 
@@ -37,6 +40,9 @@ from tests.emulator.assembly import ACCOUNT_ID, CloudAssembly, PhysicalResource,
 REGION = "eu-central-1"
 STUB_HANDLER_MODULE = "agents.harness_bridge"
 _TURN_STUB_SOURCE = Path(__file__).with_name("turn_stub.py")
+_ENGINE_SEED_SOURCE = Path(__file__).with_name("engine_seed.py")
+# Scenario keys the turn stub never sees: the board travels inside the engine's zip instead.
+_ENGINE_SCENARIO_KEYS = ("startingBoard",)
 _POLL_SECONDS = 0.1
 _READY_TIMEOUT_SECONDS = 60
 _EXECUTION_TIMEOUT_SECONDS = 180
@@ -182,7 +188,12 @@ class EmulatedApp:
                 self.resolver.resolve(stack, properties.get("Environment", {})).get("Variables", {})
             )
             if handler.startswith(f"{STUB_HANDLER_MODULE}."):
-                environment["EMULATOR_TURN_SCENARIO"] = json.dumps(self.scenario)
+                turn_scenario = {
+                    key: value
+                    for key, value in self.scenario.items()
+                    if key not in _ENGINE_SCENARIO_KEYS
+                }
+                environment["EMULATOR_TURN_SCENARIO"] = json.dumps(turn_scenario)
             client.create_function(
                 FunctionName=logical_id,
                 Runtime=runtime,
@@ -202,7 +213,7 @@ class EmulatedApp:
 
     def _function_code(self, stack: Stack, properties: Mapping[str, Any]) -> tuple[str, str, bytes]:
         if properties.get("PackageType") == "Image":
-            return _engine_zip(stack.image_asset(properties["Code"]))
+            return _engine_zip(stack.image_asset(properties["Code"]), self.scenario)
         handler = str(properties["Handler"])
         asset = stack.file_asset(properties["Code"])
         if handler.startswith(f"{STUB_HANDLER_MODULE}."):
@@ -302,24 +313,30 @@ def api_event(
     }
 
 
-def _engine_zip(context: Path) -> tuple[str, str, bytes]:
+def _engine_zip(context: Path, scenario: Mapping[str, Any]) -> tuple[str, str, bytes]:
     """The engine's container image as a zip: the same files its Dockerfile installs."""
     dockerfile = (context / "Dockerfile").read_text()
     base = re.search(r"^FROM public\.ecr\.aws/lambda/python:(\d+\.\d+)", dockerfile, re.M)
     command = re.search(r'^CMD \["([^"]+)"\]', dockerfile, re.M)
     if base is None or command is None:
         raise AssertionError("engine/Dockerfile no longer matches the emulator's repackaging")
+    files = {
+        "engine/__init__.py": (context / "__init__.py").read_text(),
+        "engine/map_render.py": (context / "map_render.py").read_text(),
+    }
+    handler = command.group(1)
+    if "startingBoard" in scenario:
+        files["emulator_engine_seed.py"] = _ENGINE_SEED_SOURCE.read_text()
+        files["emulator_start_board.json"] = json.dumps(scenario["startingBoard"])
+        handler = "emulator_engine_seed.lambda_handler"
     code = _zip(
         [
             (context / "adjudicator", "engine/adjudicator"),
             (context / "vendor/pydip/pydip", "pydip"),
         ],
-        {
-            "engine/__init__.py": (context / "__init__.py").read_text(),
-            "engine/map_render.py": (context / "map_render.py").read_text(),
-        },
+        files,
     )
-    return f"python{base.group(1)}", command.group(1), code
+    return f"python{base.group(1)}", handler, code
 
 
 def _zip(trees: list[tuple[Path, str]], files: Mapping[str, str] | None = None) -> bytes:

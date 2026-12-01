@@ -15,6 +15,8 @@ interface StateMachineState {
   Parameters?: Record<string, unknown>;
   ResultPath?: string;
   Next?: string;
+  Choices?: unknown[];
+  Default?: string;
 }
 
 function stateMachineStates(template: Template): Record<string, StateMachineState> {
@@ -732,5 +734,101 @@ describe.each(["dev", "prod"] as const)("%s game initialization workflow", (name
     expect(JSON.stringify(states.OrdersPhase)).toContain(
       '"negotiationRound.$":"$.negotiationRound"',
     );
+  });
+
+  test("wires the game-ending checks, budget stop and negotiation loop in order", () => {
+    const app = new App();
+    const stage = new AiDiplomacyStage(app, namespace, {
+      env: { account: "111111111111", region: "eu-central-1" },
+      namespace,
+      bundlePythonDependencies: false,
+      gameConfigPath: TEST_GAME_CONFIG_PATH,
+    });
+    const states = stateMachineStates(Template.fromStack(stage.applicationStacks[3]));
+    const powers = ["AUSTRIA", "ENGLAND", "FRANCE", "GERMANY", "ITALY", "RUSSIA", "TURKEY"];
+
+    // Choice order is the precedence: a solo victory beats a last-power-standing finish, and both
+    // beat the turn limit. A game that reaches none of them advances the turn.
+    const winChoices = (states.CheckWinCondition?.Choices ?? []) as Record<string, unknown>[];
+    expect(winChoices).toHaveLength(3);
+    expect(winChoices[0]?.Next).toBe("MarkSoloVictory");
+    expect(
+      ((winChoices[0]?.Or ?? []) as { Variable: string; IsPresent: boolean }[])
+        .map((rule) => rule.IsPresent && rule.Variable)
+        .sort(),
+    ).toEqual(powers.map((power) => `$.gameState.supplyCenters.${power}[17]`));
+    expect(winChoices.slice(1)).toEqual([
+      { Variable: "$.activePowers.soloWinner", IsPresent: true, Next: "MarkLastPowerStanding" },
+      {
+        Variable: "$.turnState.turn",
+        NumericGreaterThanEqualsPath: "$.config.timing.maxGameTurns",
+        Next: "MarkTurnLimit",
+      },
+    ]);
+    expect(states.CheckWinCondition?.Default).toBe("IncrementTurn");
+    for (const [state, reason] of [
+      ["MarkSoloVictory", "SOLO_VICTORY"],
+      ["MarkLastPowerStanding", "LAST_POWER_STANDING"],
+      ["MarkTurnLimit", "TURN_LIMIT"],
+    ]) {
+      expect(states[state]).toMatchObject({
+        Result: reason,
+        ResultPath: "$.gameEndReason",
+        Next: "ComputeStandings",
+      });
+    }
+    expect(states.ComputeStandings).toMatchObject({ Next: "WriteGameEnd" });
+    expect(states.WriteGameEnd).toMatchObject({ End: true });
+    expect(states.IncrementTurn).toMatchObject({
+      Parameters: { "turn.$": "States.MathAdd($.turnState.turn, 1)", yearEnd: false },
+      ResultPath: "$.turnState",
+      Next: "MarkSeasonNarrator",
+    });
+
+    // The budget stop is checked before the year-end win check, so an exhausted budget wins.
+    expect(states.MarkYearEnd).toMatchObject({
+      Result: true,
+      ResultPath: "$.turnState.yearEnd",
+      Next: "CheckSpend",
+    });
+    expect(states.CheckSpend).toMatchObject({ Next: "ContinueAfterSpendCheck" });
+    expect(states.ContinueAfterSpendCheck).toMatchObject({
+      Choices: [
+        { Variable: "$.spendCheck.budgetStopped", BooleanEquals: true, Next: "BudgetStopped" },
+        { Variable: "$.turnState.yearEnd", BooleanEquals: true, Next: "CheckWinCondition" },
+      ],
+      Default: "MarkSeasonNarrator",
+    });
+    expect(states.BudgetStopped).toMatchObject({ Type: "Succeed" });
+    expect(states.CheckNeedsAdjustments).toMatchObject({ Default: "CheckSpend" });
+
+    // Negotiation repeats until every active power is ready or the round limit is reached.
+    expect(states.NegotiationTurns).toMatchObject({ Next: "EvaluateNegotiation" });
+    const negotiationChoices = (states.EvaluateNegotiation?.Choices ?? []) as Record<
+      string,
+      unknown
+    >[];
+    expect(negotiationChoices).toHaveLength(2);
+    expect(negotiationChoices[0]).toMatchObject({ Next: "FinishNegotiation" });
+    expect(negotiationChoices[0]?.And).toEqual(
+      powers.map((_, index) => ({
+        Or: [
+          { Variable: `$.negotiationTurns[${index}]`, IsPresent: false },
+          { Variable: `$.negotiationTurns[${index}].result.ready`, BooleanEquals: true },
+        ],
+      })),
+    );
+    expect(negotiationChoices[1]).toEqual({
+      Variable: "$.negotiation.round",
+      NumericGreaterThanEqualsPath: "$.config.timing.maxNegotiationRounds",
+      Next: "FinishNegotiation",
+    });
+    expect(states.EvaluateNegotiation?.Default).toBe("IncrementNegotiationRound");
+    expect(states.IncrementNegotiationRound).toMatchObject({
+      Parameters: { "round.$": "States.MathAdd($.negotiation.round, 1)" },
+      ResultPath: "$.negotiation",
+      Next: "NegotiationTurns",
+    });
+    expect(states.FinishNegotiation).toMatchObject({ Next: "OrdersPhase" });
   });
 });
