@@ -251,7 +251,8 @@ history and the retry resumes it instead of repeating it. A cooperative cancel i
 used: Strands would persist a `Cancelled by user` assistant turn that cannot be removed. Once the
 model has finished its answer, the deadline moves out to a second before the caller's timeout so
 only local bookkeeping can still run out of time, and a completed tool call is still returned if it
-does. Otherwise the Runtime returns `stopReason: "model_unavailable"` and the Agent's lock is
+does. Otherwise the Runtime returns `stopReason: "deadline_exceeded"` (retried like
+`model_unavailable`, but reported as a reached call limit) and the Agent's lock is
 released for the next request. A request that finds the Agent still busy returns
 `stopReason: "agent_busy"` instead (see [orchestration.md](orchestration.md)).
 

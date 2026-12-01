@@ -680,7 +680,7 @@ def test_stalled_model_stream_is_cancelled_at_the_caller_deadline_and_session_re
 ) -> None:
     _, first, second, elapsed = _run_stalled_turn_then_retry(monkeypatch)
 
-    assert first["stopReason"] == "model_unavailable"
+    assert first["stopReason"] == "deadline_exceeded"
     assert elapsed < 6
     assert "stopReason" not in second
     assert second["textOutput"] == "Ready."
@@ -729,7 +729,7 @@ def test_silent_model_stream_is_cancelled_at_the_deadline_and_frees_the_agent(
     elapsed = time.monotonic() - started
     second = json.loads(asyncio.run(main._run_turn(request, "session")))
 
-    assert first["stopReason"] == "model_unavailable"
+    assert first["stopReason"] == "deadline_exceeded"
     assert elapsed < 3
     assert "stopReason" not in second
     assert second["textOutput"] == "Ready."
@@ -769,7 +769,7 @@ def test_concurrent_request_on_a_busy_agent_returns_agent_busy(
     assert busy["stopReason"] == "agent_busy"
     assert busy["toolCalls"] == []
     assert busy["failedModelCalls"] == 0
-    assert holder["stopReason"] == "model_unavailable"
+    assert holder["stopReason"] == "deadline_exceeded"
 
 
 @pytest.mark.parametrize("value", [0, -5, True, "90", 1.5])

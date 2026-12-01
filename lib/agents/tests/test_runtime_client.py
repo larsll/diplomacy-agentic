@@ -146,7 +146,9 @@ def test_maps_runtime_throttling(monkeypatch: pytest.MonkeyPatch) -> None:
         )
 
 
-@pytest.mark.parametrize("stop_reason", ["max_tokens", "model_unavailable", "agent_busy", None])
+@pytest.mark.parametrize(
+    "stop_reason", ["max_tokens", "model_unavailable", "deadline_exceeded", "agent_busy", None]
+)
 def test_parses_optional_stop_reason(
     monkeypatch: pytest.MonkeyPatch,
     stop_reason: str | None,

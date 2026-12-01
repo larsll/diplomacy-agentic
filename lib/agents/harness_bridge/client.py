@@ -16,13 +16,19 @@ from agents.adapter_types import (
     AgentMalformedOutputError,
     AgentTimeoutError,
     BedrockThrottlingError,
+    ModelDeadlineError,
     ProviderAuthenticationError,
     ProviderConfigurationError,
     ProviderPolicyViolationError,
 )
 from agents.runtime_bridge.client import RuntimeModelInvocation, invoke_runtime_once
 
-from ._common import _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS, _log_event, _model_catalog_entry
+from ._common import (
+    _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS,
+    _log_event,
+    _model_catalog_entry,
+    _timeout_detail,
+)
 from .token_usage import ModelInvocationLog
 
 # Keep in step with `THROTTLING_RETRY_ATTEMPTS` in cdk/lib/orchestration-stack.ts, which tells the
@@ -104,7 +110,7 @@ def _invoke_once(
                 provider=provider,
                 memory_window_years=memory_window_years,
             )
-        except BedrockThrottlingError:
+        except BedrockThrottlingError as error:
             if log is not None and (log.failed_calls or 0) == failed_before:
                 # The Runtime did not report the failed call (or this is the legacy Harness).
                 log.failed_calls = failed_before + 1
@@ -118,10 +124,11 @@ def _invoke_once(
             delay = THROTTLING_BACKOFF_S * THROTTLING_BACKOFF_RATE**used
             _log_event(
                 logging.WARNING,
-                "Model throttled; retrying in-process",
+                "Model throttled or timed out; retrying in-process",
                 gameId=game_id,
                 power=power,
                 stage=stage,
+                error=type(error).__name__,
                 retry=used + 1,
                 delaySeconds=delay,
             )
@@ -187,6 +194,8 @@ def _invoke_attempt(
             )
         if result.stop_reason == "model_unavailable":
             raise BedrockThrottlingError("Model was temporarily unavailable inside the Runtime")
+        if result.stop_reason == "deadline_exceeded":
+            raise ModelDeadlineError(_timeout_detail(timeout_s))
         if result.stop_reason == "agent_busy":
             raise AgentBusyError("Runtime agent was still busy with an earlier request")
         if result.stop_reason == "max_tokens":

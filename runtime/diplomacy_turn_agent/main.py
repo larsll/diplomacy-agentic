@@ -498,7 +498,9 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
         )
         # A finished model call is kept; only its bookkeeping ran out of time.
         if not (model_completed and tool_calls):
-            return _model_unavailable_response(model_invocations, calls)
+            return _model_unavailable_response(
+                model_invocations, calls, stop_reason="deadline_exceeded"
+            )
     return response_json(
         tool_calls=tool_calls,
         text_output="".join(text_output),
@@ -533,13 +535,15 @@ def _provider_failure_response(
 
 
 def _model_unavailable_response(
-    model_invocations: list[dict[str, Any]], calls: ModelCallCounter
+    model_invocations: list[dict[str, Any]],
+    calls: ModelCallCounter,
+    stop_reason: str = "model_unavailable",
 ) -> str:
     return response_json(
         tool_calls=[],
         text_output="",
         model_invocations=model_invocations,
-        stop_reason="model_unavailable",
+        stop_reason=stop_reason,
         failed_model_calls=calls.failed(len(model_invocations)),
     )
 

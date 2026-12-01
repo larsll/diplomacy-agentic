@@ -160,6 +160,6 @@ def test_a_call_cancelled_at_the_deadline_is_counted_as_failed(
 
     response = json.loads(asyncio.run(main._run_turn(_request(timeoutSeconds=1), "session")))
 
-    assert response["stopReason"] == "model_unavailable"
+    assert response["stopReason"] == "deadline_exceeded"
     assert response["modelInvocations"] == []
     assert response["failedModelCalls"] == 1

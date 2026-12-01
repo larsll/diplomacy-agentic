@@ -10,6 +10,7 @@ from agents.adapter_types import (
     AgentBusyError,
     AgentMalformedOutputError,
     BedrockThrottlingError,
+    ModelDeadlineError,
 )
 from agents.harness_bridge import (
     _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS,
@@ -4291,6 +4292,7 @@ def test_runtime_response_without_failed_calls_leaves_frame_unmeasured(
     [
         # The throttled call is retried in-process: 1 call + 4 retries, 2 failed calls each.
         ("model_unavailable", BedrockThrottlingError, 10),
+        ("deadline_exceeded", ModelDeadlineError, 10),
         ("agent_busy", AgentBusyError, 2),
         ("max_tokens", AgentMalformedOutputError, 2),
     ],
@@ -4323,6 +4325,27 @@ def test_failed_runtime_calls_are_recorded_before_the_call_raises(
 
     assert log.failed_calls == failed_calls
     assert log.model_id == "requested-model"
+
+
+def test_a_runtime_deadline_is_reported_with_the_call_limit_not_as_throttling(
+    monkeypatch: pytest.MonkeyPatch, throttling_sleep: Mock
+) -> None:
+    from agents.harness_bridge.client import _invoke_once
+
+    runtime_call = Mock(return_value=RuntimeInvocation([], "", [], stop_reason="deadline_exceeded"))
+    monkeypatch.setattr("agents.harness_bridge.client.invoke_runtime_once", runtime_call)
+
+    with pytest.raises(ModelDeadlineError, match="did not answer within the 15s call limit"):
+        _invoke_once(
+            harness_arn="arn:aws:bedrock-agentcore:eu-central-1:111111111111:runtime/x",
+            game_id="game-123",
+            power="FRANCE",
+            model_id=None,
+            messages=[],
+            timeout_s=15,
+        )
+
+    assert runtime_call.call_count == 5
 
 
 def test_a_confirmation_call_is_never_retried_on_throttling(
