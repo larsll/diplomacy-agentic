@@ -1,4 +1,9 @@
-from scripts.report_game import build_report
+from typing import Any
+from unittest.mock import Mock
+
+import pytest
+
+from scripts.report_game import build_report, fetch_frames
 
 _INITIAL_BOARD = {
     "type": "BOARD_STATE",
@@ -475,3 +480,33 @@ def test_build_report_notes_blocked_builds_and_tolerates_malformed_rejected_supp
 
     assert "FRANCE owed 1 build(s) but every home supply center is occupied" in report
     assert "rejected: Munich Support None -> None" in report
+
+
+def test_fetch_frames_follows_every_page_and_only_reads_the_requested_game(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    queries: list[dict[str, Any]] = []
+    pages = iter(
+        [
+            {"Items": [{"SK": "1"}, {"SK": "2"}], "LastEvaluatedKey": {"SK": "2"}},
+            {"Items": [{"SK": "3"}], "LastEvaluatedKey": {"SK": "3"}},
+            {"Items": [{"SK": "4"}]},
+        ]
+    )
+
+    def query(**kwargs: Any) -> dict[str, Any]:
+        queries.append(dict(kwargs))
+        return next(pages)
+
+    table = Mock()
+    table.query.side_effect = query
+    resource = Mock()
+    resource.Table.return_value = table
+    monkeypatch.setattr("scripts.report_game.boto3.resource", Mock(return_value=resource))
+
+    frames = fetch_frames("FramesTableName", "game-123")
+
+    assert [frame["SK"] for frame in frames] == ["1", "2", "3", "4"]
+    resource.Table.assert_called_once_with("FramesTableName")
+    assert [q.get("ExclusiveStartKey") for q in queries] == [None, {"SK": "2"}, {"SK": "3"}]
+    assert all(q["ExpressionAttributeValues"] == {":pk": "GAME#game-123"} for q in queries)

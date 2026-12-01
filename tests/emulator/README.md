@@ -25,7 +25,7 @@ The application is created from the synthesized cloud assembly rather than from 
 | Part | In the emulator |
 |---|---|
 | Game state machine | The synthesized definition, validated and executed as is. |
-| IAM | One role per Lambda and for the state machine, with the template's own policies. The emulator enforces them on Step Functions tasks and on SDK calls made inside Lambdas, so a missing grant fails the suite. |
+| IAM | One role per Lambda and for the state machine, with the template's own policies. The emulator enforces them on Step Functions tasks and on SDK calls made inside Lambdas, so a missing grant on those fails the suite. The agent turn Lambdas run a stub, so the grants of the real `agents.harness_bridge` handlers (for example AgentCore invocation) are not exercised. |
 | DynamoDB tables, SSM default config | Created from the Data stack template. |
 | `FrameWriter`, `BudgetStop`, `ImmobilizedCheck` | Real code: the asset CDK staged, with the template's handler, runtime, timeout and environment. |
 | Engine | Real `pydip` engine. The container image is repackaged as the equivalent `python3.14` zip, because the emulator does not run container images. |
@@ -51,6 +51,11 @@ assert [f["payload"]["stage"] for f in run.frames_of("DEGRADED_EVENT")] == ["ORD
 Supported keys: `notReady`, `fail` (by DEGRADED_EVENT stage), `orders` (by phase and power) and
 `spendUsdPerOrdersTurn`; see the [turn_stub.py](turn_stub.py) docstring. Keep games short
 (`maxGameTurns: 1`): the emulator keeps all execution history in memory.
+
+One more key, `startingBoard`, is consumed by the Engine Lambda instead of the turn stub: its
+`initialize` action returns that board (`initialize_standard_game()` shape) instead of the 1901
+opening, and every other action stays the real engine. Tests use it to reach game-ending states
+(a solo victory, an elimination, a last power standing) without playing years of Diplomacy.
 
 ## Safety and isolation
 

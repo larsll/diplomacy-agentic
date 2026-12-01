@@ -4,7 +4,15 @@ version = "0.1.0"
 requires-python = ">=3.14"
 
 [tool.pytest.ini_options]
-testpaths = ["engine", "lib/agents", "lib/api", "lib/config", "lib/orchestration"]
+testpaths = [
+    "engine",
+    "lib/agents",
+    "lib/api",
+    "lib/config",
+    "lib/orchestration",
+    "runtime",
+    "scripts",
+]
 pythonpath = ["lib", "."]
 
 [tool.ruff]

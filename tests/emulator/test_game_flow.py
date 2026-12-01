@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from engine.adjudicator import initialize_standard_game
 from tests.emulator.app import Deploy, GameRun, api_event
 
 POWERS = {"AUSTRIA", "ENGLAND", "FRANCE", "GERMANY", "ITALY", "RUSSIA", "TURKEY"}
@@ -191,56 +192,298 @@ def test_exceeding_the_budget_stops_the_game_after_the_season(deploy: Deploy) ->
     assert run.meta["totalSpendUsd"] == 7
 
 
-@pytest.mark.parametrize("failing_stage", [None, "RETREATS", "BUILDS"])
-def test_dislodged_unit_gets_a_retreat_phase_and_a_winter_build(
-    deploy: Deploy, failing_stage: str | None
+_MOVE = {"type": "MOVE"}
+# Spring: AUSTRIA Vienna->Galicia, RUSSIA Moscow->Ukraine. Fall: RUSSIA Warsaw->Galicia with
+# support from Ukraine dislodges the Austrian army, leaving AUSTRIA with 3 centers and 2 units.
+_DISLODGEMENT_ORDERS: dict[str, dict[str, list[dict[str, str]]]] = {
+    "1901-SPRING-MOVEMENT": {
+        "AUSTRIA": [{**_MOVE, "location": "Vienna", "destination": "Galicia"}],
+        "RUSSIA": [{**_MOVE, "location": "Moscow", "destination": "Ukraine"}],
+    },
+    "1901-FALL-MOVEMENT": {
+        "RUSSIA": [
+            {**_MOVE, "location": "Warsaw", "destination": "Galicia"},
+            {
+                "type": "SUPPORT",
+                "location": "Ukraine",
+                "source": "Warsaw",
+                "destination": "Galicia",
+            },
+        ],
+    },
+}
+_RETREAT_TO_BOHEMIA = {"type": "RETREAT", "location": "Galicia", "destination": "Bohemia"}
+_BUILD_VIENNA = {"type": "BUILD", "unitType": "ARMY", "location": "Vienna"}
+_FALL_RETREAT = "1901-FALL-RETREAT"
+_WINTER = "1901-WINTER-ADJUSTMENT"
+
+
+def _austrian_locations(run: GameRun) -> set[str]:
+    board = run.frames_of("BOARD_STATE")[-1]["payload"]
+    return {unit["location"] for unit in board["units"] if unit["power"] == "AUSTRIA"}
+
+
+def _resolution(run: GameRun, phase: str) -> list[dict[str, Any]]:
+    (frame,) = [f for f in run.frames_of("RESOLUTION") if f["phase"] == phase]
+    records: list[dict[str, Any]] = frame["payload"]
+    return records
+
+
+def _dislodgement_game(
+    deploy: Deploy,
+    *,
+    retreat: list[dict[str, str]] | None = None,
+    build: list[dict[str, str]] | None = None,
+    fail: str | None = None,
+) -> GameRun:
+    orders = {**_DISLODGEMENT_ORDERS}
+    if retreat:
+        orders[_FALL_RETREAT] = {"AUSTRIA": retreat}
+    if build:
+        orders[_WINTER] = {"AUSTRIA": build}
+    scenario: dict[str, Any] = {"orders": orders}
+    if fail:
+        scenario["fail"] = {fail: ["AUSTRIA"]}
+    run = deploy(scenario).play(SHORT_GAME)
+    _assert_ended_naturally(run)
+    assert run.states_entered().count("InvokeRetreatTurn") == 1
+    galicia = [
+        unit
+        for unit in run.frames_of("BOARD_STATE")[-1]["payload"]["units"]
+        if unit["location"] == "Galicia"
+    ]
+    assert galicia == [{"power": "RUSSIA", "type": "ARMY", "location": "Galicia"}]
+    return run
+
+
+def test_a_scripted_retreat_moves_the_dislodged_unit_and_leaves_nothing_to_build(
+    deploy: Deploy,
 ) -> None:
-    move = {"type": "MOVE"}
-    scenario = {
-        "orders": {
-            "1901-SPRING-MOVEMENT": {
-                "AUSTRIA": [{**move, "location": "Vienna", "destination": "Galicia"}],
-                "RUSSIA": [{**move, "location": "Moscow", "destination": "Ukraine"}],
-            },
-            "1901-FALL-MOVEMENT": {
-                "RUSSIA": [
-                    {**move, "location": "Warsaw", "destination": "Galicia"},
-                    {
-                        "type": "SUPPORT",
-                        "location": "Ukraine",
-                        "source": "Warsaw",
-                        "destination": "Galicia",
-                    },
-                ],
-            },
-        }
-    }
-    run = deploy({**scenario, "fail": {failing_stage: ["AUSTRIA"]} if failing_stage else {}}).play(
-        SHORT_GAME
+    run = _dislodgement_game(deploy, retreat=[_RETREAT_TO_BOHEMIA])
+
+    # 3 centers and 3 units after the retreat: Winter asks nobody to build or disband.
+    assert run.states_entered().count("InvokeBuildTurn") == 0
+    assert "Bohemia" in _austrian_locations(run)
+    assert len(_austrian_locations(run)) == 3
+    assert not run.frames_of("DEGRADED_EVENT")
+    retreat_orders = [
+        frame["payload"]["orders"]
+        for frame in run.frames_of("ORDER_SUBMITTED")
+        if frame["phase"] == _FALL_RETREAT
+    ]
+    assert retreat_orders == [[_RETREAT_TO_BOHEMIA]]
+    # The retreat is adjudicated by the engine, not defaulted.
+    assert [
+        (o["type"], o["location"], o["destination"], o["result"], o["attributedTo"])
+        for o in _resolution(run, _FALL_RETREAT)
+    ] == [("RETREAT", "Galicia", "Bohemia", "succeeded", "AGENT")]
+
+
+def test_a_dislodged_unit_without_a_retreat_order_is_disbanded_and_a_scripted_build_replaces_it(
+    deploy: Deploy,
+) -> None:
+    run = _dislodgement_game(deploy, build=[_BUILD_VIENNA])
+
+    assert run.states_entered().count("InvokeBuildTurn") == 1
+    # The engine's system default disbanded the unit; the scripted BUILD then raised AUSTRIA to 3.
+    assert "Bohemia" not in _austrian_locations(run)
+    assert "Vienna" in _austrian_locations(run)
+    assert len(_austrian_locations(run)) == 3
+    assert not run.frames_of("DEGRADED_EVENT")
+    build_orders = [
+        frame["payload"]["orders"]
+        for frame in run.frames_of("ORDER_SUBMITTED")
+        if frame["phase"] == _WINTER and frame["payload"]["power"] == "AUSTRIA"
+    ]
+    assert build_orders == [[_BUILD_VIENNA]]
+    assert [
+        (o["type"], o["location"], o["result"], o["attributedTo"])
+        for o in _resolution(run, _FALL_RETREAT)
+    ] == [("DISBAND", "Galicia", "disbanded", "SYSTEM_DEFAULT")]
+    (build,) = [o for o in _resolution(run, _WINTER) if o["type"] == "BUILD"]
+    assert (build["power"], build["location"], build["result"]) == (
+        "AUSTRIA",
+        "Vienna",
+        "succeeded",
     )
 
-    _assert_ended_naturally(run)
-    # Only the dislodged power retreats, and only AUSTRIA (2 units, 3 centers) adjusts in Winter.
-    assert run.states_entered().count("InvokeRetreatTurn") == 1
+
+def test_an_unanswered_winter_build_is_waived(deploy: Deploy) -> None:
+    run = _dislodgement_game(deploy)
+
     assert run.states_entered().count("InvokeBuildTurn") == 1
-    submitted = {
-        (frame["phase"], frame["payload"]["power"]) for frame in run.frames_of("ORDER_SUBMITTED")
-    }
-    expected_turns = {"RETREATS": "1901-FALL-RETREAT", "BUILDS": "1901-WINTER-ADJUSTMENT"}
-    for stage, phase in expected_turns.items():
-        assert ((phase, "AUSTRIA") in submitted) is (stage != failing_stage)
-    degraded = [
+    assert len(_austrian_locations(run)) == 2
+    assert "Vienna" not in _austrian_locations(run)
+    assert not run.frames_of("DEGRADED_EVENT")
+
+
+def test_a_failed_retreat_turn_degrades_to_a_disband_and_the_game_goes_on(
+    deploy: Deploy,
+) -> None:
+    run = _dislodgement_game(deploy, build=[_BUILD_VIENNA], fail="RETREATS")
+
+    assert [
         (frame["phase"], frame["payload"]["stage"], frame["payload"]["fallback"])
         for frame in run.frames_of("DEGRADED_EVENT")
-    ]
-    if failing_stage is None:
-        assert degraded == []
-    else:
-        fallback = {"RETREATS": "DISBAND", "BUILDS": "SKIP"}[failing_stage]
-        assert degraded == [(expected_turns[failing_stage], failing_stage, fallback)]
+    ] == [(_FALL_RETREAT, "RETREATS", "DISBAND")]
+    assert "Bohemia" not in _austrian_locations(run)
+    # The retreat turn failed, but the Winter build turn still ran and its order was applied.
+    assert "Vienna" in _austrian_locations(run)
 
-    final_board = run.frames_of("BOARD_STATE")[-1]["payload"]
-    galicia = [unit for unit in final_board["units"] if unit["location"] == "Galicia"]
-    assert galicia == [{"power": "RUSSIA", "type": "ARMY", "location": "Galicia"}]
-    # The dislodged army had no retreat order, so it was disbanded; no build was ordered.
-    assert sum(unit["power"] == "AUSTRIA" for unit in final_board["units"]) == 2
+
+def test_a_failed_builds_turn_degrades_and_the_owed_build_is_forfeited(deploy: Deploy) -> None:
+    run = _dislodgement_game(deploy, build=[_BUILD_VIENNA], fail="BUILDS")
+
+    # The fallback label differs between the catch ("SKIP") and the Lambda ("DISBAND"); the label
+    # is not asserted here because which one is right is undecided (#176).
+    assert [
+        (frame["phase"], frame["payload"]["stage"]) for frame in run.frames_of("DEGRADED_EVENT")
+    ] == [(_WINTER, "BUILDS")]
+    assert len(_austrian_locations(run)) == 2
+    assert "Vienna" not in _austrian_locations(run)
+    assert not [
+        frame
+        for frame in run.frames_of("ORDER_SUBMITTED")
+        if frame["phase"] == _WINTER and frame["payload"]["power"] == "AUSTRIA"
+    ]
+
+
+_NEUTRAL_CENTERS = [
+    "Belgium",
+    "Bulgaria",
+    "Denmark",
+    "Greece",
+    "Holland",
+    "Norway",
+    "Portugal",
+    "Rumania",
+    "Serbia",
+    "Spain",
+    "Sweden",
+    "Tunis",
+]
+
+
+def _board(owned: dict[str, list[str]], *, without_units: tuple[str, ...] = ()) -> dict[str, Any]:
+    """The 1901 opening position with the supply centers reassigned to ``owned``.
+
+    Units standing on the listed locations are removed, so no unit sits on a center another power
+    now owns (it would take the center in Fall) and no power has more units than centers.
+    """
+    board = initialize_standard_game()
+    board["supplyCenters"] = {power: owned.get(power, []) for power in sorted(POWERS)}
+    board["units"] = [unit for unit in board["units"] if unit["location"] not in without_units]
+    return board
+
+
+def _game_end(run: GameRun) -> dict[str, Any]:
+    (frame,) = run.frames_of("GAME_END")
+    payload: dict[str, Any] = frame["payload"]
+    return payload
+
+
+def test_eighteen_supply_centers_end_the_game_as_a_solo_victory(deploy: Deploy) -> None:
+    board = _board(
+        {
+            "FRANCE": [
+                "Brest",
+                "Marseilles",
+                "Paris",
+                "London",
+                "Berlin",
+                "Rome",
+                *_NEUTRAL_CENTERS,
+            ],
+            "ENGLAND": ["Edinburgh", "Liverpool"],
+            "GERMANY": ["Kiel", "Munich"],
+            "ITALY": ["Naples", "Venice"],
+            "RUSSIA": ["Moscow", "Sevastopol", "St. Petersburg", "Warsaw"],
+            "AUSTRIA": ["Budapest", "Trieste", "Vienna"],
+            "TURKEY": ["Ankara", "Constantinople", "Smyrna"],
+        },
+        without_units=("London Coast", "Berlin", "Rome"),
+    )
+
+    # maxGameTurns is 1, so the turn limit is reached at the same Winter: the solo victory wins.
+    run = deploy({"startingBoard": board}).play(SHORT_GAME)
+
+    assert run.status == "SUCCEEDED", run.execution.get("cause")
+    game_end = _game_end(run)
+    assert game_end["reason"] == "SOLO_VICTORY"
+    assert game_end["winners"] == ["FRANCE"]
+    assert game_end["standings"][0] == {"power": "FRANCE", "supplyCenters": 18}
+    states = run.states_entered()
+    assert "MarkSoloVictory" in states
+    assert "MarkTurnLimit" not in states
+    assert states[-1] == "WriteGameEnd"
+    assert not run.frames_of("ELIMINATION")
+    app_view = run.frames_of("BOARD_STATE")[-1]["payload"]["supplyCenters"]
+    assert len(app_view["FRANCE"]) == 18
+
+
+def test_an_eliminated_power_leaves_the_game_and_negotiation_no_longer_waits_for_it(
+    deploy: Deploy,
+) -> None:
+    # GERMANY holds no center and no unit, so it is eliminated when 1901's Winter is adjudicated.
+    board = _board(
+        {
+            "FRANCE": ["Brest", "Marseilles", "Paris", "Berlin", "Kiel", "Munich"],
+            "ENGLAND": ["Edinburgh", "Liverpool", "London"],
+            "ITALY": ["Naples", "Rome", "Venice"],
+            "RUSSIA": ["Moscow", "Sevastopol", "St. Petersburg", "Warsaw"],
+            "AUSTRIA": ["Budapest", "Trieste", "Vienna"],
+            "TURKEY": ["Ankara", "Constantinople", "Smyrna"],
+        },
+        without_units=("Berlin", "Kiel Coast", "Munich"),
+    )
+
+    run = deploy({"startingBoard": board}).play(_config(maxGameTurns=2, maxNegotiationRounds=3))
+
+    _assert_ended_naturally(run)
+    (elimination,) = run.frames_of("ELIMINATION")
+    assert elimination["phase"] == "1901-WINTER-ADJUSTMENT"
+    assert elimination["payload"] == {"powers": ["GERMANY"]}
+    assert "MarkSoloVictory" not in run.states_entered()
+    # Seven powers play 1901; six play 1902, and the shorter roster still ends each negotiation
+    # after its first round instead of waiting on the missing seventh slot.
+    for year, powers in ((1901, POWERS), (1902, POWERS - {"GERMANY"})):
+        for season in ("SPRING", "FALL"):
+            ready = [
+                frame["payload"]
+                for frame in run.frames_of("NEGOTIATION_READY")
+                if frame["phase"] == f"{year}-{season}-MOVEMENT"
+            ]
+            assert {payload["power"] for payload in ready} == powers
+            assert {payload["round"] for payload in ready} == {1}
+    submitted_1902 = {
+        frame["payload"]["power"]
+        for frame in run.frames_of("ORDER_SUBMITTED")
+        if frame["phase"].startswith("1902-")
+    }
+    assert submitted_1902 == POWERS - {"GERMANY"}
+    assert {s["power"]: s["supplyCenters"] for s in _game_end(run)["standings"]}["GERMANY"] == 0
+
+
+def test_the_last_power_with_supply_centers_wins_before_the_turn_limit(deploy: Deploy) -> None:
+    board = _board(
+        {"FRANCE": ["Brest", "Marseilles", "Paris"]},
+        without_units=tuple(
+            unit["location"]
+            for unit in initialize_standard_game()["units"]
+            if unit["power"] != "FRANCE"
+        ),
+    )
+
+    run = deploy({"startingBoard": board}).play(_config(maxGameTurns=3))
+
+    assert run.status == "SUCCEEDED", run.execution.get("cause")
+    (elimination,) = run.frames_of("ELIMINATION")
+    assert elimination["payload"] == {"powers": sorted(POWERS - {"FRANCE"})}
+    game_end = _game_end(run)
+    assert game_end["reason"] == "LAST_POWER_STANDING"
+    assert game_end["winners"] == ["FRANCE"]
+    states = run.states_entered()
+    assert "MarkLastPowerStanding" in states
+    assert "IncrementTurn" not in states
+    assert run.frames[-1]["type"] == "GAME_END"
+    assert run.frames[-1]["phase"] == "1902-SPRING-MOVEMENT"

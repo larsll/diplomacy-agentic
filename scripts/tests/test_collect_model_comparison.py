@@ -1,10 +1,15 @@
+import json
+from collections.abc import Callable
 from typing import Any
+
+import pytest
 
 from scripts.collect_model_comparison import (
     build_game_row,
     build_seat_rows,
     build_timeline_rows,
     competition_ranks,
+    fetch_game,
     final_standings,
 )
 
@@ -153,3 +158,36 @@ def test_timeline_rows_cover_every_power_with_centers_or_units() -> None:
         ("FRANCE", 2, 1),
         ("GERMANY", 1, 0),
     ]
+
+
+def test_fetch_game_scrubs_the_creator_and_returns_the_frames_in_order(
+    data_tables: tuple[Any, Any], stack_lookup: Callable[..., None]
+) -> None:
+    games, frames = data_tables
+    stack_lookup("scripts.collect_model_comparison")
+    games.put_item(
+        Item={
+            "PK": "GAME#g1",
+            "SK": "META",
+            "status": "COMPLETED",
+            "createdBy": "cognito-sub-1234",
+        }
+    )
+    for number in (2, 1):
+        frames.put_item(Item={"PK": "GAME#g1", "SK": f"FRAME#{number:05d}", "type": "MESSAGE"})
+    frames.put_item(Item={"PK": "GAME#other", "SK": "FRAME#00001", "type": "MESSAGE"})
+
+    game = fetch_game("test", "eu-central-1", "g1")
+
+    assert game["meta"] == {"PK": "GAME#g1", "SK": "META", "status": "COMPLETED"}
+    assert "cognito-sub-1234" not in json.dumps(game, default=str)
+    assert [frame["SK"] for frame in game["frames"]] == ["FRAME#00001", "FRAME#00002"]
+
+
+def test_fetch_game_rejects_an_unknown_game(
+    data_tables: tuple[Any, Any], stack_lookup: Callable[..., None]
+) -> None:
+    stack_lookup("scripts.collect_model_comparison")
+
+    with pytest.raises(LookupError, match="Game missing not found in stage test"):
+        fetch_game("test", "eu-central-1", "missing")
