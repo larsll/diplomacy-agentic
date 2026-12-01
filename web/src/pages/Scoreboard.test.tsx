@@ -41,7 +41,11 @@ describe("Scoreboard", () => {
       frames: [
         frame("BOARD_STATE", {
           phase: "1901-SPRING-MOVEMENT",
-          supplyCenters: { FRANCE: ["Paris"], ENGLAND: ["London", "Liverpool"] },
+          supplyCenters: { FRANCE: ["Paris"], ENGLAND: ["London", "Liverpool", "Edinburgh"] },
+        }),
+        frame("BOARD_STATE", {
+          phase: "1901-FALL-MOVEMENT",
+          supplyCenters: { FRANCE: ["Paris", "Brest", "Marseilles"], ENGLAND: ["London"] },
         }),
       ],
       nextCursor: undefined,
@@ -49,21 +53,24 @@ describe("Scoreboard", () => {
 
     const { container } = renderScoreboard();
 
-    // Wait for the "Supply centers by phase" table to populate, then scope column
-    // assertions to it (the first table) since power names also appear in the
-    // degraded table's header cells.
-    await screen.findByText("1901-SPRING-MOVEMENT");
+    // Scope assertions to the first table; power names also appear in other tables' headers.
+    await screen.findByText("1901-FALL-MOVEMENT");
     const supplyTable = createWrapper(container).findAllTables()[0];
-    const headers = supplyTable.findColumnHeaders().map((h) => h.getElement().textContent ?? "");
-    expect(headers).toContain("Phase");
-    expect(headers).toContain("FRANCE");
-    expect(headers).toContain("ENGLAND");
+    const headers = supplyTable.findColumnHeaders().map((h) => h.getElement().textContent);
+    // Power columns are alphabetical regardless of the order they appear in a frame.
+    expect(headers).toEqual(["Phase", "ENGLAND", "FRANCE"]);
+    const rows = supplyTable.findRows().map((row) =>
+      row.findAll("td").map((cell) => cell.getElement().textContent),
+    );
+    expect(rows).toEqual([
+      ["1901-SPRING-MOVEMENT", "3", "1"],
+      ["1901-FALL-MOVEMENT", "1", "3"],
+    ]);
 
-    // Standings are ranked descending by center count: ENGLAND (2) before FRANCE (1).
+    // Standings use the latest board and rank by centre count, not alphabetically:
+    // FRANCE (3) leads ENGLAND (1), the reverse of both the column order and the first frame.
     expect(screen.getByText(/Current standings/)).toBeInTheDocument();
-    const standings = container.textContent ?? "";
-    expect(standings.match(/ENGLAND: 2/g)).toHaveLength(1);
-    expect(standings.match(/FRANCE: 1/g)).toHaveLength(1);
+    expect(screen.getByText("FRANCE: 3 · ENGLAND: 1")).toBeInTheDocument();
   });
 
   it("aggregates degraded events per power into one row each", async () => {
@@ -72,27 +79,52 @@ describe("Scoreboard", () => {
         frame("DEGRADED_EVENT", { power: "FRANCE", reason: "ILLEGAL_ORDER" }),
         frame("DEGRADED_EVENT", { power: "FRANCE", reason: "ILLEGAL_ORDER" }),
         frame("DEGRADED_EVENT", { power: "GERMANY", reason: "TIMEOUT" }),
+        frame("DEGRADED_EVENT", { power: "FRANCE", reason: "MALFORMED_OUTPUT" }),
+        // An unknown reason must not be counted under any column.
+        frame("DEGRADED_EVENT", { power: "GERMANY", reason: "SOMETHING_NEW" }),
       ],
       nextCursor: undefined,
     });
 
     const { container } = renderScoreboard();
 
-    // The degraded-events table (the last one) has exactly one row per power,
-    // regardless of how many events that power accumulated (FRANCE had two).
-    // Cloudscape mirrors heading text into an aria region, so match by index.
+    // Cloudscape mirrors heading text into an aria region, so wait on findAllByText.
     await screen.findAllByText(/Rules compliance/);
     const degradedTable = createWrapper(container).findAllTables()[1];
-    const rowCount = degradedTable.findRows().length;
-    // Powers are sorted alphabetically: FRANCE is row 1, GERMANY is row 2.
-    const powerColumn = Array.from({ length: rowCount }, (_, i) =>
-      degradedTable.findBodyCell(i + 1, 1)?.getElement().textContent ?? "",
+    await vi.waitFor(() => expect(degradedTable.findRows()).toHaveLength(2));
+    const rows = degradedTable.findRows().map((row) =>
+      row.findAll("td").map((cell) => cell.getElement().textContent),
     );
-    expect(powerColumn.filter((cell) => cell.includes("FRANCE"))).toHaveLength(1);
-    expect(powerColumn.filter((cell) => cell.includes("GERMANY"))).toHaveLength(1);
-    // FRANCE's two ILLEGAL_ORDER events are both reflected in its illegal-orders column.
-    const franceRow = powerColumn.findIndex((cell) => cell.includes("FRANCE")) + 1;
-    expect(degradedTable.findBodyCell(franceRow, 2)?.getElement().textContent).toBe("2");
+    // Row order is insertion order, so compare as a set: [power, illegal, malformed, timeouts].
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        ["FRANCE", "2", "1", "0"],
+        ["GERMANY", "0", "0", "1"],
+      ]),
+    );
+  });
+
+  it("loads every page of frames and uses all of them", async () => {
+    vi.mocked(getFrames)
+      .mockResolvedValueOnce({
+        frames: [frame("DEGRADED_EVENT", { power: "FRANCE", reason: "TIMEOUT" })],
+        nextCursor: "c1",
+      })
+      .mockResolvedValueOnce({
+        frames: [frame("DEGRADED_EVENT", { power: "FRANCE", reason: "TIMEOUT" })],
+        nextCursor: undefined,
+      });
+
+    const { container } = renderScoreboard();
+
+    const degradedTable = createWrapper(container).findAllTables()[1];
+    await vi.waitFor(() => expect(degradedTable.findRows()).toHaveLength(1));
+    expect(degradedTable.findBodyCell(1, 4)?.getElement().textContent).toBe("2");
+    expect(vi.mocked(getFrames).mock.calls).toEqual([
+      ["game-1", undefined],
+      ["game-1", "c1"],
+    ]);
   });
 
   it("shows an empty state for degraded events when none are recorded", async () => {

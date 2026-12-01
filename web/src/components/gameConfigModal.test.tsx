@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -124,13 +124,24 @@ describe("GameConfigModal (issue #119)", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("closes via the accessible close button (keyboard: Tab + Enter)", async () => {
+  it("closes when Enter is pressed on the focused X button", async () => {
     const onClose = vi.fn();
     render(<GameConfigModal visible onClose={onClose} config={CONFIG} modelCatalog={CATALOG} />);
     const user = userEvent.setup();
-    // The `closeAriaLabel` button is the same affordance Escape maps to;
-    // clicking it is the most reliable way to verify dismissal in jsdom.
-    await user.click(screen.getByRole("button", { name: "Close game configuration" }));
+    screen.getByRole("button", { name: "Close game configuration" }).focus();
+    await user.keyboard("{Enter}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes when Escape is pressed", async () => {
+    const onClose = vi.fn();
+    render(<GameConfigModal visible onClose={onClose} config={CONFIG} modelCatalog={CATALOG} />);
+    // Cloudscape matches Escape on the legacy keyCode, which user-event does not populate.
+    fireEvent.keyDown(screen.getByRole("button", { name: "Close game configuration" }), {
+      key: "Escape",
+      code: "Escape",
+      keyCode: 27,
+    });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 

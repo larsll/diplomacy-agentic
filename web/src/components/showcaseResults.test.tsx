@@ -52,8 +52,18 @@ describe("ShowcaseResults", () => {
     expect(text[1]).toContain("+4.0 (ENG)");
     expect(text[2]).toContain("44%");
     expect(text[3]).toContain("68% (105/155)");
-    expect(text[3]).toContain("-");
     expect(text[4]).toContain("10 (winner)");
     expect(text[4]).toContain("6.00");
+
+    // Move success table: columns are Model, Simple, Medium, High, All; the model has
+    // no high-complexity moves, so that cell shows a dash instead of a rate.
+    const cell = (column: number) => tables[3].findBodyCell(1, column)?.getElement().textContent;
+    expect([1, 2, 3, 4, 5].map(cell)).toEqual([
+      "Model One",
+      "68% (105/155)",
+      "81% (25/31)",
+      "-",
+      "70% (130/186)",
+    ]);
   });
 });

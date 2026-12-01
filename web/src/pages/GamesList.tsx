@@ -9,11 +9,12 @@ import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
 import Table from "@cloudscape-design/components/table";
 import { useCollection } from "@cloudscape-design/collection-hooks";
-import type { PropertyFilterProperty, PropertyFilterToken } from "@cloudscape-design/collection-hooks";
+import type { PropertyFilterProperty } from "@cloudscape-design/collection-hooks";
 import { useNavigate } from "react-router-dom";
 
 import type { GameSummary } from "../api";
 import { GAME_STATUS_INDICATOR_TYPE, deleteGame, listGames } from "../api";
+import { matchesToken } from "./gamesFilter";
 
 const STATUSES = Object.keys(GAME_STATUS_INDICATOR_TYPE);
 
@@ -61,80 +62,6 @@ const FILTER_PROPERTIES: readonly PropertyFilterProperty[] = [
 ];
 
 const FILTERING_OPTIONS = STATUSES.map((value) => ({ propertyKey: "status", value, label: value }));
-
-function matchesToken(item: GameSummary, token: PropertyFilterToken): boolean {
-  const key = token.propertyKey;
-  const operator = token.operator;
-  const value = token.value;
-
-  // Free-text token (no property key): fuzzy match across the display fields.
-  if (!key) {
-    const haystack = [item.gameId, item.status, item.createdAt, item.stats?.endReason ?? ""]
-      .join(" ")
-      .toLowerCase();
-    return haystack.includes(String(value).toLowerCase());
-  }
-
-  if (key === "status") {
-    const values: string[] = Array.isArray(value) ? value : [value as string];
-    const matched = values.includes(item.status);
-    return operator === "!=" ? !matched : matched;
-  }
-
-  if (key === "endReason") {
-    const text = (item.stats?.endReason ?? "").toLowerCase();
-    const needle = String(value).toLowerCase();
-    if (operator === ":") return text.includes(needle);
-    if (operator === "!=") return !text.includes(needle);
-    return text === needle;
-  }
-
-  if (key === "turns" || key === "frames") {
-    const actual = key === "turns" ? item.stats?.turnCount : item.stats?.frameCount;
-    if (actual == null) return false;
-    const target = Number(value);
-    if (!Number.isFinite(target)) return true;
-    switch (operator) {
-      case "=": return actual === target;
-      case "!=": return actual !== target;
-      case ">": return actual > target;
-      case ">=": return actual >= target;
-      case "<": return actual < target;
-      case "<=": return actual <= target;
-      default: return true;
-    }
-  }
-
-  if (key === "spend") {
-    const actual = item.totalSpendUsd;
-    const target = Number(value);
-    if (!Number.isFinite(target)) return true;
-    switch (operator) {
-      case "=": return actual === target;
-      case "!=": return actual !== target;
-      case ">": return actual > target;
-      case ">=": return actual >= target;
-      case "<": return actual < target;
-      case "<=": return actual <= target;
-      default: return true;
-    }
-  }
-
-  if (key === "createdAt") {
-    const actual = new Date(item.createdAt).getTime();
-    const target = new Date(value as string).getTime();
-    if (Number.isNaN(target)) return true;
-    switch (operator) {
-      case ">": return actual > target;
-      case ">=": return actual >= target;
-      case "<": return actual < target;
-      case "<=": return actual <= target;
-      default: return true;
-    }
-  }
-
-  return true;
-}
 
 export default function GamesList() {
   const navigate = useNavigate();
