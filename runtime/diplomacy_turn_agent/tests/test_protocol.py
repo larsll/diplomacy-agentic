@@ -19,7 +19,7 @@ from strands.types.exceptions import (
     MaxTokensReachedException,
     ModelThrottledException,
 )
-from year_window import YearWindowConversationManager
+from year_window import DEFAULT_KEEP_YEARS, YearWindowConversationManager
 
 
 def test_parse_request_accepts_harness_messages() -> None:
@@ -93,23 +93,23 @@ def test_entrypoint_uses_the_runtime_session_context(
     ) == {"toolCalls": [], "textOutput": "", "modelInvocations": []}
 
 
-def test_send_messages_uses_the_canonical_message_schema(
+def test_inline_tools_are_exposed_with_the_canonical_schemas(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv(
         "DIPLOMACY_TOOL_NAMES",
         "submit_orders,send_messages,end_negotiation,diary_entry,narrate",
     )
-
-    tools = {tool.tool_spec["name"]: tool for tool in main._inline_tools()}
-
-    assert {name: tool.tool_spec["inputSchema"] for name, tool in tools.items()} == {
-        "submit_orders": main._tool_input_schema("actions.json", "submit_orders"),
-        "send_messages": main._tool_input_schema("actions.json", "send_messages"),
-        "end_negotiation": main._tool_input_schema("actions.json", "end_negotiation"),
-        "diary_entry": main._tool_input_schema("actions.json", "diary_entry"),
-        "narrate": main._tool_input_schema("narrator_actions.json", "narrate"),
+    schema_dir = Path(__file__).parents[3] / "lib" / "agents" / "schema"
+    canonical = {
+        definition["name"]: {"json": definition["inputSchema"]}
+        for file_name in ("actions.json", "narrator_actions.json")
+        for definition in json.loads((schema_dir / file_name).read_text(encoding="utf-8"))
     }
+
+    tools = {tool.tool_spec["name"]: tool.tool_spec["inputSchema"] for tool in main._inline_tools()}
+
+    assert tools == canonical
 
 
 def test_inline_tools_are_returned_from_the_assistant_message(
@@ -405,9 +405,9 @@ def test_real_strands_unavailable_stream_resumes_without_duplicating_the_prompt(
     assert [message["role"] for message in agent.messages] == ["user", "assistant"]
 
 
-def test_stalled_model_stream_is_cancelled_at_the_caller_deadline_and_session_recovers(
+def _run_stalled_turn_then_retry(
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
+) -> tuple[Agent, dict[str, Any], dict[str, Any], float]:
     loaded = BedrockModel(model_id="test", region_name="eu-central-1")
     calls = 0
 
@@ -440,11 +440,32 @@ def test_stalled_model_stream_is_cancelled_at_the_caller_deadline_and_session_re
     started = time.monotonic()
     first = json.loads(asyncio.run(main._run_turn(request, "session")))
     second = json.loads(asyncio.run(main._run_turn(request, "session")))
+    return agent, first, second, time.monotonic() - started
+
+
+def test_stalled_model_stream_is_cancelled_at_the_caller_deadline_and_session_recovers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, first, second, elapsed = _run_stalled_turn_then_retry(monkeypatch)
 
     assert first["stopReason"] == "model_unavailable"
-    assert time.monotonic() - started < 6
+    assert elapsed < 6
     assert "stopReason" not in second
     assert second["textOutput"] == "Ready."
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="#180: a deadline cancel leaves 'Cancelled by user' and the retry re-adds the prompt",
+)
+def test_retry_after_a_cancelled_stream_does_not_duplicate_the_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    agent, _, _, _ = _run_stalled_turn_then_retry(monkeypatch)
+
+    prompts = [m for m in agent.messages if m["role"] == "user"]
+    assert len(prompts) == 1
+    assert "Cancelled by user" not in json.dumps(agent.messages)
 
 
 def test_silent_model_stream_is_cancelled_at_the_deadline_and_frees_the_agent(
@@ -548,6 +569,80 @@ def test_session_agent_is_bound_to_its_first_model(monkeypatch: pytest.MonkeyPat
     assert get_agent("session", "actor", "global.openai.gpt-5.6-terra") is first
     with pytest.raises(ValueError, match="bound to model"):
         get_agent("session", "actor", "global.anthropic.claude-sonnet-5")
+
+
+def test_factory_agent_applies_the_requested_memory_window_and_checkpoints(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaded = BedrockModel(model_id="test", region_name="eu-central-1")
+
+    def answered_stream() -> Iterator[dict[str, object]]:
+        yield {"messageStart": {"role": "assistant"}}
+        yield {"contentBlockStart": {"contentBlockIndex": 0, "start": {}}}
+        yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "Ready."}}}
+        yield {"contentBlockStop": {"contentBlockIndex": 0}}
+        yield {"messageStop": {"stopReason": "end_turn"}}
+
+    monkeypatch.setattr(loaded.client, "converse_stream", lambda **_: {"stream": answered_stream()})
+    monkeypatch.setattr(main, "load_model", lambda model_id, provider=None: loaded)
+    monkeypatch.setattr(main, "get_memory_session_manager", lambda *_: None)
+    monkeypatch.setenv("DIPLOMACY_ROLE", "GERMANY")
+    monkeypatch.setenv("DIPLOMACY_TOOL_NAMES", "submit_orders")
+    get_agent = main.agent_factory()
+    monkeypatch.setattr(main, "get_or_create_agent", get_agent)
+
+    def run(**extra: object) -> None:
+        request = parse_request(
+            _turn_payload(messages=[{"role": "user", "content": [{"text": "Hi."}]}], **extra)
+        )
+        asyncio.run(main._run_turn(request, "session"))
+
+    agent = get_agent("session", "actor", "global.anthropic.claude-sonnet-5")
+
+    assert isinstance(agent.conversation_manager, YearWindowConversationManager)
+    assert agent._checkpointing is True
+    assert agent.conversation_manager.keep_years == DEFAULT_KEEP_YEARS
+
+    run(memoryWindowYears=2)
+    assert agent.conversation_manager.keep_years == 2
+
+    run()
+    assert agent.conversation_manager.keep_years == DEFAULT_KEEP_YEARS
+
+
+def test_a_year_rollover_through_run_turn_trims_to_the_requested_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaded = BedrockModel(model_id="test", region_name="eu-central-1")
+
+    def answered_stream() -> Iterator[dict[str, object]]:
+        yield {"messageStart": {"role": "assistant"}}
+        yield {"contentBlockStart": {"contentBlockIndex": 0, "start": {}}}
+        yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "Ready."}}}
+        yield {"contentBlockStop": {"contentBlockIndex": 0}}
+        yield {"messageStop": {"stopReason": "end_turn"}}
+
+    monkeypatch.setattr(loaded.client, "converse_stream", lambda **_: {"stream": answered_stream()})
+    monkeypatch.setattr(main, "load_model", lambda model_id, provider=None: loaded)
+    monkeypatch.setattr(main, "get_memory_session_manager", lambda *_: None)
+    monkeypatch.setenv("DIPLOMACY_ROLE", "GERMANY")
+    monkeypatch.setenv("DIPLOMACY_TOOL_NAMES", "submit_orders")
+    get_agent = main.agent_factory()
+    monkeypatch.setattr(main, "get_or_create_agent", get_agent)
+
+    for year in (1901, 1902, 1903):
+        prompt = f"{year}-SPRING-MOVEMENT Orders."
+        request = parse_request(
+            _turn_payload(
+                messages=[{"role": "user", "content": [{"text": prompt}]}], memoryWindowYears=1
+            )
+        )
+        asyncio.run(main._run_turn(request, "session"))
+
+    agent = get_agent("session", "actor", "global.anthropic.claude-sonnet-5")
+    prompts = [m["content"][0]["text"] for m in agent.messages if m["role"] == "user"]
+    assert prompts == ["1902-SPRING-MOVEMENT Orders.", "1903-SPRING-MOVEMENT Orders."]
+    assert agent.conversation_manager.removed_message_count == 2
 
 
 def test_truncation_returns_usage_but_never_partial_tool_calls(

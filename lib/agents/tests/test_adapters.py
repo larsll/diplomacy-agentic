@@ -696,6 +696,23 @@ def test_builds_context_states_the_required_disband_count() -> None:
     assert "must DISBAND 1" in prompt
 
 
+@pytest.mark.parametrize("required_count", [0, None])
+def test_builds_context_without_a_build_or_disband_quota_is_generic(
+    required_count: int | None,
+) -> None:
+    prompt = _render_turn_context(
+        {
+            "phase": "builds",
+            "requiredCount": required_count,
+            "gameState": {"map": "standard", "phase": "1901-WINTER-ADJUSTMENT"},
+        }
+    )
+
+    assert "BUILD (with 'unitType' and 'location') or DISBAND orders" in prompt
+    assert "BUILD up to" not in prompt
+    assert "must DISBAND" not in prompt
+
+
 def test_builds_context_retry_prompt_states_the_rejection_reason() -> None:
     prompt = _render_turn_context(
         {
@@ -1835,14 +1852,13 @@ def test_orders_turn_survives_confirmation_call_client_error(
 ) -> None:
     # Regression: the confirmation call (second invoke) raising a ClientError - e.g. the
     # harness's streaming "maximum token limit" EventStreamError - must not degrade the turn,
-    # because the orders were already validated and persisted before it ran. (Game
-    # 0a477edd, GERMANY nova-pro: valid orders were clobbered by a HOLD fallback for exactly
-    # this reason.)
-    def _confirmation_failure(*_args: Any, **_kwargs: Any) -> None:
-        raise ClientError(
-            {"Error": {"Code": "runtimeClientError", "Message": "maximum token limit"}},
-            "InvokeHarness",
-        )
+    # because the orders were already validated before it ran. (Game 0a477edd, GERMANY
+    # nova-pro: valid orders were clobbered by a HOLD fallback for exactly this reason.)
+    # Mock only raises exception *instances* from a side_effect list.
+    confirmation_failure = ClientError(
+        {"Error": {"Code": "runtimeClientError", "Message": "maximum token limit"}},
+        "InvokeHarness",
+    )
 
     harness_client = Mock()
     harness_client.invoke_harness.side_effect = [
@@ -1851,7 +1867,7 @@ def test_orders_turn_survives_confirmation_call_client_error(
                 "tool-1", "submit_orders", '{"orders":[{"type":"HOLD","location":"Berlin"}]}'
             )
         },
-        _confirmation_failure,
+        confirmation_failure,
     ]
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
     monkeypatch.setattr("agents.harness_bridge.orders._validate_orders", Mock(return_value=None))
@@ -1872,6 +1888,7 @@ def test_orders_turn_survives_confirmation_call_client_error(
     )
 
     assert result == {"power": "GERMANY", "orders": [{"type": "HOLD", "location": "Berlin"}]}
+    assert harness_client.invoke_harness.call_count == 2
     # The valid ORDER_SUBMITTED frame was written and NOT followed by a degraded fallback.
     frames = [call.args[1][0] for call in write_frames.call_args_list if len(call.args) > 1]
     assert any(f["type"] == "ORDER_SUBMITTED" for f in frames)
@@ -2697,6 +2714,60 @@ def test_diary_turn_handler_degrades_after_repeated_degenerate_summaries(
     assert frame["payload"]["reason"] == "MALFORMED_OUTPUT"
     assert "too brief" in frame["payload"]["detail"]
     assert frame["payload"]["fallback"] == "SKIP"
+
+
+def _run_diary_or_narrator(
+    monkeypatch: pytest.MonkeyPatch, handler: Any, tool: str, tool_input: dict[str, str]
+) -> tuple[Any, Mock, list[dict[str, Any]]]:
+    harness_client = Mock()
+    harness_client.invoke_harness.return_value = {
+        "stream": _tool_use_stream("tool-1", tool, json.dumps(tool_input))
+    }
+    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
+    write_frames_mock = Mock()
+    for module in ("diary", "narrator", "degrade"):
+        monkeypatch.setattr(f"agents.harness_bridge.{module}.write_frames", write_frames_mock)
+
+    result = handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/x",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
+            "config": {"timing": {"modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+    frames = [frame for call in write_frames_mock.call_args_list for frame in call.args[1]]
+    return result, harness_client, frames
+
+
+@pytest.mark.parametrize(("length", "accepted"), [(9, False), (10, True)])
+def test_diary_summary_minimum_length_boundary(
+    monkeypatch: pytest.MonkeyPatch, length: int, accepted: bool
+) -> None:
+    result, client, frames = _run_diary_or_narrator(
+        monkeypatch, diary_turn_handler, "diary_entry", {"summary": "x" * length, "plan": "p"}
+    )
+
+    assert result == {"written": accepted}
+    assert [frame["type"] for frame in frames] == ["DIARY_ENTRY" if accepted else "DEGRADED_EVENT"]
+    # An accepted entry costs the call plus its confirmation; a rejected one is re-asked.
+    assert client.invoke_harness.call_count == (2 if accepted else 3)
+
+
+@pytest.mark.parametrize(("length", "accepted"), [(2, False), (3, True)])
+@pytest.mark.parametrize("short_field", ["overview", "summary"])
+def test_narration_fields_minimum_length_boundary(
+    monkeypatch: pytest.MonkeyPatch, length: int, accepted: bool, short_field: str
+) -> None:
+    narration = {"overview": "o" * 20, "summary": "s" * 20, short_field: "x" * length}
+    _, client, frames = _run_diary_or_narrator(
+        monkeypatch, narrator_turn_handler, "narrate", narration
+    )
+
+    assert [frame["type"] for frame in frames] == ["NARRATION" if accepted else "DEGRADED_EVENT"]
+    assert client.invoke_harness.call_count == (2 if accepted else 3)
 
 
 def test_orders_turn_handler_replays_last_toolUse_turn_on_illegal_order_retry(

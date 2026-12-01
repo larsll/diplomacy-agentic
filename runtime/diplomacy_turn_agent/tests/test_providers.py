@@ -5,7 +5,6 @@ from collections.abc import AsyncIterator
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 
-import credentials as credentials_module
 import httpx
 import main
 import model
@@ -288,24 +287,30 @@ def test_repeated_auth_rejection_is_a_provider_auth_failure_without_the_key(
     assert raised.value.__cause__ is None and raised.value.__suppress_context__
 
 
-def test_cross_origin_redirects_do_not_forward_the_authorization_header() -> None:
+def test_cross_origin_redirects_do_not_forward_the_provider_key(
+    monkeypatch: pytest.MonkeyPatch, secrets_store: ProviderCredentials
+) -> None:
+    monkeypatch.setattr(model, "_catalog", lambda: [_external_entry()])
+    client_args = model.load_model("gpt-oss:120b", "ollama-cloud")._resolve_client_args()
+    provider_host = httpx.URL(client_args["base_url"]).host
     seen: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        if request.url.host == "api.example.test":
+        if request.url.host == provider_host:
             return httpx.Response(302, headers={"location": "https://evil.example.test/steal"})
         return httpx.Response(200, json={"object": "list", "data": []})
 
-    client = openai.OpenAI(
-        base_url="https://api.example.test/v1",
-        api_key=SENTINEL,
-        max_retries=0,
-        http_client=httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True),
-    )
-    client.models.list()
+    async def list_models() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), follow_redirects=True
+        ) as http_client:
+            await openai.AsyncOpenAI(**client_args, http_client=http_client).models.list()
 
-    assert [request.url.host for request in seen] == ["api.example.test", "evil.example.test"]
+    asyncio.run(list_models())
+
+    assert [request.url.host for request in seen] == [provider_host, "evil.example.test"]
+    assert seen[0].headers["authorization"] == f"Bearer {SENTINEL}"
     assert "authorization" not in seen[1].headers
 
 
@@ -508,7 +513,3 @@ def test_a_session_cannot_switch_providers_for_the_same_model_id(
     assert get_agent("session", "actor", "shared", "bedrock-mantle") is first
     with pytest.raises(ValueError, match="bound to model bedrock-mantle/shared"):
         get_agent("session", "actor", "shared", "ollama-cloud")
-
-
-def test_credentials_module_exposes_a_process_wide_store() -> None:
-    assert credentials_module.credentials() is credentials_module.credentials()

@@ -287,3 +287,64 @@ def test_a_smaller_window_on_a_restored_session_trims_without_corruption() -> No
     assert "1901 SPRING summary" in _text(agent.messages[0])
     assert "1903 SPRING summary" in _text(agent.messages[0])
     assert "1904 SPRING summary" not in _text(agent.messages[0])
+
+
+@pytest.mark.parametrize("keep_years", [0, -1])
+def test_a_window_below_one_year_is_rejected(keep_years: int) -> None:
+    with pytest.raises(ValueError, match="at least 1"):
+        YearWindowConversationManager(keep_years=keep_years)
+
+
+def test_the_digest_labels_each_entry_with_the_phase_it_was_written_before() -> None:
+    manager = YearWindowConversationManager(keep_years=1)
+    agent = _agent(_history(1901, 1903), manager)
+
+    manager.apply_management(agent)
+
+    digest = _text(agent.messages[0])
+    assert "[written before 1901-FALL-MOVEMENT]\nSummary: 1901 SPRING summary" in digest
+    assert "[written before 1901-WINTER-MOVEMENT]\nSummary: 1901 FALL summary" in digest
+
+
+def test_a_diary_written_before_any_phase_prompt_gets_a_generic_label() -> None:
+    history = [
+        _tool_call("diary_entry", "early", {"summary": "early note", "plan": ""}),
+        _tool_result("early"),
+        *_history(1901, 1903),
+    ]
+    manager = YearWindowConversationManager(keep_years=1)
+    agent = _agent(history, manager)
+
+    manager.apply_management(agent)
+
+    assert "[written before an earlier phase]\nSummary: early note" in _text(agent.messages[0])
+
+
+def test_the_kept_history_never_opens_with_a_tool_result() -> None:
+    mixed_start: Message = {
+        "role": "user",
+        "content": [
+            {"toolResult": {"toolUseId": "t", "status": "success", "content": [{"text": "ok"}]}},
+            {"text": "1902-SPRING-MOVEMENT Negotiation round 1."},
+        ],
+    }
+    history = [*_year(1901), mixed_start, *_year(1902)[1:], *_year(1903)]
+    manager = YearWindowConversationManager(keep_years=1)
+    agent = _agent(history, manager)
+
+    manager.apply_management(agent)
+
+    kept = agent.messages[2:]
+    assert kept[0]["role"] == "user" and "toolResult" not in kept[0]["content"][0]
+    assert "1902-SPRING-MOVEMENT Negotiation round 2" in _text(kept[0])
+
+
+def test_overflow_keeps_at_most_the_window_when_many_years_are_held() -> None:
+    manager = YearWindowConversationManager(keep_years=1)
+    agent = _agent(_history(1901, 1905), manager)
+
+    manager.reduce_context(agent, ContextWindowOverflowException("too long"))
+
+    kept = _real_messages(agent)
+    assert "1904-SPRING-MOVEMENT" in _text(kept[0])
+    assert not any("1903-" in _text(m) for m in kept if m["content"][0].get("text"))
