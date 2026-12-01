@@ -422,7 +422,7 @@ describe.each(["dev", "prod"] as const)("%s game initialization workflow", (name
     }
   });
 
-  test("catch-written degraded frames report the throttling attempts that failed", () => {
+  test("catch-written degraded frames report the throttling attempts that failed (retries live in the turn Lambda)", () => {
     const app = new App();
     const stage = new AiDiplomacyStage(app, namespace, {
       env: { account: "111111111111", region: "eu-central-1" },
@@ -434,6 +434,7 @@ describe.each(["dev", "prod"] as const)("%s game initialization workflow", (name
 
     type TelemetryState = {
       Type?: string;
+      TimeoutSeconds?: number;
       Retry?: { ErrorEquals: string[]; MaxAttempts: number }[];
       Parameters?: { infraFailure?: Record<string, unknown> };
       ItemProcessor?: { States: Record<string, TelemetryState> };
@@ -449,13 +450,18 @@ describe.each(["dev", "prod"] as const)("%s game initialization workflow", (name
     };
     collect(stateMachineStates(orchestrationTemplate));
 
-    const throttlingAttempts = tasks.flatMap(([, state]) =>
-      (state.Retry ?? [])
-        .filter((retry) => retry.ErrorEquals.includes("BedrockThrottlingError"))
-        .map((retry) => retry.MaxAttempts),
+    // The turn Lambda retries throttling itself, so no state may also retry it in Step Functions
+    // (that would drop the failed attempts from the frame's failedCallCount).
+    const throttlingRetries = tasks.flatMap(([, state]) =>
+      (state.Retry ?? []).filter((retry) => retry.ErrorEquals.includes("BedrockThrottlingError")),
     );
-    expect(throttlingAttempts).toHaveLength(7);
-    expect(new Set(throttlingAttempts)).toEqual(new Set([4]));
+    expect(throttlingRetries).toEqual([]);
+
+    const turnTasks = tasks.filter(([name]) => /^Invoke.*Turn$/.test(name));
+    expect(turnTasks.map(([name]) => name)).toHaveLength(7);
+    for (const [name, state] of turnTasks) {
+      expect({ name, timeout: state.TimeoutSeconds }).toEqual({ name, timeout: 620 });
+    }
 
     const infraFailures = tasks.filter(([name]) => /^Write.*InfraFailure$/.test(name));
     expect(infraFailures.map(([name]) => name)).toHaveLength(7);
@@ -512,12 +518,12 @@ describe.each(["dev", "prod"] as const)("%s game initialization workflow", (name
     orchestrationTemplate.hasResourceProperties("AWS::Lambda::Function", {
       Handler: "agents.harness_bridge.negotiation_turn_handler",
       Runtime: "python3.14",
-      Timeout: 240,
+      Timeout: 600,
     });
     orchestrationTemplate.hasResourceProperties("AWS::Lambda::Function", {
       Handler: "agents.harness_bridge.orders_turn_handler",
       Runtime: "python3.14",
-      Timeout: 240,
+      Timeout: 600,
       Environment: {
         Variables: Match.objectLike({
           ENGINE_FUNCTION_NAME: Match.anyValue(),
@@ -527,7 +533,7 @@ describe.each(["dev", "prod"] as const)("%s game initialization workflow", (name
     orchestrationTemplate.hasResourceProperties("AWS::Lambda::Function", {
       Handler: "agents.harness_bridge.retreats_turn_handler",
       Runtime: "python3.14",
-      Timeout: 240,
+      Timeout: 600,
       Environment: {
         Variables: Match.objectLike({
           ENGINE_FUNCTION_NAME: Match.anyValue(),
@@ -537,7 +543,7 @@ describe.each(["dev", "prod"] as const)("%s game initialization workflow", (name
     orchestrationTemplate.hasResourceProperties("AWS::Lambda::Function", {
       Handler: "agents.harness_bridge.builds_turn_handler",
       Runtime: "python3.14",
-      Timeout: 240,
+      Timeout: 600,
       Environment: {
         Variables: Match.objectLike({
           ENGINE_FUNCTION_NAME: Match.anyValue(),
@@ -547,12 +553,12 @@ describe.each(["dev", "prod"] as const)("%s game initialization workflow", (name
     orchestrationTemplate.hasResourceProperties("AWS::Lambda::Function", {
       Handler: "agents.harness_bridge.narrator_turn_handler",
       Runtime: "python3.14",
-      Timeout: 240,
+      Timeout: 600,
     });
     orchestrationTemplate.hasResourceProperties("AWS::Lambda::Function", {
       Handler: "agents.harness_bridge.diary_turn_handler",
       Runtime: "python3.14",
-      Timeout: 240,
+      Timeout: 600,
     });
     orchestrationTemplate.hasResourceProperties("AWS::IAM::Policy", {
       PolicyDocument: {

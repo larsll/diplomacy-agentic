@@ -16,7 +16,7 @@ from unittest.mock import Mock
 
 import boto3
 import pytest
-from botocore.exceptions import ConnectTimeoutError, ReadTimeoutError
+from botocore.exceptions import ClientError, ConnectTimeoutError, ReadTimeoutError
 
 from agents.adapter_types import (
     AgentBusyError,
@@ -557,6 +557,37 @@ def test_the_safety_net_lets_throttling_reach_step_functions(
     with pytest.raises(BedrockThrottlingError):
         stage.handler(stage.event(retry_limit=0), None)
 
+    rig.frames.assert_not_called()
+
+
+@pytest.mark.parametrize("stage", _STAGE_PARAMS)
+def test_a_throttled_call_is_retried_in_process_and_counted_as_failed(
+    stage: _Stage, rig: _Rig, throttling_sleep: Mock
+) -> None:
+    throttled = ClientError({"Error": {"Code": "ThrottlingException"}}, "InvokeHarness")
+    rig.harness = _Harness([throttled, throttled, _submit(stage.legal)])
+
+    result = stage.handler(stage.event(retry_limit=1), None)
+
+    assert result == {"power": stage.power, "orders": stage.legal}
+    assert [call.args[0] for call in throttling_sleep.call_args_list] == [2.0, 4.0]
+    (frame,) = rig.written()
+    assert frame["type"] == "ORDER_SUBMITTED"
+    assert frame["payload"]["tokenUsage"]["failedCallCount"] == 2
+
+
+@pytest.mark.parametrize("stage", _STAGE_PARAMS)
+def test_throttling_retries_are_budgeted_per_turn(
+    stage: _Stage, rig: _Rig, throttling_sleep: Mock
+) -> None:
+    throttled = ClientError({"Error": {"Code": "ThrottlingException"}}, "InvokeHarness")
+    rig.harness = _Harness([throttled] * 5)
+
+    with pytest.raises(BedrockThrottlingError):
+        stage.handler(stage.event(retry_limit=1), None)
+
+    assert len(rig.harness.calls) == 5
+    assert [call.args[0] for call in throttling_sleep.call_args_list] == [2.0, 4.0, 8.0, 16.0]
     rig.frames.assert_not_called()
 
 

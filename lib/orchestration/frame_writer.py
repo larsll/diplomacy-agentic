@@ -25,8 +25,9 @@ def _with_infra_failure_usage(
     """Attach `tokenUsage` to a Step Functions Catch frame so retry statistics can count it.
 
     The turn Lambda raised before writing an outcome frame, so the Runtime's own failed-call
-    count is lost. Each Step Functions attempt is one request that failed, and only
-    `BedrockThrottlingError` is retried, so this is a lower bound on failed Runtime calls.
+    count is lost. Only `BedrockThrottlingError` is retried (in the turn Lambda, 4 retries before it
+    propagates), so a throttling failure is 1 + 4 failed attempts and any other error is 1. This is
+    a lower bound on failed Runtime calls.
     """
     infra_failure = event.get("infraFailure")
     payload = frame.get("payload")

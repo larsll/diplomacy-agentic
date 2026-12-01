@@ -147,8 +147,8 @@ Example payloads:
 // records. See agents-and-prompts.md for what the counter does and does not observe.
 // A DEGRADED_EVENT written by a Step Functions Catch (the turn Lambda failed before writing an
 // outcome frame; `reason: TIMEOUT`) also carries tokenUsage with `modelCallCount: 0`. Its
-// `failedCallCount` is the number of failed Step Functions attempts: 1 + the 4 retries after
-// `BedrockThrottlingError`, 1 for any other error (set by the frame writer from the Catch's
+// `failedCallCount` is the number of failed attempts: 1 + the 4 in-process retries after
+// `BedrockThrottlingError` (retries exhausted), 1 for any other error (set by the frame writer from the Catch's
 // `infraFailure` input). It is a lower bound on failed Runtime calls, and `modelId` is absent for
 // the Narrator.
 

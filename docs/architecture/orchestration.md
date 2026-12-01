@@ -85,13 +85,18 @@ independently jest/synth/smoke-tested.
 
 - **Throttling** (`ThrottlingException`/HTTP 429 from Bedrock) is infrastructure-level and
   transient — it says nothing about model quality and must never count toward the
-  compliance/degradation metric. Handled with a native Step Functions `Retry` block on every
-  model-invoking Task state, silent, no `DEGRADED_EVENT` frame.
+  compliance/degradation metric. Retried inside the turn Lambda (`harness_bridge/client.py`: 4
+  retries, 2 s then doubling backoff, one budget per turn), silent, no `DEGRADED_EVENT` frame.
+  Each failed attempt is counted in the frame's `tokenUsage.failedCallCount`, so recovered
+  throttling is visible as technical retries. The Step Functions Task states carry no
+  `BedrockThrottlingError` `Retry` (a Step Functions retry cannot report its attempt count to the
+  next attempt). The turn Lambdas run for up to 600 s and the Task states time out at 620 s, to
+  cover five throttled calls (each up to the model-call deadline), the backoff and a final call.
 - **Model-quality failures** (illegal order, malformed tool call, genuine timeout after throttling
   retries are exhausted) are the business-level `Catch` → retry-with-correction →
   `DEGRADED_EVENT` + fallback-to-hold path above. These *do* count toward the compliance metric.
-- The `Retry` block sits closer to the Task state (handles the transient condition first); only an
-  error surviving it reaches the `Catch` that drives degraded-event logic. See
+- A throttling error that survives the in-process retries fails the Lambda and reaches the `Catch`
+  that writes the degraded frame; the `Catch` reports the 1 + 4 failed attempts. See
   [../adr/0009-degraded-and-compliance-are-one-signal.md](../adr/0009-degraded-and-compliance-are-one-signal.md).
 - **Busy Runtime agent** (`ConcurrencyException`: an earlier call still holds the power's single
   Agent) is neither throttling nor a timeout. The Runtime returns `stopReason: "agent_busy"`, the
@@ -106,9 +111,9 @@ independently jest/synth/smoke-tested.
   only when the Lambda itself never gets to degrade the turn (throttling retries exhausted, crash,
   out-of-memory, or the Lambda/task timeout), so a disband turn that fails this way is labelled
   `SKIP`. It is rare and cosmetic: the engine still disbands the right units through civil
-  disorder and records them as `SYSTEM_DEFAULT`. Tracked in #212. Only Bedrock throttling and
-  CDK's default Lambda service-exception errors are retried; other failures go straight to the
-  Catch.
+  disorder and records them as `SYSTEM_DEFAULT`. Tracked in #212. Only Bedrock throttling (inside
+  the turn Lambda) and CDK's default Lambda service-exception errors are retried; other failures
+  go straight to the Catch.
 - **External provider credential failures** (`ollama-cloud`, `huggingface`): the Runtime returns
   `stopReason: "provider_not_configured"` (secret missing, empty, malformed, or unreadable) or
   `"provider_auth_failed"` (the provider rejected the key after one refresh). The bridge raises
@@ -144,9 +149,10 @@ diary/retreat/build block), and every year-end (after `IncrementTurn`), all of w
 
 - **JSONata** expressions against `$states.input`/`$states.result` for all Choice/Map conditions —
   keeps timing config genuinely data-driven instead of hardcoded into the ASL.
-- Every model-invoking Task state gets both a `Retry` block (throttling) and a `Catch` for
+- Every model-invoking Task state gets a `Catch` for
   `AgentTimeoutError`/`AgentMalformedOutputError` routing to the degraded-event + hold path, plus a
-  `TimeoutSeconds` from `$.timing.modelCallTimeoutSeconds`.
+  `TimeoutSeconds` from `$.timing.modelCallTimeoutSeconds`. Throttling is retried inside the turn
+  Lambda, not by a `Retry` block.
 - Spend tracking: the Harness-invocation accounting handler writes token usage back to
   `Games.totalSpendUsd` via atomic `UpdateItem` (`ADD totalSpendUsd :cost`) immediately after each
   agent turn, using the static pricing table.
