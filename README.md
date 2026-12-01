@@ -7,6 +7,12 @@ Harness + Memory, and `pydip` for rules-exact adjudication.
 
 ![Game 3: Claude Opus 5.5 wins as France](docs/evaluation/game3-france-win.webp)
 
+## Architecture
+
+![AWS architecture](docs/architecture/aws-architecture.png)
+
+See [docs/architecture/README.md](docs/architecture/README.md) for the component docs.
+
 ## Repository layout
 
 - `cdk/` — CDK app (TypeScript): data, engine, agent, orchestration, api, and web stacks.
