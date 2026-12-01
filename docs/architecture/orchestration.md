@@ -100,6 +100,15 @@ independently jest/synth/smoke-tested.
   `UNEXPECTED_ERROR` it is infrastructure-side and not in the Scoreboard's compliance counts. The
   Runtime enforces the per-call deadline with a hard cancel, so an abandoned call releases the
   Agent shortly after the deadline even when the provider stream is silent.
+- **Known limitation: infrastructure-failure label on Winter disbands.** The Step Functions
+  `Catch` on the builds turn (`WriteBuildsInfraFailure`) always writes `fallback: SKIP`. The
+  Lambda safety net labels the fallback `DISBAND` when disbands are owed, but the Catch is reached
+  only when the Lambda itself never gets to degrade the turn (throttling retries exhausted, crash,
+  out-of-memory, or the Lambda/task timeout), so a disband turn that fails this way is labelled
+  `SKIP`. It is rare and cosmetic: the engine still disbands the right units through civil
+  disorder and records them as `SYSTEM_DEFAULT`. Tracked in #212. Only Bedrock throttling and
+  CDK's default Lambda service-exception errors are retried; other failures go straight to the
+  Catch.
 - **External provider credential failures** (`ollama-cloud`, `huggingface`): the Runtime returns
   `stopReason: "provider_not_configured"` (secret missing, empty, malformed, or unreadable) or
   `"provider_auth_failed"` (the provider rejected the key after one refresh). The bridge raises

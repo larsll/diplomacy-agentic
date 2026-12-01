@@ -81,7 +81,11 @@ negotiation_turn_handler = _safety_net(
 )
 orders_turn_handler = _safety_net(_orders_turn_handler, _write_orders_degraded)
 retreats_turn_handler = _safety_net(_retreats_turn_handler, _write_retreats_degraded)
-builds_turn_handler = _safety_net(_builds_turn_handler, _write_builds_degraded)
+builds_turn_handler = _safety_net(
+    _builds_turn_handler,
+    _write_builds_degraded,
+    degrade_extras=lambda event: {"required_count": event.get("requiredCount")},
+)
 # narrator_turn_handler has no `power` and its degrade helper takes previousSummary instead.
 narrator_turn_handler = _safety_net(
     _narrator_turn_handler, _write_narrator_degraded, requires_power=False

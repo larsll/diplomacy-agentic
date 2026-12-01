@@ -1,6 +1,7 @@
 """Builds-phase turn handler, including the build-forfeiture confirmation flow (issue #33)."""
 
 import enum
+import functools
 import logging
 from datetime import UTC, datetime
 from typing import Any
@@ -71,6 +72,33 @@ def _maybe_confirm_build_forfeiture(
     if not (isinstance(required_count, int) and required_count > 0):
         return None
     return _confirm_build_forfeiture(event, game_id, power, phase, model_invocations)
+
+
+def _write_confirmed_forfeit(
+    game_id: str,
+    power: str,
+    phase: str,
+    model_invocations: list[RuntimeModelInvocation],
+) -> dict[str, Any]:
+    """Record an explicitly confirmed forfeiture as a clean empty submission, not a degrade.
+
+    The agent chose to forfeit on the re-ask, which is the same outcome as a first-attempt
+    empty sheet that was then confirmed, so it must not surface as a TIMEOUT/MALFORMED_OUTPUT.
+    """
+    payload: dict[str, Any] = {"power": power, "orders": []}
+    add_token_usage(payload, model_invocations)
+    write_frames(
+        game_id,
+        [
+            {
+                "type": "ORDER_SUBMITTED",
+                "phase": phase,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "payload": payload,
+            }
+        ],
+    )
+    return {"power": power, "orders": []}
 
 
 def _confirm_build_forfeiture(
@@ -274,6 +302,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
         }
     ]
     model_invocations: list[RuntimeModelInvocation] = ModelInvocationLog()
+    write_degraded = functools.partial(_write_builds_degraded, required_count=required_count)
 
     for attempt in range(retry_limit + 1):
         try:
@@ -295,7 +324,9 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             )
             if isinstance(confirmed, dict):
                 return confirmed
-            return _write_builds_degraded(
+            if confirmed is _ForfeitOutcome.CONFIRMED:
+                return _write_confirmed_forfeit(game_id, power, phase, model_invocations)
+            return write_degraded(
                 game_id, power, phase, "TIMEOUT", model_invocations=model_invocations
             )
         except AgentMalformedOutputError as error:
@@ -306,7 +337,9 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 )
                 if isinstance(confirmed, dict):
                     return confirmed
-                return _write_builds_degraded(
+                if confirmed is _ForfeitOutcome.CONFIRMED:
+                    return _write_confirmed_forfeit(game_id, power, phase, model_invocations)
+                return write_degraded(
                     game_id,
                     power,
                     phase,
@@ -325,8 +358,9 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
         )
         if submit_orders_call is None or "orders" not in submit_orders_call["input"]:
             detail = (
-                "You did not call submit_orders this turn. Call submit_orders with exactly one "
-                "BUILD or DISBAND order for every unit you control."
+                "You did not call submit_orders this turn. Call submit_orders with your "
+                "BUILD orders (up to the number you are owed) or exactly the number of DISBAND "
+                "orders you must make."
             )
             if attempt == retry_limit:
                 # Issue #33: a final no-tool sheet forfeits the build quota.
@@ -335,7 +369,9 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 )
                 if isinstance(confirmed, dict):
                     return confirmed
-                return _write_builds_degraded(
+                if confirmed is _ForfeitOutcome.CONFIRMED:
+                    return _write_confirmed_forfeit(game_id, power, phase, model_invocations)
+                return write_degraded(
                     game_id,
                     power,
                     phase,
@@ -385,7 +421,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 if isinstance(confirmed, dict):
                     return confirmed
                 if isinstance(confirmed, _ForfeitFailure):
-                    return _write_builds_degraded(
+                    return write_degraded(
                         game_id,
                         power,
                         phase,
@@ -457,11 +493,13 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             )
             if isinstance(confirmed, dict):
                 return confirmed
+            if confirmed is _ForfeitOutcome.CONFIRMED:
+                return _write_confirmed_forfeit(game_id, power, phase, model_invocations)
             # Issue #53 follow-up: a re-ask's own illegal resubmission must degrade with its own
             # detail/warnings, not the stale ones from the pre-confirmation attempt that
             # prompted the re-ask.
             if isinstance(confirmed, _ForfeitFailure):
-                return _write_builds_degraded(
+                return write_degraded(
                     game_id,
                     power,
                     phase,
@@ -471,7 +509,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                     rejected=confirmed.rejected,
                     model_invocations=model_invocations,
                 )
-            return _write_builds_degraded(
+            return write_degraded(
                 game_id,
                 power,
                 phase,

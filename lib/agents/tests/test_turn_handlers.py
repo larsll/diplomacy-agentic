@@ -325,7 +325,7 @@ class _Stage:
     label: str
     event_extra: dict[str, Any] = field(default_factory=dict)
     # Harness answers after a final illegal sheet that has nothing salvageable. The builds stage
-    # re-asks the agent to confirm the forfeiture, and here the agent confirms an empty sheet.
+    # re-asks the agent to confirm the forfeiture, and here the agent re-submits the illegal sheet.
     after_illegal: tuple[Any, ...] = ()
     timeout_calls: int = 1
 
@@ -368,13 +368,13 @@ _STAGES = [
         state=_build_state,
         legal=[{"type": "BUILD", "location": "Berlin", "unitType": "ARMY"}],
         illegal=[{"type": "BUILD", "location": "Munich", "unitType": "ARMY"}],
-        fallback="DISBAND",
+        fallback="SKIP",
         label="BUILDS",
         event_extra={
             "requiredCount": 1,
             "availableBuildLocations": [{"territory": "Berlin", "army": "Berlin"}],
         },
-        after_illegal=(_submit([]),),
+        after_illegal=(_submit([{"type": "BUILD", "location": "Munich", "unitType": "ARMY"}]),),
         timeout_calls=2,
     ),
 ]
@@ -667,3 +667,96 @@ def test_negotiation_sending_exactly_the_round_cap_is_accepted(negotiation_rig: 
 
     assert result == {"written": 2, "ready": False}
     assert len(negotiation_rig.harness.calls) == 2
+
+
+def _disband_event(retry_limit: int) -> dict[str, Any]:
+    state = _build_state()
+    # An extra French army puts France one unit over its three supply centers.
+    state["units"] = [
+        *[unit for unit in state["units"] if unit["power"] != "FRANCE"],
+        {"power": "FRANCE", "type": "ARMY", "location": "Paris"},
+        {"power": "FRANCE", "type": "ARMY", "location": "Marseilles"},
+        {"power": "FRANCE", "type": "FLEET", "location": "Brest Coast"},
+        {"power": "FRANCE", "type": "ARMY", "location": "Burgundy"},
+    ]
+    return {
+        "harnessArn": _HARNESS_ARN,
+        "gameId": "game-123",
+        "power": "FRANCE",
+        "gameState": state,
+        "requiredCount": -1,
+        "availableBuildLocations": [],
+        "config": {"timing": {"orderRetryLimit": retry_limit, "modelCallTimeoutSeconds": 90}},
+    }
+
+
+def test_an_empty_disband_sheet_is_sent_back_and_then_accepted(rig: _Rig) -> None:
+    disband = [{"type": "DISBAND", "location": "Burgundy"}]
+    rig.harness = _Harness([_submit([]), _submit(disband)])
+
+    result = builds_turn_handler(_disband_event(retry_limit=1), None)
+
+    assert result == {"power": "FRANCE", "orders": disband}
+    correction = _tool_result(rig.harness.calls[1])
+    assert correction["status"] == "error"
+    assert "must disband 1 unit" in correction["content"][0]["text"]
+    assert [frame["type"] for frame in rig.written()] == ["ORDER_SUBMITTED"]
+
+
+def test_a_disband_sheet_that_stays_empty_degrades_as_disband(rig: _Rig) -> None:
+    rig.harness = _Harness([_submit([]), _confirmation()])
+
+    result = builds_turn_handler(_disband_event(retry_limit=0), None)
+
+    assert result == {"power": "FRANCE", "orders": []}
+    (frame,) = rig.written()
+    payload = frame["payload"]
+    assert (payload["reason"], payload["fallback"], payload["stage"]) == (
+        "ILLEGAL_ORDER",
+        "DISBAND",
+        "BUILDS",
+    )
+    assert "must disband 1 unit" in payload["detail"]
+
+
+def test_a_disband_turn_that_fails_unexpectedly_degrades_as_disband(rig: _Rig) -> None:
+    rig.harness = _Harness([_timeout()])
+
+    builds_turn_handler(_disband_event(retry_limit=0), None)
+
+    (frame,) = rig.written()
+    assert (frame["payload"]["reason"], frame["payload"]["fallback"]) == ("TIMEOUT", "DISBAND")
+
+
+_BUILDS_STAGE = _STAGES[2]
+_CONFIRM_FORFEIT: dict[str, Callable[[], list[Any]]] = {
+    "timeout": lambda: [_timeout(), _submit([]), _confirmation()],
+    "no_tool_use": lambda: [_no_tool_use(), _no_tool_use(), _submit([]), _confirmation()],
+    "no_submit_orders": lambda: [
+        _tool_use_stream("diary", "diary_entry", {}),
+        _tool_use_stream("diary", "diary_entry", {}),
+        _submit([]),
+        _confirmation(),
+    ],
+    "illegal_sheet": lambda: [
+        _submit(_BUILDS_STAGE.illegal),
+        _submit(_BUILDS_STAGE.illegal),
+        _confirmation(),
+        _submit([]),
+        _confirmation(),
+    ],
+}
+
+
+@pytest.mark.parametrize("path", list(_CONFIRM_FORFEIT))
+def test_a_confirmed_forfeit_after_a_failed_attempt_is_a_clean_empty_submission(
+    path: str, rig: _Rig
+) -> None:
+    rig.harness = _Harness(_CONFIRM_FORFEIT[path]())
+
+    result = builds_turn_handler(_BUILDS_STAGE.event(retry_limit=1), None)
+
+    assert result == {"power": "GERMANY", "orders": []}
+    (frame,) = rig.written()
+    assert frame["type"] == "ORDER_SUBMITTED"
+    assert frame["payload"]["orders"] == []

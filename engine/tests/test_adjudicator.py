@@ -856,6 +856,91 @@ def test_adjudicate_adjustments_applies_deterministic_missing_disband() -> None:
         "Mid-Atlantic Ocean",
         "Paris",
     }
+    # The unit the rules removed is on record, attributed to the system and not to the agent.
+    assert [o for o in result["orderOutcomes"] if o["power"] == "FRANCE"] == [
+        {
+            "type": "DISBAND",
+            "location": "Marseilles",
+            "power": "FRANCE",
+            "attributedTo": "SYSTEM_DEFAULT",
+            "result": "disbanded",
+            "classification": "UNKNOWN",
+        }
+    ]
+
+
+def _france_over_by_two() -> dict[str, Any]:
+    return {
+        **initialize_standard_game(),
+        "phase": "1901-WINTER-ADJUSTMENT",
+        "units": [
+            {"power": "FRANCE", "type": "FLEET", "location": "Mid-Atlantic Ocean"},
+            {"power": "FRANCE", "type": "ARMY", "location": "Burgundy"},
+            {"power": "FRANCE", "type": "ARMY", "location": "Paris"},
+            {"power": "FRANCE", "type": "ARMY", "location": "Marseilles"},
+        ],
+        "supplyCenters": {
+            **initialize_standard_game()["supplyCenters"],
+            "FRANCE": ["Marseilles", "Paris"],
+        },
+    }
+
+
+def test_adjudicate_adjustments_records_only_the_shortfall_as_system_default() -> None:
+    result = adjudicate_adjustments(
+        _france_over_by_two(),
+        {"FRANCE": [{"type": "DISBAND", "location": "Paris"}]},
+    )
+
+    records = [(o["location"], o["attributedTo"]) for o in result["orderOutcomes"]]
+    # Paris was ordered; of the rest, pydip removes the alphabetically first.
+    assert records == [("Paris", "AGENT"), ("Burgundy", "SYSTEM_DEFAULT")]
+    assert {u["location"] for u in result["units"] if u["power"] == "FRANCE"} == {
+        "Marseilles",
+        "Mid-Atlantic Ocean",
+    }
+
+
+def test_adjudicate_adjustments_records_no_system_default_for_a_full_disband_sheet() -> None:
+    result = adjudicate_adjustments(
+        _france_over_by_two(),
+        {
+            "FRANCE": [
+                {"type": "DISBAND", "location": "Paris"},
+                {"type": "DISBAND", "location": "Burgundy"},
+            ]
+        },
+    )
+
+    assert {o["attributedTo"] for o in result["orderOutcomes"]} == {"AGENT"}
+
+
+def test_validate_adjustment_orders_rejects_a_short_disband_sheet() -> None:
+    state = _france_over_by_two()
+
+    for orders in ([], [{"type": "DISBAND", "location": "Paris"}]):
+        with pytest.raises(IllegalOrderError, match="must disband 2 unit"):
+            validate_adjustment_orders(state, "FRANCE", orders)
+
+    validate_adjustment_orders(
+        state,
+        "FRANCE",
+        [{"type": "DISBAND", "location": "Paris"}, {"type": "DISBAND", "location": "Burgundy"}],
+    )
+
+
+def test_validate_adjustment_orders_still_allows_waiving_builds() -> None:
+    state = {
+        **initialize_standard_game(),
+        "phase": "1901-WINTER-ADJUSTMENT",
+        "units": [{"power": "FRANCE", "type": "ARMY", "location": "Paris"}],
+        "supplyCenters": {
+            **initialize_standard_game()["supplyCenters"],
+            "FRANCE": ["Marseilles", "Paris", "Brest"],
+        },
+    }
+
+    validate_adjustment_orders(state, "FRANCE", [])
 
 
 def _state_with_dislodged_french_army() -> dict[str, object]:

@@ -916,6 +916,28 @@ def test_adjustment_diary_prompt_reports_forced_disbands() -> None:
     assert "had to disband 1; 1 disband order(s) were applied" in prompt
 
 
+def test_adjustment_diary_prompt_reports_units_the_system_disbanded() -> None:
+    prompt = _adjustment_diary_prompt(
+        "ITALY",
+        {
+            "adjustmentCounts": {"ITALY": -2},
+            "orderOutcomes": [
+                {"type": "DISBAND", "power": "ITALY", "location": "Rome", "result": "disbanded"},
+                {
+                    "type": "DISBAND",
+                    "power": "ITALY",
+                    "location": "Naples",
+                    "result": "disbanded",
+                    "attributedTo": "SYSTEM_DEFAULT",
+                },
+            ],
+        },
+    )
+
+    assert "had to disband 2; 1 disband order(s) were applied" in prompt
+    assert "1 more were disbanded for you in alphabetical order: Naples" in prompt
+
+
 def test_harness_bridge_surfaces_narrate_call(monkeypatch: pytest.MonkeyPatch) -> None:
     harness_client = Mock()
     harness_client.invoke_harness.return_value = {
@@ -3008,7 +3030,7 @@ def test_builds_turn_handler_degrades_when_orders_key_missing(
     assert result == {"power": "FRANCE", "orders": []}
     frames = write_frames_mock.call_args.args[1]
     assert frames[0]["payload"]["reason"] == "MALFORMED_OUTPUT"
-    assert frames[0]["payload"]["fallback"] == "DISBAND"
+    assert frames[0]["payload"]["fallback"] == "SKIP"
     assert frames[0]["payload"]["stage"] == "BUILDS"
 
 
@@ -3440,7 +3462,7 @@ def test_builds_turn_handler_degrade_frame_carries_unit_type_warning(
     frames = write_frames_mock.call_args.args[1]
     assert frames[0]["type"] == "DEGRADED_EVENT"
     assert frames[0]["payload"]["reason"] == "ILLEGAL_ORDER"
-    assert frames[0]["payload"]["fallback"] == "DISBAND"
+    assert frames[0]["payload"]["fallback"] == "SKIP"
     assert frames[0]["payload"]["stage"] == "BUILDS"
     assert frames[0]["payload"]["warnings"] == [
         "FRANCE's BUILD order for 'Edinburgh' used 'unitType:' instead of 'unitType'; "
@@ -3688,7 +3710,7 @@ def test_builds_reask_confirms_rebuilt_orders(monkeypatch: pytest.MonkeyPatch) -
 def test_builds_reask_confirmed_empty_forfeits(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("agents.harness_bridge.validation._send_confirmation", Mock())
     # First sheet is all-illegal and requiredCount > 0, so the handler asks to confirm; the agent
-    # confirms the forfeiture by submitting an empty list, so the turn degrades as before.
+    # confirms the forfeiture by submitting an empty list, which is a clean explicit forfeit.
     harness_client = Mock()
     harness_client.invoke_harness.side_effect = [
         {
@@ -3699,7 +3721,7 @@ def test_builds_reask_confirmed_empty_forfeits(monkeypatch: pytest.MonkeyPatch) 
             )
         },
         {"stream": _tool_use_stream("tool-2", "submit_orders", json.dumps({"orders": []}))},
-        # Explicit-empty confirmation resolves its own tool use before the turn degrades.
+        # Explicit-empty confirmation resolves its own tool use before the forfeit is recorded.
         {"stream": _tool_use_stream("tool-3", "diary_entry", "{}")},
     ]
     _patch_boto3(
@@ -3736,9 +3758,8 @@ def test_builds_reask_confirmed_empty_forfeits(monkeypatch: pytest.MonkeyPatch) 
     reask_text = reask_msgs[0]["content"][0]["text"]
     assert "Are you sure you want to forfeit" in reask_text
     frames = write_frames_mock.call_args.args[1]
-    assert frames[0]["type"] == "DEGRADED_EVENT"
-    assert frames[0]["payload"]["reason"] == "ILLEGAL_ORDER"
-    assert frames[0]["payload"]["stage"] == "BUILDS"
+    assert [f["type"] for f in frames] == ["ORDER_SUBMITTED"]
+    assert frames[0]["payload"]["orders"] == []
 
 
 def test_builds_reask_illegal_resubmission_degrades_with_its_own_detail(

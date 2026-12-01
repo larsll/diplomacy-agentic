@@ -380,11 +380,20 @@ def _describe_adjustment_result(event: Mapping[str, Any]) -> str:
             f"{centers} supply center(s), so you neither built nor disbanded."
         )
     if required_count < 0:
-        disbanded = sum(1 for outcome in own if outcome.get("type") == "DISBAND")
-        return (
+        disbands = [outcome for outcome in own if outcome.get("type") == "DISBAND"]
+        by_system = [o for o in disbands if o.get("attributedTo") == "SYSTEM_DEFAULT"]
+        note = (
             f"\n\nYour Winter adjustment: you held more units than supply centers and had to "
-            f"disband {abs(required_count)}; {disbanded} disband order(s) were applied."
+            f"disband {abs(required_count)}; {len(disbands) - len(by_system)} disband "
+            "order(s) were applied."
         )
+        if by_system:
+            locations = ", ".join(str(outcome.get("location")) for outcome in by_system)
+            note += (
+                f" You did not disband enough units, so {len(by_system)} more were disbanded "
+                f"for you in alphabetical order: {locations}."
+            )
+        return note
     built = sum(
         1
         for outcome in own
