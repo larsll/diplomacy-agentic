@@ -8,4 +8,5 @@ jsonschema==4.26.0
 moto[dynamodb,ssm]==5.2.3
 mypy==1.18.2
 pytest==9.1.1
+pytest-cov==7.1.0
 ruff==0.12.12

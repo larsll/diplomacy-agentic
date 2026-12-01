@@ -14,5 +14,13 @@ export default defineConfig({
     env: {
       VITE_API_BASE_URL: "https://test.api.example.com",
     },
+    // Only used by `npm run coverage`; plain `vitest run` stays unmeasured and fast.
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: ["src/**/*.test.{ts,tsx}", "src/test/**", "src/**/__fixtures__/**"],
+      reporter: ["text", "html", "lcov", "json-summary"],
+      reportsDirectory: "coverage",
+    },
   },
 });

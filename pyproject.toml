@@ -15,6 +15,16 @@ testpaths = [
 ]
 pythonpath = ["lib", "."]
 
+# Only applied when pytest runs with --cov (see `make coverage.python`).
+[tool.coverage.run]
+branch = true
+source = ["engine/adjudicator", "lib", "runtime/diplomacy_turn_agent", "scripts"]
+omit = ["*/tests/*", "*/test_*.py", "*/conftest.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+
 [tool.ruff]
 target-version = "py314"
 line-length = 100

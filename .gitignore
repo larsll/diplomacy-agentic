@@ -41,3 +41,9 @@ web/.env.*.local
 # Output of `make export.animation`
 frames-*.json
 game-animation.webp
+
+# Coverage reports (make coverage.*)
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
