@@ -17,6 +17,14 @@ class BedrockThrottlingError(RuntimeError):
     """Raised when Bedrock throttles an AgentCore Harness invocation."""
 
 
+class ModelDeadlineError(BedrockThrottlingError):
+    """Raised when the Runtime's call deadline ended a model call that never answered.
+
+    It is retried like throttling, but is reported as a timeout so an operator can tell a call limit
+    that is too short from a throttled model.
+    """
+
+
 class ProviderConfigurationError(RuntimeError):
     """Raised when an external provider is disabled, unbound, or has unusable credentials."""
 

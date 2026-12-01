@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 
 import boto3
+
+# Lambda errors that its own in-process retry loop retried before the state's Catch saw them.
+_RETRIED_MODEL_ERRORS = frozenset({"BedrockThrottlingError", "ModelDeadlineError"})
 
 
 def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, bool]:
@@ -25,9 +29,10 @@ def _with_infra_failure_usage(
     """Attach `tokenUsage` to a Step Functions Catch frame so retry statistics can count it.
 
     The turn Lambda raised before writing an outcome frame, so the Runtime's own failed-call
-    count is lost. Only `BedrockThrottlingError` is retried (in the turn Lambda, 4 retries before it
-    propagates), so a throttling failure is 1 + 4 failed attempts and any other error is 1. This is
-    a lower bound on failed Runtime calls.
+    count is lost. Only a throttled or timed-out model call (`BedrockThrottlingError`,
+    `ModelDeadlineError`) is retried (in the turn Lambda, 4 retries before it propagates), so such a
+    failure is 1 + 4 failed attempts and any other error is 1. This is a lower bound on failed
+    Runtime calls.
     """
     infra_failure = event.get("infraFailure")
     payload = frame.get("payload")
@@ -37,7 +42,7 @@ def _with_infra_failure_usage(
         return frame
     error_type = infra_failure.get("errorType")
     attempts = 1
-    if error_type == "BedrockThrottlingError":
+    if error_type in _RETRIED_MODEL_ERRORS:
         attempts += int(infra_failure.get("retryAttempts", 0))
     usage: dict[str, Any] = {
         "modelCallCount": 0,
@@ -51,16 +56,31 @@ def _with_infra_failure_usage(
         usage["modelId"] = infra_failure["modelId"]
     if infra_failure.get("provider"):
         usage["provider"] = infra_failure["provider"]
-    cause = payload.get("detail")
+    cause = _readable_cause(payload.get("detail"))
     label = _infra_failure_label(error_type, int(infra_failure.get("retryAttempts", 0)))
     detail = f"{label}: {cause}" if cause else label
     return {**frame, "payload": {**payload, "detail": detail, "tokenUsage": usage}}
+
+
+def _readable_cause(cause: Any) -> str | None:
+    """The error message from a Lambda failure blob, without its stack trace and request ID."""
+    if not isinstance(cause, str) or not cause:
+        return None
+    try:
+        parsed = json.loads(cause)
+    except ValueError:
+        return cause
+    if isinstance(parsed, Mapping) and isinstance(parsed.get("errorMessage"), str):
+        return str(parsed["errorMessage"])
+    return cause
 
 
 def _infra_failure_label(error_type: Any, retry_attempts: int) -> str:
     """Plain-language reason for a Catch-written TIMEOUT, whose raw cause is an AWS error blob."""
     if error_type == "BedrockThrottlingError":
         return f"Model stayed throttled after {retry_attempts} retries"
+    if error_type == "ModelDeadlineError":
+        return f"Model call limit was reached on all {retry_attempts + 1} attempts"
     if error_type == "States.Timeout":
         return "Turn exceeded the Step Functions task timeout"
     if error_type == "Sandbox.Timedout":

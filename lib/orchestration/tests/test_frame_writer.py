@@ -1,3 +1,4 @@
+import json
 from typing import Any
 
 import boto3
@@ -194,6 +195,41 @@ def test_infra_failure_detail_explains_the_error_and_keeps_the_raw_cause() -> No
     assert detail("KeyError", "boom") == (
         "Turn failed before it could record a result (KeyError): boom"
     )
+    assert detail("ModelDeadlineError", "The model did not answer within the 15s call limit.") == (
+        "Model call limit was reached on all 5 attempts: "
+        "The model did not answer within the 15s call limit."
+    )
+
+
+def test_infra_failure_detail_drops_the_lambda_stack_trace() -> None:
+    blob = json.dumps(
+        {
+            "errorMessage": "Model was temporarily unavailable inside the Runtime",
+            "errorType": "BedrockThrottlingError",
+            "requestId": "da710a45",
+            "stackTrace": [' File "client.py", line 189, in _invoke_attempt\n raise ...'],
+        }
+    )
+    frame = _catch_frame()
+    frame["payload"]["detail"] = blob
+
+    result = _with_infra_failure_usage(
+        frame, {"infraFailure": {"errorType": "BedrockThrottlingError", "retryAttempts": 4}}
+    )
+
+    assert result["payload"]["detail"] == (
+        "Model stayed throttled after 4 retries: "
+        "Model was temporarily unavailable inside the Runtime"
+    )
+
+
+def test_infra_failure_after_exhausted_deadline_retries_counts_every_attempt() -> None:
+    frame = _with_infra_failure_usage(
+        _catch_frame(),
+        {"infraFailure": {"errorType": "ModelDeadlineError", "retryAttempts": 4}},
+    )
+
+    assert frame["payload"]["tokenUsage"]["failedCallCount"] == 5
 
 
 def test_frames_without_infra_failure_or_with_usage_are_unchanged() -> None:

@@ -12,7 +12,7 @@ the UI. Region: `eu-central-1`.
 ## Two concerns, kept apart
 
 - **Negotiation** — pure LLM-to-LLM communication, mediated by an orchestrator (agents never talk
-  directly to each other; they emit `send_message` actions that the orchestrator routes). This is
+  directly to each other; they emit `send_messages` actions that the orchestrator routes). This is
   where model comparison happens.
 - **Adjudication** — deterministic, rules-exact resolution of simultaneous orders via `pydip`.
   Never delegated to an LLM (see [adr/0001-pydip-sole-adjudication-authority.md](../adr/0001-pydip-sole-adjudication-authority.md)).

@@ -12,6 +12,7 @@ import pytest
 from botocore.exceptions import ClientError, EventStreamError
 from protocol import SCHEMA_VERSION, parse_request, response_json
 from strands import Agent
+from strands.hooks import AfterModelCallEvent, MessageAddedEvent
 from strands.models import BedrockModel
 from strands.session.file_session_manager import FileSessionManager
 from strands.types.exceptions import (
@@ -166,27 +167,44 @@ def test_identifies_tool_result_continuation() -> None:
     assert main._tool_result_message([message]) == message
 
 
-def test_tool_result_continues_the_existing_agent_session(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    prior_tool_call = {
-        "role": "assistant",
-        "content": [
-            {
-                "toolUse": {
-                    "toolUseId": "tool-1",
-                    "name": "send_messages",
-                    "input": {"messages": [{"to": "ENGLAND", "body": "Peace?"}]},
-                }
-            }
-        ],
+def _tool_use_stream(tool_id: str, name: str) -> Iterator[dict[str, object]]:
+    yield {"messageStart": {"role": "assistant"}}
+    yield {
+        "contentBlockStart": {
+            "contentBlockIndex": 0,
+            "start": {"toolUse": {"toolUseId": tool_id, "name": name}},
+        }
     }
-    result_message = {
+    yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"toolUse": {"input": "{}"}}}}
+    yield {"contentBlockStop": {"contentBlockIndex": 0}}
+    yield {"messageStop": {"stopReason": "tool_use"}}
+
+
+def _tool_calling_agent(
+    monkeypatch: pytest.MonkeyPatch, *tool_ids: str, name: str = "end_negotiation"
+) -> Agent:
+    """A factory-built agent whose model calls ``name`` once per request, using ``tool_ids``."""
+    loaded = BedrockModel(model_id="test", region_name="eu-central-1")
+    ids = iter(tool_ids)
+    monkeypatch.setattr(
+        loaded.client, "converse_stream", lambda **_: {"stream": _tool_use_stream(next(ids), name)}
+    )
+    monkeypatch.setattr(main, "load_model", lambda model_id, provider=None: loaded)
+    monkeypatch.setattr(main, "get_memory_session_manager", lambda *_: None)
+    monkeypatch.setenv("DIPLOMACY_ROLE", "GERMANY")
+    monkeypatch.setenv("DIPLOMACY_TOOL_NAMES", "send_messages,end_negotiation")
+    get_agent = main.agent_factory()
+    monkeypatch.setattr(main, "get_or_create_agent", get_agent)
+    return get_agent("session", "actor", "global.anthropic.claude-sonnet-5")  # type: ignore[no-any-return]
+
+
+def _tool_result(tool_id: str) -> dict[str, Any]:
+    return {
         "role": "user",
         "content": [
             {
                 "toolResult": {
-                    "toolUseId": "tool-1",
+                    "toolUseId": tool_id,
                     "status": "success",
                     "content": [{"text": "Message delivered."}],
                 }
@@ -194,53 +212,267 @@ def test_tool_result_continues_the_existing_agent_session(
         ],
     }
 
-    class FakeAgent:
-        def __init__(self) -> None:
-            self.messages: list[dict[str, Any]] = [prior_tool_call]
-            self.appended: list[dict[str, object]] = []
 
-        async def _append_messages(self, message: dict[str, object]) -> None:
-            self.appended.append(message)
-            self.messages.append(message)
-
-        async def stream_async(
-            self, prompt: object, **_: object
-        ) -> AsyncIterator[dict[str, object]]:
-            assert prompt is None
-            self.messages.append(
-                {
-                    "role": "assistant",
-                    "content": [
-                        {
-                            "toolUse": {
-                                "toolUseId": "tool-2",
-                                "name": "end_negotiation",
-                                "input": {},
-                            }
-                        }
-                    ],
-                }
-            )
-            if False:
-                yield None
-
-    agent = FakeAgent()
-    monkeypatch.setattr(main, "get_or_create_agent", lambda *_args: agent)
-    request = parse_request(
-        {
-            "schemaVersion": SCHEMA_VERSION,
-            "logicalTurnId": "turn-2",
-            "messages": [prior_tool_call, result_message],
-            "role": "FRANCE",
-            "stage": "NEGOTIATION",
-            "actorId": "actor-1",
-        }
+def _continuation_request(tool_id: str, **extra: object) -> Any:
+    return parse_request(
+        _turn_payload(
+            stage="NEGOTIATION",
+            messages=[{"role": "user", "content": [{"text": "Negotiate."}]}, _tool_result(tool_id)],
+            **extra,
+        )
     )
 
-    response = json.loads(asyncio.run(main._run_turn(request, "session-1")))
 
-    assert agent.appended == [result_message]
-    assert response["toolCalls"] == [{"id": "tool-2", "name": "end_negotiation", "input": {}}]
+def _negotiate_request() -> Any:
+    return parse_request(
+        _turn_payload(
+            stage="NEGOTIATION",
+            messages=[{"role": "user", "content": [{"text": "Negotiate."}]}],
+        )
+    )
+
+
+def test_tool_result_continues_the_existing_agent_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    agent = _tool_calling_agent(monkeypatch, "tool-1", "tool-2")
+
+    first = json.loads(asyncio.run(main._run_turn(_negotiate_request(), "session")))
+    second = json.loads(asyncio.run(main._run_turn(_continuation_request("tool-1"), "session")))
+
+    assert first["toolCalls"] == [{"id": "tool-1", "name": "end_negotiation", "input": {}}]
+    assert second["toolCalls"] == [{"id": "tool-2", "name": "end_negotiation", "input": {}}]
+    assert [message["role"] for message in agent.messages] == [
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+    ]
+    assert agent.messages[2]["content"] == _tool_result("tool-1")["content"]
+
+
+def test_continuation_with_unmatched_tool_ids_is_rejected_and_leaves_the_history_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    agent = _tool_calling_agent(monkeypatch, "tool-1", "tool-2")
+    asyncio.run(main._run_turn(_negotiate_request(), "session"))
+    history = deepcopy(agent.messages)
+
+    with pytest.raises(ValueError, match="must match pending tool calls"):
+        asyncio.run(main._run_turn(_continuation_request("other-id"), "session"))
+
+    assert agent.messages == history
+    # The agent is still usable: the correct result is accepted afterwards.
+    retry = json.loads(asyncio.run(main._run_turn(_continuation_request("tool-1"), "session")))
+    assert retry["toolCalls"] == [{"id": "tool-2", "name": "end_negotiation", "input": {}}]
+
+
+def test_continuation_on_a_busy_agent_returns_agent_busy_without_touching_the_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    agent = _tool_calling_agent(monkeypatch, "tool-1", "tool-2")
+    release = asyncio.Event()
+
+    async def hold_after_the_model_message(event: MessageAddedEvent) -> None:
+        if event.message["role"] == "assistant":
+            await release.wait()
+
+    agent.add_hook(hold_after_the_model_message, MessageAddedEvent)
+
+    async def scenario() -> tuple[dict[str, Any], list[Any]]:
+        holder = asyncio.create_task(main._run_turn(_negotiate_request(), "session"))
+        await asyncio.sleep(0.2)
+        # The model's toolUse is already in the history while its bookkeeping is still running.
+        assert main._has_inline_function_call(agent.messages[-1:])
+        busy = json.loads(await main._run_turn(_continuation_request("tool-1"), "session"))
+        history = deepcopy(agent.messages)
+        release.set()
+        await holder
+        return busy, history
+
+    busy, history = asyncio.run(scenario())
+
+    assert busy["stopReason"] == "agent_busy"
+    assert [message["role"] for message in history] == ["user", "assistant"]
+
+
+def test_a_deadline_after_the_model_finished_keeps_its_tool_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    agent = _tool_calling_agent(monkeypatch, "tool-1")
+    monkeypatch.setattr(main, "_DEADLINE_MARGIN_SECONDS", 3)
+    monkeypatch.setattr(main, "_POST_MODEL_MARGIN_SECONDS", 0)
+
+    async def slow_bookkeeping(event: AfterModelCallEvent) -> None:
+        # Past the soft deadline (1s) but within the extended one (timeoutSeconds).
+        await asyncio.sleep(1.5)
+
+    agent.add_hook(slow_bookkeeping, AfterModelCallEvent)
+    request = parse_request(
+        _turn_payload(
+            stage="NEGOTIATION",
+            messages=[{"role": "user", "content": [{"text": "Negotiate."}]}],
+            timeoutSeconds=4,
+        )
+    )
+
+    response = json.loads(asyncio.run(main._run_turn(request, "session")))
+
+    assert "stopReason" not in response
+    assert response["toolCalls"] == [{"id": "tool-1", "name": "end_negotiation", "input": {}}]
+
+
+def test_a_deadline_while_persisting_the_model_message_keeps_its_tool_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    agent = _tool_calling_agent(monkeypatch, "tool-1")
+    monkeypatch.setattr(main, "_DEADLINE_MARGIN_SECONDS", 1)
+    monkeypatch.setattr(main, "_POST_MODEL_MARGIN_SECONDS", 0)
+
+    async def stuck_persistence(event: MessageAddedEvent) -> None:
+        if event.message["role"] == "assistant":
+            await asyncio.sleep(10)
+
+    agent.add_hook(stuck_persistence, MessageAddedEvent)
+    request = parse_request(
+        _turn_payload(
+            stage="NEGOTIATION",
+            messages=[{"role": "user", "content": [{"text": "Negotiate."}]}],
+            timeoutSeconds=2,
+        )
+    )
+
+    started = time.monotonic()
+    response = json.loads(asyncio.run(main._run_turn(request, "session")))
+
+    assert time.monotonic() - started < 5
+    assert "stopReason" not in response
+    assert response["toolCalls"] == [{"id": "tool-1", "name": "end_negotiation", "input": {}}]
+
+
+def test_an_unregistered_tool_name_is_returned_so_the_caller_can_answer_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    agent = _tool_calling_agent(monkeypatch, "tool-1", name="make_coffee")
+
+    response = json.loads(asyncio.run(main._run_turn(_negotiate_request(), "session")))
+
+    assert response["toolCalls"] == [{"id": "tool-1", "name": "make_coffee", "input": {}}]
+    assert main._has_inline_function_call(agent.messages[-1:])
+    confirmation = parse_request(
+        _turn_payload(
+            stage="CONFIRMATION",
+            messages=[agent.messages[-1], _tool_result("tool-1")],
+        )
+    )
+    json.loads(asyncio.run(main._run_turn(confirmation, "session")))
+    assert agent.messages[-1]["content"] == _tool_result("tool-1")["content"]
+
+
+def _narrator_agent(
+    monkeypatch: pytest.MonkeyPatch, seen: list[list[dict[str, Any]]], *, fail_first: bool = False
+) -> Agent:
+    """A factory-built narrator whose model records the messages each call receives."""
+    loaded = BedrockModel(model_id="test", region_name="eu-central-1")
+    calls = 0
+
+    def converse_stream(**kwargs: Any) -> dict[str, object]:
+        nonlocal calls
+        calls += 1
+        seen.append(deepcopy(kwargs["messages"]))
+        if fail_first and calls == 1:
+            raise ClientError(
+                {"Error": {"Code": "ServiceUnavailableException", "Message": "unavailable"}},
+                "ConverseStream",
+            )
+        return {"stream": _tool_use_stream(f"narrate-{calls}", "narrate")}
+
+    def no_session(*_: object) -> None:
+        raise AssertionError("the narrator must not persist a session")
+
+    monkeypatch.setattr(loaded.client, "converse_stream", converse_stream)
+    monkeypatch.setattr(main, "load_model", lambda model_id, provider=None: loaded)
+    monkeypatch.setattr(main, "get_memory_session_manager", no_session)
+    monkeypatch.setenv("DIPLOMACY_ROLE", "NARRATOR")
+    monkeypatch.setenv("DIPLOMACY_TOOL_NAMES", "narrate")
+    get_agent = main.agent_factory()
+    monkeypatch.setattr(main, "get_or_create_agent", get_agent)
+    return get_agent("session", "NARRATOR", "global.anthropic.claude-sonnet-5")  # type: ignore[no-any-return]
+
+
+def _narrate_request(prompt: str | list[dict[str, Any]], **extra: object) -> Any:
+    messages = (
+        [{"role": "user", "content": [{"text": prompt}]}] if isinstance(prompt, str) else prompt
+    )
+    return parse_request(
+        _turn_payload(role="NARRATOR", stage="NARRATOR", actorId="NARRATOR", messages=messages)
+        | extra
+    )
+
+
+def test_narrator_history_does_not_grow_across_seasons(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[list[dict[str, Any]]] = []
+    agent = _narrator_agent(monkeypatch, seen)
+
+    for season in range(6):
+        response = json.loads(
+            asyncio.run(main._run_turn(_narrate_request(f"Recap season {season}."), "session"))
+        )
+        assert [call["name"] for call in response["toolCalls"]] == ["narrate"]
+        # The confirmation after a successful narration records nothing.
+        confirmation = parse_request(
+            _turn_payload(
+                role="NARRATOR",
+                stage="CONFIRMATION",
+                actorId="NARRATOR",
+                messages=[agent.messages[-1], _tool_result(response["toolCalls"][0]["id"])],
+            )
+        )
+        assert json.loads(asyncio.run(main._run_turn(confirmation, "session")))["toolCalls"] == []
+
+    assert [len(messages) for messages in seen] == [1] * 6
+    assert [messages[0]["content"][0]["text"] for messages in seen] == [
+        f"Recap season {season}." for season in range(6)
+    ]
+
+
+def test_narrator_retry_replays_its_context_and_reports_only_the_new_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[list[dict[str, Any]]] = []
+    _narrator_agent(monkeypatch, seen)
+    first = json.loads(asyncio.run(main._run_turn(_narrate_request("Recap."), "session")))
+    replay = [
+        {"role": "user", "content": [{"text": "Recap."}]},
+        {
+            "role": "assistant",
+            "content": [{"toolUse": {"toolUseId": "narrate-1", "name": "narrate", "input": {}}}],
+        },
+        _tool_result("narrate-1"),
+    ]
+
+    second = json.loads(asyncio.run(main._run_turn(_narrate_request(replay), "session")))
+
+    assert [message["role"] for message in seen[1]] == ["user", "assistant", "user"]
+    assert first["toolCalls"][0]["id"] == "narrate-1"
+    assert [call["id"] for call in second["toolCalls"]] == ["narrate-2"]
+
+
+def test_a_failed_narration_leaves_nothing_behind_for_the_next_season(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[list[dict[str, Any]]] = []
+    _narrator_agent(monkeypatch, seen, fail_first=True)
+
+    failed = json.loads(asyncio.run(main._run_turn(_narrate_request("Season 1."), "session")))
+    next_season = json.loads(asyncio.run(main._run_turn(_narrate_request("Season 2."), "session")))
+
+    assert failed["stopReason"] == "model_unavailable"
+    assert [call["name"] for call in next_season["toolCalls"]] == ["narrate"]
+    assert [messages[0]["content"][0]["text"] for messages in seen] == ["Season 1.", "Season 2."]
+    assert [len(messages) for messages in seen] == [1, 1]
 
 
 def test_confirmation_persists_result_without_generating(
@@ -448,16 +680,12 @@ def test_stalled_model_stream_is_cancelled_at_the_caller_deadline_and_session_re
 ) -> None:
     _, first, second, elapsed = _run_stalled_turn_then_retry(monkeypatch)
 
-    assert first["stopReason"] == "model_unavailable"
+    assert first["stopReason"] == "deadline_exceeded"
     assert elapsed < 6
     assert "stopReason" not in second
     assert second["textOutput"] == "Ready."
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="#180: a deadline cancel leaves 'Cancelled by user' and the retry re-adds the prompt",
-)
 def test_retry_after_a_cancelled_stream_does_not_duplicate_the_prompt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -479,7 +707,7 @@ def test_silent_model_stream_is_cancelled_at_the_deadline_and_frees_the_agent(
         calls += 1
         yield {"messageStart": {"role": "assistant"}}
         if calls == 1:
-            # Headers received, then nothing: the cooperative cancel signal is never observed.
+            # Headers received, then nothing: only a hard cancel can end this stream.
             await asyncio.Event().wait()
         yield {"contentBlockStart": {"contentBlockIndex": 0, "start": {}}}
         yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "Ready."}}}
@@ -488,7 +716,6 @@ def test_silent_model_stream_is_cancelled_at_the_deadline_and_frees_the_agent(
 
     monkeypatch.setattr(loaded, "stream", stream)
     monkeypatch.setattr(main, "_DEADLINE_MARGIN_SECONDS", 0)
-    monkeypatch.setattr(main, "_HARD_DEADLINE_GRACE_SECONDS", 0.5)
     agent = Agent(model=loaded, checkpointing=True, callback_handler=None, retry_strategy=None)
     monkeypatch.setattr(main, "get_or_create_agent", lambda *_: agent)
     request = parse_request(
@@ -502,7 +729,7 @@ def test_silent_model_stream_is_cancelled_at_the_deadline_and_frees_the_agent(
     elapsed = time.monotonic() - started
     second = json.loads(asyncio.run(main._run_turn(request, "session")))
 
-    assert first["stopReason"] == "model_unavailable"
+    assert first["stopReason"] == "deadline_exceeded"
     assert elapsed < 3
     assert "stopReason" not in second
     assert second["textOutput"] == "Ready."
@@ -523,7 +750,6 @@ def test_concurrent_request_on_a_busy_agent_returns_agent_busy(
 
     monkeypatch.setattr(loaded, "stream", stream)
     monkeypatch.setattr(main, "_DEADLINE_MARGIN_SECONDS", 0)
-    monkeypatch.setattr(main, "_HARD_DEADLINE_GRACE_SECONDS", 0.5)
     agent = Agent(model=loaded, checkpointing=True, callback_handler=None, retry_strategy=None)
     monkeypatch.setattr(main, "get_or_create_agent", lambda *_: agent)
     request = parse_request(
@@ -543,7 +769,7 @@ def test_concurrent_request_on_a_busy_agent_returns_agent_busy(
     assert busy["stopReason"] == "agent_busy"
     assert busy["toolCalls"] == []
     assert busy["failedModelCalls"] == 0
-    assert holder["stopReason"] == "model_unavailable"
+    assert holder["stopReason"] == "deadline_exceeded"
 
 
 @pytest.mark.parametrize("value", [0, -5, True, "90", 1.5])

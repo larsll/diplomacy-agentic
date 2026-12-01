@@ -168,6 +168,7 @@ def _parse_runtime_response(body: bytes) -> RuntimeInvocation:
         None,
         "max_tokens",
         "model_unavailable",
+        "deadline_exceeded",
         "agent_busy",
         "provider_not_configured",
         "provider_auth_failed",

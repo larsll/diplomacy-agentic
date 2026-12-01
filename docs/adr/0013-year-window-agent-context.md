@@ -36,6 +36,9 @@ was persisted in the AgentCore session (#138).
   trimmed (earlier years remain only as diary digest).
 - The manager state (trim offset and diary entries) is stored in the AgentCore session. Sessions
   written by the former summarizing manager restore with their trim offset only.
+- The Narrator is outside the window: it has no persisted session. Each narration starts from an
+  empty history and carries its continuity in `previousSummary`, so a failed or oversized turn
+  cannot poison later seasons and its history never grows. Its retries replay the full context.
 
 ## Consequences
 

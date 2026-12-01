@@ -96,7 +96,11 @@ independently jest/synth/smoke-tested.
   retries are exhausted) are the business-level `Catch` → retry-with-correction →
   `DEGRADED_EVENT` + fallback-to-hold path above. These *do* count toward the compliance metric.
 - A throttling error that survives the in-process retries fails the Lambda and reaches the `Catch`
-  that writes the degraded frame; the `Catch` reports the 1 + 4 failed attempts. See
+  that writes the degraded frame; the `Catch` reports the 1 + 4 failed attempts. A call the
+  Runtime's deadline ended (`stopReason: "deadline_exceeded"`, `ModelDeadlineError`) is retried and
+  counted the same way but is labelled as a reached call limit rather than throttling, so a
+  `modelCallTimeoutSeconds` that is too short is not mistaken for a throttled model. The frame's
+  detail carries the Lambda's error message only, never its stack trace. See
   [../adr/0009-degraded-and-compliance-are-one-signal.md](../adr/0009-degraded-and-compliance-are-one-signal.md).
 - **Busy Runtime agent** (`ConcurrencyException`: an earlier call still holds the power's single
   Agent) is neither throttling nor a timeout. The Runtime returns `stopReason: "agent_busy"`, the
