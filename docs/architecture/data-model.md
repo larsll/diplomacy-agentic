@@ -47,18 +47,30 @@ Validation rules (JSON Schema, `lib/config/game-config.schema.json`):
 
 | PK | SK | attributes |
 |---|---|---|
-| `GAME#<gameId>` | `META` | resolvedConfig (full, post-merge), status (`RUNNING`\|`COMPLETED`\|`FAILED`\|`ABORTED`\|`BUDGET_STOPPED`\|`HUNG`), createdAt, createdBy (Cognito sub), totalSpendUsd (atomic counter), stats (written once by `finalize_game`, see below), immobility (`{cursor, streaks}`: the immobilized-power check's frame cursor and per-power consecutive-season counts) |
+| `GAME#<gameId>` | `META` | resolvedConfig (full, post-merge), status (`RUNNING`\|`COMPLETED`\|`FAILED`\|`ABORTED`\|`BUDGET_STOPPED`; `HUNG` is derived on read, never stored), createdAt, createdBy (Cognito sub), totalSpendUsd (atomic counter), stats (written once by `finalize_game`, see below), immobility (`{cursor, streaks}`: the immobilized-power check's frame cursor and per-power consecutive-season counts) |
 
 Status lifecycle: a game starts `RUNNING` and ends in one of the terminal states.
-`COMPLETED`/`FAILED`/`BUDGET_STOPPED`/`ABORTED` are written by the state machine or
-`finalize_game` when the run ends for a known reason; the immobilized-power check also writes
-`ABORTED` (frame `GAME_ABORTED`, `stats.endReason = IMMOBILIZED_POWER`). `HUNG` is assigned at read time
-by the API's reconciliation path (`lib/api/step_functions.py`) when a `RUNNING` game has
-no recent activity (threshold `HUNG_AFTER_SECONDS`, default 3600); it is a read-time
-signal, not a state-machine transition.
+`COMPLETED`/`FAILED` are written by the API's reconciliation path
+(`reconcile_game` in `lib/api/step_functions.py`) the first time a finished execution is read;
+`ABORTED` (manual abort, or the immobilized-power check with `stats.endReason =
+IMMOBILIZED_POWER`) and `BUDGET_STOPPED` are written by their own paths. Those paths write the
+terminal frame first (`write_terminal_frame`, skipped if the latest frame already has that type)
+and then `finalize_game` sets status and stats atomically, so a terminal status always has its
+frame and a failed attempt can simply be retried. `finalize_game` only moves a `RUNNING` game
+(or a `HUNG` record persisted by an older deployment) to a terminal status, so a read can never
+overwrite `BUDGET_STOPPED` or `ABORTED`.
+
+`HUNG` is a read-time signal only: the reconciliation path reports it when a `RUNNING` game's
+execution is still in flight but has had no activity for `HUNG_AFTER_SECONDS` (default 3600).
+It is never persisted, so a hung game that later finishes reconciles to its real status, and a
+hung game can still be aborted or deleted (both stop its execution). A game whose execution does
+not exist (e.g. `create_game` could not start it) is reported `FAILED`, once it is older than a
+short grace period. Deleting a game removes its frames, `SEQ` counter and `USAGE#*` items, with
+the `META` item last so a failed delete can be retried. A Step Functions stop does not interrupt a
+turn Lambda that is already running; such a late turn can still write items for a deleted game.
 
 `stats` (present once the game has been finalized, idempotently — the write is guarded by
-`attribute_not_exists(stats)`): `frameCount` (replay frames), `turnCount` (distinct
+`attribute_not_exists(stats)` and the status condition above): `frameCount` (replay frames), `turnCount` (distinct
 negotiation phases), `endReason` (GAME_END reason such as `SOLO_VICTORY`, `LAST_POWER_STANDING`,
 or the terminal status for non-victory endings), `winners` (list, absent for non-GAME_END
 endings), `endedAt` (ISO timestamp of the final frame). See `lib/orchestration/game_finalizer.py`.

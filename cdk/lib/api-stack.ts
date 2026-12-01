@@ -137,7 +137,9 @@ export class ApiStack extends StageStack {
     abortGame.addEnvironment("FRAMES_TABLE_NAME", props.framesTable.tableName);
     abortGame.addEnvironment("STATE_MACHINE_ARN", props.gameStateMachine.stateMachineArn);
     props.gamesTable.grantReadWriteData(abortGame);
-    props.framesTable.grantWriteData(abortGame);
+    // Reads the frames to dedupe the terminal frame and to compute the final stats.
+    props.framesTable.grantReadWriteData(abortGame);
+    props.gameStateMachine.grantRead(abortGame);
     props.gameStateMachine.grantExecution(abortGame, "states:StopExecution");
 
     const deleteGame = pythonFunction("DeleteGame", "api.delete_game.lambda_handler");
@@ -147,6 +149,7 @@ export class ApiStack extends StageStack {
     props.gamesTable.grantReadWriteData(deleteGame);
     props.framesTable.grantReadWriteData(deleteGame);
     props.gameStateMachine.grantRead(deleteGame);
+    props.gameStateMachine.grantExecution(deleteGame, "states:StopExecution");
 
     // Admin-created users only (no self-signup) — appropriate for an internal demo (§9).
     this.userPool = new cognito.UserPool(this, "UserPool", {

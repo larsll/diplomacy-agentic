@@ -58,7 +58,7 @@ CDK provisions exactly seven Harnesses (one per power) plus one Narrator Harness
 Harness uses that power's model from the stage deployment configuration and the same neutral
 persona structure with its power filled in; a nation's base model or system prompt changes only
 through deployment configuration and redeploy. Game creation may customize timing and budget;
-`promptOverride` is supplemental turn context and never replaces the deployed neutral system
+`promptOverride` (at most 5000 characters) is supplemental turn context and never replaces the deployed neutral system
 prompt. Harness owns the agent loop, tool execution protocol, and session context; Step Functions
 owns game-phase sequencing and all business decisions.
 

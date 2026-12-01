@@ -10,6 +10,7 @@ from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
+from botocore.exceptions import ClientError
 
 from api.get_game import lambda_handler as get_game
 from api.list_games import lambda_handler as list_games
@@ -120,7 +121,7 @@ def test_terminal_execution_status_maps_to_game_status(
     )
 
 
-@pytest.mark.parametrize("stored", ["COMPLETED", "FAILED", "ABORTED", "BUDGET_STOPPED", "HUNG"])
+@pytest.mark.parametrize("stored", ["COMPLETED", "FAILED", "ABORTED", "BUDGET_STOPPED"])
 def test_only_a_stored_running_game_is_reconciled(stored: str) -> None:
     stepfunctions = _stepfunctions("SUCCEEDED")
     on_terminal = Mock()
@@ -155,7 +156,7 @@ def test_a_new_game_without_frames_stays_running(deployed_tables: Any, read: Rea
 
 
 @_readers
-def test_a_silent_game_is_hung_and_the_status_is_persisted(
+def test_a_silent_game_is_reported_hung_but_stays_running_in_storage(
     deployed_tables: Any, read: Reader
 ) -> None:
     games, _ = deployed_tables
@@ -164,7 +165,9 @@ def test_a_silent_game_is_hung_and_the_status_is_persisted(
     game = read(_stepfunctions("RUNNING"))
 
     assert game["status"] == "HUNG"
-    assert _stored(games)["status"] == "HUNG"
+    stored = _stored(games)
+    assert stored["status"] == "RUNNING"
+    assert "stats" not in stored
 
 
 @_readers
@@ -176,9 +179,117 @@ def test_a_game_whose_last_frame_is_old_is_hung(deployed_tables: Any, read: Read
     game = read(_stepfunctions("RUNNING"))
 
     assert game["status"] == "HUNG"
+    assert _stored(games)["status"] == "RUNNING"
+
+
+@_readers
+def test_a_hung_game_that_later_finishes_reconciles_to_its_final_status(
+    deployed_tables: Any, read: Reader
+) -> None:
+    games, frames = deployed_tables
+    _put_game(games, "RUNNING", _ago(86400))
+    _put_frame(frames, _ago(7200))
+    assert read(_stepfunctions("RUNNING"))["status"] == "HUNG"
+
+    game = read(_stepfunctions("SUCCEEDED"))
+
+    assert game["status"] == "COMPLETED"
     stored = _stored(games)
-    assert stored["status"] == "HUNG"
-    assert stored["stats"]["frameCount"] == 1
+    assert (stored["status"], stored["stats"]["endReason"]) == ("COMPLETED", "COMPLETED")
+
+
+@_readers
+def test_a_legacy_stored_hung_game_is_reconciled_and_upgraded(
+    deployed_tables: Any, read: Reader
+) -> None:
+    games, frames = deployed_tables
+    _put_game(games, "HUNG", _ago(86400))
+    games.update_item(
+        Key={"PK": "GAME#abc", "SK": "META"},
+        UpdateExpression="SET stats = :stats",
+        ExpressionAttributeValues={":stats": {"frameCount": 0, "endReason": "HUNG"}},
+    )
+    _put_frame(frames, _ago(7200))
+
+    game = read(_stepfunctions("SUCCEEDED"))
+
+    assert game["status"] == "COMPLETED"
+    stored = _stored(games)
+    assert (stored["status"], stored["stats"]["endReason"]) == ("COMPLETED", "COMPLETED")
+
+
+@_readers
+def test_a_read_never_overwrites_a_status_set_in_the_meantime(
+    deployed_tables: Any, read: Reader
+) -> None:
+    games, _ = deployed_tables
+    _put_game(games, "RUNNING", _ago(600))
+    stepfunctions = Mock()
+
+    def budget_stop_lands_first(**_: Any) -> dict[str, str]:
+        games.update_item(
+            Key={"PK": "GAME#abc", "SK": "META"},
+            UpdateExpression="SET #status = :stopped",
+            ExpressionAttributeNames={"#status": "status"},
+            ExpressionAttributeValues={":stopped": "BUDGET_STOPPED"},
+        )
+        return {"status": "SUCCEEDED"}
+
+    stepfunctions.describe_execution.side_effect = budget_stop_lands_first
+
+    game = read(stepfunctions)
+
+    assert game["status"] == "BUDGET_STOPPED"
+    assert _stored(games)["status"] == "BUDGET_STOPPED"
+
+
+def _missing_execution() -> Mock:
+    stub = Mock()
+    stub.describe_execution.side_effect = ClientError(
+        {"Error": {"Code": "ExecutionDoesNotExist"}}, "DescribeExecution"
+    )
+    return stub
+
+
+@_readers
+def test_a_game_whose_execution_never_started_is_failed(deployed_tables: Any, read: Reader) -> None:
+    games, _ = deployed_tables
+    _put_game(games, "RUNNING", _ago(600))
+
+    game = read(_missing_execution())
+
+    assert game["status"] == "FAILED"
+    assert _stored(games)["status"] == "FAILED"
+
+
+@_readers
+def test_a_game_that_is_still_being_started_is_not_failed(
+    deployed_tables: Any, read: Reader
+) -> None:
+    games, _ = deployed_tables
+    _put_game(games, "RUNNING", _ago(5))
+
+    game = read(_missing_execution())
+
+    assert game["status"] == "RUNNING"
+    assert _stored(games)["status"] == "RUNNING"
+
+
+@_readers
+def test_other_step_functions_errors_are_not_swallowed(deployed_tables: Any, read: Reader) -> None:
+    games, _ = deployed_tables
+    _put_game(games, "RUNNING", _ago(600))
+    stub = Mock()
+    stub.describe_execution.side_effect = ClientError(
+        {"Error": {"Code": "ThrottlingException"}}, "DescribeExecution"
+    )
+
+    if read is _read_with_get_game:
+        with pytest.raises(ClientError):
+            read(stub)
+    else:
+        # One game's error must not fail the page; it is listed with its stored status.
+        assert read(stub)["status"] == "RUNNING"
 
 
 @_readers
@@ -229,25 +340,20 @@ def test_a_terminal_game_is_not_checked_against_step_functions(
     assert _stored(games)["status"] == "COMPLETED"
 
 
-def test_list_games_does_not_write_back_an_unchanged_status(deployed_tables: Any) -> None:
+def test_one_failing_game_does_not_fail_the_list_page(deployed_tables: Any) -> None:
     games, _ = deployed_tables
-    _put_game(games, "COMPLETED", _ago(600))
+    _put_game(games, "RUNNING", _ago(600), game_id="bad")
+    _put_game(games, "COMPLETED", _ago(600), game_id="good")
+    stub = Mock()
+    stub.describe_execution.side_effect = ClientError(
+        {"Error": {"Code": "ThrottlingException"}}, "DescribeExecution"
+    )
 
-    with patch("api.list_games._write_status") as write:
-        _read_with_list_games(_stepfunctions("FAILED"))
+    with patch("api.list_games.boto3.client", return_value=stub):
+        response = list_games({"requestContext": {"authorizer": {"claims": _CREATOR}}}, None)
 
-    write.assert_not_called()
-
-
-def test_list_games_writes_back_a_changed_status(deployed_tables: Any) -> None:
-    games, _ = deployed_tables
-    _put_game(games, "RUNNING", _ago(600))
-
-    with patch("api.list_games._write_status") as write:
-        _read_with_list_games(_stepfunctions("TIMED_OUT"))
-
-    write.assert_called_once()
-    assert write.call_args.args[1] == "FAILED"
+    listed = {game["gameId"]: game["status"] for game in json.loads(response["body"])["games"]}
+    assert listed == {"bad": "RUNNING", "good": "COMPLETED"}
 
 
 @pytest.mark.parametrize(

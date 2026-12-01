@@ -21,10 +21,8 @@ from typing import Any
 
 import boto3
 from boto3.dynamodb.conditions import Key
-from botocore.exceptions import ClientError
 
-from orchestration.frame_writer import write_frame
-from orchestration.game_finalizer import finalize_game
+from orchestration.game_finalizer import finalize_game, is_running, write_terminal_frame
 
 DEFAULT_MAX_IMMOBILIZED_SEASONS = 1
 END_REASON = "IMMOBILIZED_POWER"
@@ -132,25 +130,14 @@ def _abort(
     limit: int,
     failures: list[dict[str, Any]],
 ) -> bool:
-    games = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
-    try:
-        games.update_item(
-            Key={"PK": f"GAME#{game_id}", "SK": "META"},
-            UpdateExpression="SET #status = :aborted",
-            ConditionExpression="#status = :running",
-            ExpressionAttributeNames={"#status": "status"},
-            ExpressionAttributeValues={":aborted": "ABORTED", ":running": "RUNNING"},
-        )
-    except ClientError as error:
+    if not is_running(game_id):
         # A manual abort (or other terminal write) got there first.
-        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
-            return False
-        raise
+        return False
 
     first_phase = str(failures[0].get("phase") or event["phase"])
     match = _SEASON.match(first_phase) or _SEASON.match(str(event["phase"]))
     season = f"{match.group(1)}-{match.group(2)}" if match else None
-    write_frame(
+    write_terminal_frame(
         game_id,
         {
             "type": "GAME_ABORTED",
@@ -168,5 +155,4 @@ def _abort(
             },
         },
     )
-    finalize_game(game_id, "ABORTED", end_reason=END_REASON)
-    return True
+    return finalize_game(game_id, "ABORTED", end_reason=END_REASON)

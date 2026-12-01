@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 import boto3
 import pytest
+from botocore.exceptions import ClientError
 from moto import mock_aws
 
 from api.create_game import _budget_warning, lambda_handler
@@ -127,6 +128,25 @@ def test_create_game_rejects_malformed_json_without_starting_execution(monkeypat
     assert response["statusCode"] == 400
     boto.resource.assert_not_called()
     boto.client.assert_not_called()
+
+
+def test_a_game_whose_execution_cannot_be_started_is_not_left_running(
+    deployed_tables: Any,
+) -> None:
+    games, _ = deployed_tables
+    stepfunctions = Mock()
+    stepfunctions.start_execution.side_effect = ClientError(
+        {"Error": {"Code": "ThrottlingException"}}, "StartExecution"
+    )
+
+    with (
+        patch("api.create_game._load_default_config", return_value=merge_game_config()),
+        patch("api.create_game.boto3.client", return_value=stepfunctions),
+    ):
+        response = lambda_handler(_creator_event({}), None)
+
+    assert response["statusCode"] == 503
+    assert games.scan()["Items"] == []
 
 
 def _create_with_budget(deployed_tables: Any, budget: float) -> dict[str, Any]:

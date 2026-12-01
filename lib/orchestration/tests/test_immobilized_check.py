@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
+from unittest.mock import patch
 
 import boto3
 import pytest
@@ -210,6 +211,23 @@ def test_does_not_overwrite_a_game_that_already_stopped(tables: Tables) -> None:
 
     assert lambda_handler(EVENT, None) == {"aborted": False}
     assert "GAME_ABORTED" not in tables.frame_types()
+
+
+def test_an_abort_interrupted_before_finalizing_completes_on_retry(tables: Tables) -> None:
+    _start(tables)
+    _degraded("FRANCE")
+    with (
+        patch("orchestration.immobilized_check.finalize_game", side_effect=RuntimeError("down")),
+        pytest.raises(RuntimeError),
+    ):
+        lambda_handler(EVENT, None)
+    assert tables.meta()["status"] == "RUNNING"
+
+    assert lambda_handler(EVENT, None) == {"aborted": True}
+
+    assert tables.meta()["status"] == "ABORTED"
+    assert tables.meta()["stats"]["endReason"] == "IMMOBILIZED_POWER"
+    assert tables.frame_types().count("GAME_ABORTED") == 1
 
 
 def _abort_frame(tables: Tables) -> dict[str, Any]:

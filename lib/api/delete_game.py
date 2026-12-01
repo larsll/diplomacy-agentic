@@ -7,19 +7,19 @@ import os
 from typing import Any
 
 import boto3
+from boto3.dynamodb.conditions import Key
 
 from api.authz import CREATOR, require_role
 from api.cors import cors_headers
-from api.step_functions import reconcile_status
-from orchestration.game_finalizer import finalize_game
+from api.step_functions import reconcile_game, stop_execution
 
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
-    """Delete a game's META item and all frames after verifying ownership.
+    """Delete a game's frames, counters, usage records and META item after verifying ownership.
 
     Only stopped games may be deleted (``COMPLETED``, ``FAILED``, ``ABORTED``,
-    ``BUDGET_STOPPED``, or ``HUNG``).  A game that is still genuinely
-    ``RUNNING`` — its Step Functions execution is in flight and not yet
+    ``BUDGET_STOPPED``), or a ``HUNG`` one, whose execution is stopped first.  A game that is
+    still genuinely ``RUNNING`` — its Step Functions execution is in flight and not yet
     stalled — must be aborted first, so the delete is rejected with 409.
     """
     if (denied := require_role(event, {CREATOR})) is not None:
@@ -38,42 +38,46 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         return _response(event, 403, {"message": "You can only delete your own games"})
 
     # A stored RUNNING status must be reconciled against the actual Step
-    # Functions execution: a terminal-but-unwritten game (or a stalled/HUNG
-    # one) is deletable, but a genuinely in-flight execution is not.
-    if meta["status"] == "RUNNING":
-        stepfunctions = boto3.client("stepfunctions")
-        live_status = reconcile_status(
-            stepfunctions,
-            os.environ["STATE_MACHINE_ARN"],
-            game_id,
-            meta["status"],
-            on_terminal=lambda gid, mapped: finalize_game(gid, mapped),
-            on_hung=lambda gid: finalize_game(gid, "HUNG"),
+    # Functions execution: a terminal-but-unwritten game is deletable, but a genuinely
+    # in-flight execution is not. A stalled (HUNG) one is deletable once it is stopped.
+    stepfunctions = boto3.client("stepfunctions")
+    state_machine_arn = os.environ["STATE_MACHINE_ARN"]
+    status = reconcile_game(games_table, stepfunctions, state_machine_arn, meta)
+    if status == "RUNNING":
+        return _response(
+            event, 409, {"message": "Game is still running. Abort it before deleting."}
         )
-        if live_status == "RUNNING":
-            return _response(
-                event, 409, {"message": "Game is still running. Abort it before deleting."}
-            )
+    if status == "HUNG":
+        stop_execution(stepfunctions, state_machine_arn, game_id, cause="Game deleted via API.")
 
-    games_table.delete_item(Key={"PK": f"GAME#{game_id}", "SK": "META"})
-
+    # Everything else goes first and META last: a failed delete leaves the game visible, so
+    # deleting it again finishes the job.
     frames_table = boto3.resource("dynamodb").Table(os.environ["FRAMES_TABLE_NAME"])
-    key_condition = boto3.dynamodb.conditions.Key("PK").eq(f"GAME#{game_id}")
-    deleted_frames = 0
-    while True:
-        page = frames_table.query(KeyConditionExpression=key_condition)
-        items = page.get("Items", [])
-        if items:
-            with frames_table.batch_writer() as batch:
-                for item in items:
-                    batch.delete_item(Key={"PK": item["PK"], "SK": item["SK"]})
-            deleted_frames += len(items)
-        if "LastEvaluatedKey" not in page:
-            break
+    deleted_frames = _delete_partition(frames_table, game_id)
+    _delete_partition(games_table, game_id, keep_sort_key="META")
+    games_table.delete_item(Key={"PK": f"GAME#{game_id}", "SK": "META"})
 
     return _response(
         event, 200, {"gameId": game_id, "deleted": True, "deletedFrames": deleted_frames}
     )
+
+
+def _delete_partition(table: Any, game_id: str, *, keep_sort_key: str | None = None) -> int:
+    """Delete every item under the game's partition (except ``keep_sort_key``), page by page."""
+    key_condition = Key("PK").eq(f"GAME#{game_id}")
+    query_kwargs: dict[str, Any] = {"KeyConditionExpression": key_condition}
+    deleted = 0
+    while True:
+        page = table.query(**query_kwargs)
+        items = [item for item in page.get("Items", []) if item["SK"] != keep_sort_key]
+        if items:
+            with table.batch_writer() as batch:
+                for item in items:
+                    batch.delete_item(Key={"PK": item["PK"], "SK": item["SK"]})
+            deleted += len(items)
+        if "LastEvaluatedKey" not in page:
+            return deleted
+        query_kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
 
 def _response(event: dict[str, Any], status_code: int, body: dict[str, Any]) -> dict[str, Any]:

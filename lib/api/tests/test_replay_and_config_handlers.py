@@ -633,6 +633,7 @@ def test_abort_game_stops_execution_and_writes_frame(monkeypatch: Any) -> None:
         "STATE_MACHINE_ARN", "arn:aws:states:eu-central-1:111111111111:stateMachine:stub"
     )
     stepfunctions_client = Mock()
+    stepfunctions_client.describe_execution.return_value = {"status": "RUNNING"}
     boto3_client = boto3.client
 
     def client(service_name: str, *args: Any, **kwargs: Any) -> Any:

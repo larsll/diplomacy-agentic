@@ -49,6 +49,7 @@ def test_partial_override_is_deeply_merged_with_defaults() -> None:
         ({"powers": {"ATLANTIS": {}}}, "Additional properties are not allowed"),
         ({"timing": None}, "None is not of type 'object'"),
         ({"powers": {"ENGLAND": None}}, "None is not of type 'object'"),
+        ({"powers": {"ENGLAND": {"promptOverride": "x" * 5001}}}, "is too long"),
     ],
 )
 def test_invalid_overrides_are_rejected(override: dict[str, object], message: str) -> None:
@@ -116,3 +117,9 @@ def test_memory_window_defaults_to_five_and_is_overridable_per_power() -> None:
 
     assert config["powers"]["FRANCE"]["memoryWindowYears"] == 2
     assert config["powers"]["ENGLAND"]["memoryWindowYears"] == 5
+
+
+def test_a_prompt_override_of_the_maximum_length_is_accepted() -> None:
+    config = merge_game_config({"powers": {"ENGLAND": {"promptOverride": "x" * 5000}}})
+
+    assert len(config["powers"]["ENGLAND"]["promptOverride"]) == 5000

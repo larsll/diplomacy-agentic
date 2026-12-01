@@ -14,8 +14,8 @@ reconciliation rather than via a DynamoDB FilterExpression; only ordering
 from __future__ import annotations
 
 import base64
-import contextlib
 import json
+import logging
 import os
 from decimal import Decimal
 from typing import Any, cast
@@ -25,8 +25,9 @@ from boto3.dynamodb.conditions import Key
 
 from api.authz import CREATOR, VIEWER, require_role
 from api.cors import cors_headers
-from api.step_functions import reconcile_status
-from orchestration.game_finalizer import finalize_game
+from api.step_functions import reconcile_game
+
+logger = logging.getLogger(__name__)
 
 _PAGE_SIZE = 20
 
@@ -49,7 +50,9 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     result = table.query(**query_kwargs)
     stepfunctions = boto3.client("stepfunctions")
     state_machine_arn = os.environ["STATE_MACHINE_ARN"]
-    games = [_reconciled_game(stepfunctions, state_machine_arn, item) for item in result["Items"]]
+    games = [
+        _reconciled_game(table, stepfunctions, state_machine_arn, item) for item in result["Items"]
+    ]
     filters = _parse_filters(event.get("queryStringParameters") or {})
     games = _apply_filters(games, filters)
     body: dict[str, Any] = {"games": games}
@@ -63,21 +66,16 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
 
 
 def _reconciled_game(
-    stepfunctions: Any, state_machine_arn: str, item: dict[str, Any]
+    table: Any, stepfunctions: Any, state_machine_arn: str, item: dict[str, Any]
 ) -> dict[str, Any]:
     """Reconcile one META item and return the API-shape record for the listing."""
     game_id = item["PK"].removeprefix("GAME#")
-    stored = item["status"]
-    status = reconcile_status(
-        stepfunctions,
-        state_machine_arn,
-        game_id,
-        stored,
-        on_terminal=lambda gid, mapped: finalize_game(gid, mapped),
-        on_hung=lambda gid: finalize_game(gid, "HUNG"),
-    )
-    if status != stored:
-        _write_status(item, status)
+    try:
+        status = reconcile_game(table, stepfunctions, state_machine_arn, item)
+    except Exception:
+        # One game's reconciliation problem must not fail the page of healthy games around it.
+        logger.warning("Could not reconcile status of game %s", game_id, exc_info=True)
+        status = item["status"]
     game: dict[str, Any] = {
         "gameId": game_id,
         "status": status,
@@ -96,19 +94,6 @@ def _json_safe_stats(stats: dict[str, Any]) -> dict[str, Any]:
     return {
         key: int(value) if isinstance(value, Decimal) else value for key, value in stats.items()
     }
-
-
-def _write_status(item: dict[str, Any], status: str) -> None:
-    """Persist a reconciled status; never fail a listing over a write-back hiccup."""
-    table = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
-    # listing must succeed even if the status write-back fails
-    with contextlib.suppress(Exception):
-        table.update_item(
-            Key={"PK": item["PK"], "SK": "META"},
-            UpdateExpression="SET #status = :status",
-            ExpressionAttributeNames={"#status": "status"},
-            ExpressionAttributeValues={":status": status},
-        )
 
 
 _FILTER_KEYS = (

@@ -11,13 +11,17 @@ import boto3
 
 from api.authz import CREATOR, require_role
 from api.cors import cors_headers
-from api.step_functions import execution_arn
-from orchestration.frame_writer import write_frame
-from orchestration.game_finalizer import finalize_game
+from api.step_functions import reconcile_game, stop_execution
+from orchestration.game_finalizer import finalize_game, write_terminal_frame
 
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
-    """Stop the game's Step Functions execution and write a final ABORTED frame."""
+    """Stop the game's Step Functions execution and write a final ABORTED frame.
+
+    The ABORTED frame is written before the status changes, and ``finalize_game`` then sets the
+    status and stats together, so a failed abort can simply be retried: it completes whichever
+    step is missing and never leaves a terminal status without its frame.
+    """
     if (denied := require_role(event, {CREATOR})) is not None:
         return denied
     game_id = event["pathParameters"]["gameId"]
@@ -25,20 +29,14 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     item = games_table.get_item(Key={"PK": f"GAME#{game_id}", "SK": "META"}).get("Item")
     if item is None:
         return _response(event, 404, {"message": f"Game {game_id} not found."})
-    if item["status"] != "RUNNING":
-        return _response(event, 409, {"message": f"Game {game_id} is not running."})
+    # The stored status can be stale: a game that finished on its own stays RUNNING until read.
+    stepfunctions = boto3.client("stepfunctions")
+    state_machine_arn = os.environ["STATE_MACHINE_ARN"]
+    status = reconcile_game(games_table, stepfunctions, state_machine_arn, item)
+    if status not in ("RUNNING", "HUNG"):
+        return _response(event, 409, {"message": f"Game {game_id} is not running ({status})."})
 
-    boto3.client("stepfunctions").stop_execution(
-        executionArn=execution_arn(os.environ["STATE_MACHINE_ARN"], game_id),
-        cause="Manually aborted via API.",
-    )
-    games_table.update_item(
-        Key={"PK": f"GAME#{game_id}", "SK": "META"},
-        UpdateExpression="SET #status = :status",
-        ExpressionAttributeNames={"#status": "status"},
-        ExpressionAttributeValues={":status": "ABORTED"},
-    )
-    write_frame(
+    write_terminal_frame(
         game_id,
         {
             "type": "ABORTED",
@@ -47,7 +45,16 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             "payload": {"reason": "Manually aborted via API."},
         },
     )
-    finalize_game(game_id, "ABORTED")
+    stop_execution(stepfunctions, state_machine_arn, game_id, cause="Manually aborted via API.")
+    if not finalize_game(game_id, "ABORTED"):
+        current = games_table.get_item(
+            Key={"PK": f"GAME#{game_id}", "SK": "META"}, ConsistentRead=True
+        ).get("Item")
+        final_status = current["status"] if current else "deleted"
+        if final_status != "ABORTED":
+            return _response(
+                event, 409, {"message": f"Game {game_id} is not running ({final_status})."}
+            )
     return _response(event, 200, {"gameId": game_id, "status": "ABORTED"})
 
 
