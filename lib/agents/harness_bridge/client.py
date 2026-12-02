@@ -84,6 +84,7 @@ def _invoke_once(
     stage: str = "TURN",
     provider: str | None = None,
     memory_window_years: int | None = None,
+    additional_instructions: str | None = None,
 ) -> list[dict[str, Any]]:
     """Call the agent and return its tool calls, retrying a throttled model in-process.
 
@@ -109,6 +110,7 @@ def _invoke_once(
                 stage=stage,
                 provider=provider,
                 memory_window_years=memory_window_years,
+                additional_instructions=additional_instructions,
             )
         except BedrockThrottlingError as error:
             if log is not None and (log.failed_calls or 0) == failed_before:
@@ -147,6 +149,7 @@ def _invoke_attempt(
     stage: str = "TURN",
     provider: str | None = None,
     memory_window_years: int | None = None,
+    additional_instructions: str | None = None,
 ) -> list[dict[str, Any]]:
     """Call invoke_harness once and return its tool calls, raising on infra/protocol failures."""
     if ":runtime/" in harness_arn:
@@ -161,6 +164,7 @@ def _invoke_attempt(
             model_id=model_id,
             provider=provider,
             memory_window_years=memory_window_years,
+            additional_instructions=additional_instructions,
         )
         if result.model_invocations:
             # Import locally to avoid a client <-> usage module import cycle.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -491,6 +492,32 @@ def test_list_games_paginates_in_pages_of_twenty(monkeypatch: Any) -> None:
         second_body = json.loads(second["body"])
         assert len(second_body["games"]) == 5
         assert "nextCursor" not in second_body
+
+
+@mock_aws
+@pytest.mark.parametrize(
+    "cursor",
+    [
+        "!!not-base64!!",
+        base64.urlsafe_b64encode(b"[]").decode(),
+        base64.urlsafe_b64encode(json.dumps({"PK": "GAME#a", "SK": "META"}).encode()).decode(),
+    ],
+)
+def test_list_games_rejects_a_malformed_cursor(monkeypatch: Any, cursor: str) -> None:
+    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
+    _games_table(dynamodb)
+    _frames_table(dynamodb)
+
+    response = list_games(
+        {
+            "queryStringParameters": {"cursor": cursor},
+            "requestContext": {"authorizer": {"claims": _creator_claims()}},
+        },
+        None,
+    )
+
+    assert response["statusCode"] == 400
+    assert json.loads(response["body"]) == {"message": "Invalid cursor"}
 
 
 @mock_aws

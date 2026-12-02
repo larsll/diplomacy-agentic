@@ -36,7 +36,7 @@ export default function NewGame() {
   const [providers, setProviders] = useState<ProviderStatus[] | undefined>(undefined);
   const [timing, setTiming] = useState<GameConfig["timing"] | null>(null);
   const [maxSpendUsd, setMaxSpendUsd] = useState("5");
-  const [promptOverrides, setPromptOverrides] = useState<Record<string, string>>({});
+  const [additionalInstructions, setAdditionalInstructions] = useState<Record<string, string>>({});
   const [memoryWindows, setMemoryWindows] = useState<Record<string, string>>({});
   const [modelSelections, setModelSelections] = useState<Record<string, ModelPair>>({});
   const [debugTrace, setDebugTrace] = useState(false);
@@ -99,7 +99,7 @@ export default function NewGame() {
         POWERS,
         defaultConfig!.powers,
         modelSelections,
-        promptOverrides,
+        additionalInstructions,
         memoryWindows,
       );
       const response = await createGame({
@@ -199,12 +199,12 @@ export default function NewGame() {
               },
               {
                 id: "override",
-                header: "Persona prompt override (optional)",
+                header: "Additional instructions (optional)",
                 cell: (item) => (
                   <Textarea
-                    value={promptOverrides[item.power] ?? ""}
+                    value={additionalInstructions[item.power] ?? ""}
                     onChange={({ detail }) =>
-                      setPromptOverrides((prev) => ({ ...prev, [item.power]: detail.value }))
+                      setAdditionalInstructions((prev) => ({ ...prev, [item.power]: detail.value }))
                     }
                     rows={1}
                   />

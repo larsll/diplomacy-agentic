@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from decimal import Decimal
 from typing import Any
@@ -406,6 +407,33 @@ def test_following_the_cursor_returns_every_frame_exactly_once(deployed_tables: 
 
     assert sequences == ["00001", "00002", "00003", "00004", "00005"]
     assert pages == 3
+
+
+@pytest.mark.parametrize(
+    "cursor",
+    [
+        "!!not-base64!!",
+        base64.urlsafe_b64encode(b"not json").decode(),
+        base64.urlsafe_b64encode(b"[]").decode(),
+        base64.urlsafe_b64encode(json.dumps({"bogus": "x"}).encode()).decode(),
+        # A well-formed key that belongs to another game's frames.
+        base64.urlsafe_b64encode(
+            json.dumps({"PK": "GAME#other", "SK": "FRAME#00001"}).encode()
+        ).decode(),
+    ],
+)
+def test_a_malformed_frames_cursor_is_a_bad_request(deployed_tables: Any, cursor: str) -> None:
+    response = get_frames(
+        {
+            "pathParameters": {"gameId": "abc"},
+            "queryStringParameters": {"cursor": cursor},
+            "requestContext": {"authorizer": {"claims": _VIEWER}},
+        },
+        None,
+    )
+
+    assert response["statusCode"] == 400
+    assert json.loads(response["body"]) == {"message": "Invalid cursor"}
 
 
 def test_frames_expose_their_fields_and_serialize_decimals(deployed_tables: Any) -> None:

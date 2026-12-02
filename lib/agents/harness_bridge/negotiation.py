@@ -9,7 +9,12 @@ from orchestration.frame_writer import write_frames
 from orchestration.negotiation_context import diary_recorded, load_inbox
 from orchestration.negotiation_writer import build_pass_frame, evaluate_negotiation_turn
 
-from ._common import _MAX_TOOL_CORRECTION_ATTEMPTS, _memory_window_years, _timeout_detail
+from ._common import (
+    _MAX_TOOL_CORRECTION_ATTEMPTS,
+    _additional_instructions,
+    _memory_window_years,
+    _timeout_detail,
+)
 from .client import _invoke_once
 from .context import _render_turn_context
 from .degrade import _write_negotiation_degraded
@@ -65,6 +70,7 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
                 model_id=event.get("modelId"),
                 provider=event.get("provider"),
                 memory_window_years=_memory_window_years(event),
+                additional_instructions=_additional_instructions(event),
                 messages=messages,
                 timeout_s=timeout_s,
                 model_invocations=model_invocations,
@@ -107,6 +113,7 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
                 model_id=event.get("modelId"),
                 provider=event.get("provider"),
                 memory_window_years=_memory_window_years(event),
+                additional_instructions=_additional_instructions(event),
                 timeout_s=timeout_s,
                 tool_calls=tool_calls,
                 tool_results=[

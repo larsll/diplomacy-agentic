@@ -47,7 +47,7 @@ export default function GameConfigModal({
         label: entry
           ? modelLabel(entry, providers)
           : `${selection.modelId} - ${providerLabel(selection.provider, providers)}`,
-        promptOverride: selection.promptOverride,
+        additionalInstructions: selection.additionalInstructions ?? selection.promptOverride,
         memoryWindowYears: selection.memoryWindowYears,
       };
     });
@@ -85,9 +85,9 @@ export default function GameConfigModal({
                       Memory window: {row.memoryWindowYears} earlier game years
                     </Box>
                   ) : null}
-                  {row.promptOverride ? (
+                  {row.additionalInstructions ? (
                     <Box color="text-body-secondary" fontSize="body-s" padding="xxs">
-                      Prompt override: {row.promptOverride}
+                      Additional instructions: {row.additionalInstructions}
                     </Box>
                   ) : null}
                 </div>
@@ -114,10 +114,10 @@ export default function GameConfigModal({
               </SpaceBetween>
             </Container>
 
-            <Container header={<Header variant="h3">Budget and prompt</Header>}>
+            <Container header={<Header variant="h3">Budget and prompt version</Header>}>
               <SpaceBetween size="xs">
                 <Box>Max spend: ${config.budget.maxSpendUsd}</Box>
-                <Box>Prompt version: {config.promptVersion}</Box>
+                <Box>Prompt version: {config.promptVersion} (set by the system)</Box>
               </SpaceBetween>
             </Container>
           </Grid>

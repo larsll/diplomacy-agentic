@@ -38,12 +38,12 @@ def _game(frames: list[dict[str, Any]], stats: dict[str, Any] | None = None) -> 
                     "FRANCE": {
                         "provider": "bedrock-runtime",
                         "modelId": "global.anthropic.claude-haiku-5-5",
-                        "promptOverride": None,
+                        "additionalInstructions": None,
                     },
                     "GERMANY": {
                         "provider": "bedrock-mantle",
                         "modelId": "qwen.qwen3-32b",
-                        "promptOverride": None,
+                        "additionalInstructions": None,
                     },
                 },
             },
@@ -149,6 +149,17 @@ def test_game_row_reports_narrator_degraded_and_controls() -> None:
     assert row["winners"] == "FRANCE"
     assert row["boardStates"] == 1
     assert '"maxGameTurns": 15' in row["controls"]
+
+
+def test_game_row_lists_powers_with_additional_instructions_including_legacy_ones() -> None:
+    game = _game(_frames())
+    seats = game["meta"]["resolvedConfig"]["powers"]
+    seats["FRANCE"]["additionalInstructions"] = "Be bold."
+    seats["GERMANY"]["promptOverride"] = "Legacy text."
+
+    row = build_game_row(3, game)
+
+    assert '"additionalInstructions": ["FRANCE", "GERMANY"]' in row["controls"]
 
 
 def test_timeline_rows_cover_every_power_with_centers_or_units() -> None:

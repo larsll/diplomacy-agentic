@@ -25,12 +25,12 @@ const CATALOG: ModelCatalogEntry[] = [
 const CONFIG: GameConfig = {
   map: "standard",
   powers: {
-    AUSTRIA: { provider: "bedrock-runtime", modelId: "global.anthropic.claude-sonnet-5", promptOverride: null },
-    RUSSIA: { provider: "bedrock-mantle", modelId: "qwen.qwen3-32b", promptOverride: "Play more aggressively." },
+    AUSTRIA: { provider: "bedrock-runtime", modelId: "global.anthropic.claude-sonnet-5", additionalInstructions: null },
+    RUSSIA: { provider: "bedrock-mantle", modelId: "qwen.qwen3-32b", additionalInstructions: "Play more aggressively." },
     // A power with a model id that's NOT in the catalog — the saved id is
     // the authoritative fallback (issue #119 acceptance criteria).
-    ITALY: { provider: "bedrock-runtime", modelId: "global.unknown.model-x", promptOverride: null },
-    TURKEY: { provider: "bedrock-runtime", modelId: "global.unknown.model-y", promptOverride: null, memoryWindowYears: 3 },
+    ITALY: { provider: "bedrock-runtime", modelId: "global.unknown.model-x", additionalInstructions: null },
+    TURKEY: { provider: "bedrock-runtime", modelId: "global.unknown.model-y", additionalInstructions: null, memoryWindowYears: 3 },
   },
   timing: {
     maxNegotiationRounds: 5,
@@ -75,8 +75,8 @@ describe("GameConfigModal (issue #119)", () => {
     expect(dialog).toHaveTextContent("Qwen 3 32B");
     // Catalog-missing model id falls back to the saved identifier
     expect(dialog).toHaveTextContent("global.unknown.model-x");
-    // Prompt override surfaces as additional context
-    expect(dialog).toHaveTextContent("Play more aggressively.");
+    // Additional instructions surface per power
+    expect(dialog).toHaveTextContent("Additional instructions: Play more aggressively.");
     expect(dialog).toHaveTextContent("Memory window: 3 earlier game years");
     // Timing
     expect(dialog).toHaveTextContent("Max negotiation rounds: 5");
@@ -153,13 +153,25 @@ describe("GameConfigModal (issue #119)", () => {
     const config: GameConfig = {
       ...CONFIG,
       powers: {
-        FRANCE: { provider: "ollama-cloud", modelId: "gpt-oss:120b", promptOverride: null },
-        ITALY: { provider: "huggingface", modelId: "gpt-oss:120b", promptOverride: null },
+        FRANCE: { provider: "ollama-cloud", modelId: "gpt-oss:120b", additionalInstructions: null },
+        ITALY: { provider: "huggingface", modelId: "gpt-oss:120b", additionalInstructions: null },
       },
     };
     render(<GameConfigModal visible onClose={() => {}} config={config} modelCatalog={catalog} />);
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent("FRANCE: GPT OSS - Ollama Cloud");
     expect(dialog).toHaveTextContent("ITALY: GPT OSS - Hugging Face");
+  });
+
+  it("shows the text of games saved with the legacy promptOverride field", () => {
+    const config: GameConfig = {
+      ...CONFIG,
+      powers: {
+        FRANCE: { provider: "bedrock-runtime", modelId: "global.anthropic.claude-sonnet-5", promptOverride: "Old text." },
+      },
+    };
+    render(<GameConfigModal visible onClose={() => {}} config={config} modelCatalog={CATALOG} />);
+
+    expect(screen.getByRole("dialog")).toHaveTextContent("Additional instructions: Old text.");
   });
 });

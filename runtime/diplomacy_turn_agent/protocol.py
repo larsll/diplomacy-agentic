@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 SCHEMA_VERSION = "1.0"
+MAX_ADDITIONAL_INSTRUCTIONS_LENGTH = 5000
 
 
 @dataclass(frozen=True)
@@ -18,6 +19,7 @@ class RuntimeRequest:
     provider: str | None = None
     timeout_seconds: int | None = None
     memory_window_years: int | None = None
+    additional_instructions: str | None = None
 
 
 def parse_request(payload: object) -> RuntimeRequest:
@@ -56,6 +58,16 @@ def parse_request(payload: object) -> RuntimeRequest:
         or memory_window_years < 1
     ):
         raise ValueError("Runtime request memoryWindowYears must be a positive integer")
+    additional_instructions = payload.get("additionalInstructions")
+    if additional_instructions is not None and (
+        not isinstance(additional_instructions, str)
+        or not additional_instructions.strip()
+        or len(additional_instructions) > MAX_ADDITIONAL_INSTRUCTIONS_LENGTH
+    ):
+        raise ValueError(
+            "Runtime request additionalInstructions must be a non-empty string of at most "
+            f"{MAX_ADDITIONAL_INSTRUCTIONS_LENGTH} characters"
+        )
     return RuntimeRequest(
         logical_turn_id=payload["logicalTurnId"],
         prompt=prompt,
@@ -66,6 +78,7 @@ def parse_request(payload: object) -> RuntimeRequest:
         provider=provider,
         timeout_seconds=timeout_seconds,
         memory_window_years=memory_window_years,
+        additional_instructions=additional_instructions,
     )
 
 

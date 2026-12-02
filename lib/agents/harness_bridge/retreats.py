@@ -8,7 +8,7 @@ from agents.adapter_types import AgentMalformedOutputError, AgentTimeoutError
 from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
 
-from ._common import _log_event, _memory_window_years, _timeout_detail
+from ._common import _additional_instructions, _log_event, _memory_window_years, _timeout_detail
 from .client import _invoke_once
 from .context import _render_turn_context
 from .degrade import _write_retreats_degraded
@@ -60,6 +60,7 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
                 model_id=event.get("modelId"),
                 provider=event.get("provider"),
                 memory_window_years=_memory_window_years(event),
+                additional_instructions=_additional_instructions(event),
                 messages=messages,
                 timeout_s=timeout_s,
                 model_invocations=model_invocations,
@@ -140,6 +141,7 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
                 model_id=event.get("modelId"),
                 provider=event.get("provider"),
                 memory_window_years=_memory_window_years(event),
+                additional_instructions=_additional_instructions(event),
                 timeout_s=timeout_s,
                 tool_calls=tool_calls,
                 tool_results=_uniform_success_results(
@@ -173,6 +175,7 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
                 model_id=event.get("modelId"),
                 provider=event.get("provider"),
                 memory_window_years=_memory_window_years(event),
+                additional_instructions=_additional_instructions(event),
                 timeout_s=timeout_s,
                 tool_calls=tool_calls,
                 submit_orders_tool_id=submit_orders_call["id"],

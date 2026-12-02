@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Collection, Mapping
 from copy import deepcopy
 from pathlib import Path
@@ -29,9 +30,17 @@ def merge_game_config(
     When `enabled_providers` is given, external providers outside it are rejected so a disabled
     provider can never reach game persistence or start.
     """
+    if override is None:
+        override = {}
+    elif not isinstance(override, Mapping):
+        raise InvalidGameConfigError("Game configuration must be a JSON object")
+    if "promptVersion" in override:
+        raise InvalidGameConfigError("promptVersion is set by the system and cannot be overridden")
     default_config = defaults or _read_json("default-game-config.json")
-    resolved = _deep_merge(default_config, override or {})
+    resolved = _deep_merge(default_config, override)
+    _reject_non_finite_numbers(resolved)
     _validate(resolved, enabled_providers)
+    _normalize_integers(resolved)
     return cast(dict[str, Any], resolved)
 
 
@@ -47,6 +56,29 @@ def _deep_merge(default: Any, override: Any) -> Any:
             merged[key] = _deep_merge(merged[key], value) if key in merged else deepcopy(value)
         return merged
     return deepcopy(override)
+
+
+def _reject_non_finite_numbers(value: Any) -> None:
+    """JSON parsers accept NaN, Infinity and 1e999; DynamoDB and the schema bounds cannot."""
+    if isinstance(value, float) and not math.isfinite(value):
+        raise InvalidGameConfigError("Numbers in the game configuration must be finite")
+    if isinstance(value, Mapping):
+        for item in value.values():
+            _reject_non_finite_numbers(item)
+    elif isinstance(value, list):
+        for item in value:
+            _reject_non_finite_numbers(item)
+
+
+def _normalize_integers(config: dict[str, Any]) -> None:
+    """Store integer settings as ints: the schema accepts 2.0, but ``range(2.0)`` fails later."""
+    timing = config["timing"]
+    for key, value in timing.items():
+        if isinstance(value, float):
+            timing[key] = int(value)
+    for selection in config["powers"].values():
+        if isinstance(selection.get("memoryWindowYears"), float):
+            selection["memoryWindowYears"] = int(selection["memoryWindowYears"])
 
 
 def _validate(config: Mapping[str, Any], enabled_providers: Collection[str] | None) -> None:

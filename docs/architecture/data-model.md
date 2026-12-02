@@ -6,7 +6,7 @@
 {
   "map": "standard",
   "powers": {
-    "ENGLAND": { "provider": "bedrock-runtime", "modelId": "eu.anthropic.claude-sonnet-5", "promptOverride": null, "memoryWindowYears": 5 },
+    "ENGLAND": { "provider": "bedrock-runtime", "modelId": "eu.anthropic.claude-sonnet-5", "additionalInstructions": null, "memoryWindowYears": 5 },
     "FRANCE":  { "provider": "bedrock-mantle", "modelId": "google.gemma-4-31b" },
     "GERMANY": { "provider": "bedrock-runtime", "modelId": "global.openai.gpt-5.6-terra" },
     "ITALY":   { "provider": "bedrock-runtime", "modelId": "global.xai.grok-4.7" },
@@ -36,10 +36,14 @@ Validation rules (JSON Schema, `lib/config/game-config.schema.json`):
   Per-game overrides may select any catalog model; the stage default configuration only supplies
   the defaults.
 - `maxNegotiationRounds` ∈ [1, 10], `maxMessagesPerAgentPerRound` ∈ [1, 10], `orderRetryLimit` ∈
-  [0, 5], `modelCallTimeoutSeconds` ≥ 1, `maxGameTurns` ∈ [1, 60], `maxImmobilizedSeasons` ∈
+  [0, 5], `modelCallTimeoutSeconds` ∈ [1, 900], `maxGameTurns` ∈ [1, 60], `maxImmobilizedSeasons` ∈
   [0, 10] (`0` disables the immobilized-power abort; optional so games stored before it was added
   stay valid — see [ADR 0012](../adr/0012-abort-game-on-immobilized-power.md)).
-- `maxSpendUsd` > 0.
+- `maxSpendUsd` ∈ (0, 100000]; `memoryWindowYears` ∈ [1, 100]. Integer settings given as whole
+  floats (`2.0`) are stored as ints; NaN, Infinity, and non-object bodies are rejected.
+- `additionalInstructions` (per power, at most 5000 characters, `null` by default) is appended to
+  that power's neutral system prompt. `promptVersion` is stamped from the stage default
+  configuration and logged with the game; a request that supplies it is rejected.
 
 ## DynamoDB tables
 

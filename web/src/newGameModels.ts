@@ -59,7 +59,7 @@ export function buildPowerOverrides(
   powers: readonly string[],
   defaults: Record<string, PowerSelection>,
   selections: Record<string, ModelPair | undefined>,
-  promptOverrides: Record<string, string>,
+  additionalInstructions: Record<string, string>,
   memoryWindows: Record<string, string> = {},
 ): Record<string, Partial<PowerSelection>> {
   const overrides: Record<string, Partial<PowerSelection>> = {};
@@ -70,8 +70,8 @@ export function buildPowerOverrides(
       override.provider = selected.provider;
       override.modelId = selected.modelId;
     }
-    const prompt = promptOverrides[power]?.trim();
-    if (prompt) override.promptOverride = prompt;
+    const prompt = additionalInstructions[power]?.trim();
+    if (prompt) override.additionalInstructions = prompt;
     const window = memoryWindows[power]?.trim();
     // Sent as typed (even if invalid) so the API layer is the sole validator.
     if (window && Number(window) !== defaults[power]?.memoryWindowYears) {

@@ -108,16 +108,22 @@ def _tool_input_schema(schema_file: str, tool_name: str) -> dict[str, Any]:
     return {"json": definition["inputSchema"]}
 
 
-def _system_prompt(*, inject_rules: bool = True) -> str:
+def _system_prompt(*, inject_rules: bool = True, additional_instructions: str | None = None) -> str:
     role = os.environ["DIPLOMACY_ROLE"]
     if role == "NARRATOR":
         return (_PROMPTS / "narrator_prompt.md").read_text(encoding="utf-8").strip()
     persona = (_PROMPTS / "persona_template.md").read_text(encoding="utf-8").strip()
+    persona = persona.replace("{power}", role)
+    if additional_instructions:
+        # Appended after the neutral template, never replacing it (ADR 0002).
+        persona = (
+            f"{persona}\n\nAdditional instructions for {role}:\n{additional_instructions.strip()}"
+        )
     map_block = f"Map adjacency:\n{render_static_map()}"
     if not inject_rules:
-        return f"{persona.replace('{power}', role)}\n\n{map_block}"
+        return f"{persona}\n\n{map_block}"
     rules = (_PROMPTS / "rules_layer.md").read_text(encoding="utf-8").strip()
-    return f"{rules}\n\n{persona.replace('{power}', role)}\n\n{map_block}"
+    return f"{rules}\n\n{persona}\n\n{map_block}"
 
 
 def _tool_names() -> set[str]:
@@ -248,13 +254,14 @@ async def _prepare_history(event: BeforeInvocationEvent) -> None:
 
 
 def agent_factory() -> Any:
-    cache: dict[str, tuple[tuple[str, str], Agent]] = {}
+    cache: dict[str, tuple[tuple[str, str], str | None, Agent]] = {}
 
     def get_or_create_agent(
         session_id: str,
         actor_id: str,
         model_id: str,
         provider: str | None = None,
+        additional_instructions: str | None = None,
     ) -> Agent:
         key = f"{session_id}/{actor_id}"
         identity = resolve_model_identity(model_id, provider)
@@ -266,7 +273,10 @@ def agent_factory() -> Any:
                 ),
                 conversation_manager=YearWindowConversationManager(),
                 system_prompt=system_prompt_content(
-                    _system_prompt(inject_rules=inject_rules(model_id, identity[0])),
+                    _system_prompt(
+                        inject_rules=inject_rules(model_id, identity[0]),
+                        additional_instructions=additional_instructions,
+                    ),
                     model_id,
                     identity[0],
                 ),
@@ -274,13 +284,15 @@ def agent_factory() -> Any:
                 checkpointing=True,
                 hooks=[_apply_memory_window, _prepare_history],
             )
-            cache[key] = (identity, agent)
-        bound_identity, agent = cache[key]
+            cache[key] = (identity, additional_instructions, agent)
+        bound_identity, bound_instructions, agent = cache[key]
         if bound_identity != identity:
             raise ValueError(
                 f"session {key} is bound to model {bound_identity[0]}/{bound_identity[1]}, "
                 f"not {identity[0]}/{identity[1]}"
             )
+        if bound_instructions != additional_instructions:
+            raise ValueError(f"session {key} is bound to different additional instructions")
         return agent
 
     return get_or_create_agent
@@ -353,7 +365,13 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
             await asyncio.to_thread(credentials().api_key, provider)
         except ProviderConfigurationError as error:
             return _provider_failure_response("provider_not_configured", request, error)
-    agent = get_or_create_agent(session_id, request.actor_id, model_id, provider)
+    agent = get_or_create_agent(
+        session_id,
+        request.actor_id,
+        model_id,
+        provider,
+        request.additional_instructions,
+    )
     prompt: str | list[dict[str, Any]] | None = request.prompt
     tool_result = _tool_result_message(prompt)
     awaiting_tool_result = agent.messages and _has_inline_function_call([agent.messages[-1]])

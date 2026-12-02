@@ -10,6 +10,7 @@ from orchestration.frame_writer import write_frames
 from ._common import (
     _MAX_DIARY_NARRATOR_RETRY_ATTEMPTS,
     _MIN_DIARY_SUMMARY_LENGTH,
+    _additional_instructions,
     _memory_window_years,
     _timeout_detail,
 )
@@ -55,6 +56,7 @@ def _diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
                 model_id=event.get("modelId"),
                 provider=event.get("provider"),
                 memory_window_years=_memory_window_years(event),
+                additional_instructions=_additional_instructions(event),
                 messages=messages,
                 timeout_s=timeout_s,
                 model_invocations=model_invocations,
@@ -144,6 +146,7 @@ def _diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             model_id=event.get("modelId"),
             provider=event.get("provider"),
             memory_window_years=_memory_window_years(event),
+            additional_instructions=_additional_instructions(event),
             timeout_s=timeout_s,
             tool_calls=tool_calls,
             tool_results=_uniform_success_results(tool_calls, diary_call["id"], "Diary recorded."),

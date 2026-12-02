@@ -266,6 +266,21 @@ def test_memory_window_is_omitted_when_unset(monkeypatch: pytest.MonkeyPatch) ->
     )
 
 
+def test_additional_instructions_are_sent_when_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, client = _invoke(monkeypatch, _payload(), additional_instructions="Be bold.")
+
+    sent = json.loads(client.invoke_agent_runtime.call_args.kwargs["payload"])
+    assert sent["additionalInstructions"] == "Be bold."
+
+
+def test_additional_instructions_are_omitted_when_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, client = _invoke(monkeypatch, _payload())
+
+    assert "additionalInstructions" not in json.loads(
+        client.invoke_agent_runtime.call_args.kwargs["payload"]
+    )
+
+
 def test_provider_is_omitted_from_legacy_requests(monkeypatch: pytest.MonkeyPatch) -> None:
     _, client = _invoke(monkeypatch, _payload())
 

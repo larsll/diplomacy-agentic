@@ -11,7 +11,9 @@ export class UnauthorizedError extends Error {
 export interface PowerSelection {
   provider: string;
   modelId: string;
-  promptOverride: string | null;
+  additionalInstructions?: string | null;
+  /** Stored by games created before `additionalInstructions` replaced it; read-only. */
+  promptOverride?: string | null;
   memoryWindowYears?: number;
 }
 

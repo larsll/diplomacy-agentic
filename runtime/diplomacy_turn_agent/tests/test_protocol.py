@@ -551,6 +551,7 @@ def test_request_model_selects_the_agent_model(
         _actor: str,
         model_id: str,
         _provider: str | None = None,
+        _additional_instructions: str | None = None,
     ) -> Mock:
         selected.append(model_id)
         return agent
@@ -1219,6 +1220,40 @@ def test_memory_window_years_is_parsed_and_defaults_to_none() -> None:
 def test_parse_request_rejects_an_invalid_memory_window(value: object) -> None:
     with pytest.raises(ValueError, match="memoryWindowYears"):
         parse_request(_turn_payload(memoryWindowYears=value))
+
+
+def test_additional_instructions_are_parsed_and_default_to_none() -> None:
+    request = parse_request(_turn_payload(additionalInstructions="Be bold."))
+
+    assert request.additional_instructions == "Be bold."
+    assert parse_request(_turn_payload()).additional_instructions is None
+
+
+@pytest.mark.parametrize("value", ["", "   ", 3, "x" * 5001])
+def test_parse_request_rejects_invalid_additional_instructions(value: object) -> None:
+    with pytest.raises(ValueError, match="additionalInstructions"):
+        parse_request(_turn_payload(additionalInstructions=value))
+
+
+def test_factory_builds_each_session_prompt_from_its_own_instructions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaded = BedrockModel(model_id="test", region_name="eu-central-1")
+    monkeypatch.setattr(main, "load_model", lambda model_id, provider=None: loaded)
+    monkeypatch.setattr(main, "get_memory_session_manager", lambda *_: None)
+    monkeypatch.setenv("DIPLOMACY_ROLE", "GERMANY")
+    monkeypatch.setenv("DIPLOMACY_TOOL_NAMES", "submit_orders")
+    model_id = "global.anthropic.claude-sonnet-5"
+    get_agent = main.agent_factory()
+
+    first = get_agent("game-1", "actor", model_id, None, "Prefer the north.")
+    other_game = get_agent("game-2", "actor", model_id, None, "Prefer the south.")
+
+    assert "Prefer the north." in first.system_prompt
+    assert "Prefer the north." not in other_game.system_prompt
+    assert get_agent("game-1", "actor", model_id, None, "Prefer the north.") is first
+    with pytest.raises(ValueError, match="additional instructions"):
+        get_agent("game-1", "actor", model_id, None, "Prefer the south.")
 
 
 def test_memory_window_is_passed_as_invocation_state(monkeypatch: pytest.MonkeyPatch) -> None:

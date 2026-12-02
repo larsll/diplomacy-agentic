@@ -46,3 +46,19 @@ def test_narrator_prompt_is_unaffected_by_opt_out(monkeypatch: pytest.MonkeyPatc
     assert (
         prompt == main._PROMPTS.joinpath("narrator_prompt.md").read_text(encoding="utf-8").strip()
     )
+
+
+def test_additional_instructions_follow_the_neutral_persona() -> None:
+    prompt = main._system_prompt(additional_instructions="  Never ally with ENGLAND.  ")
+
+    persona = main._PROMPTS.joinpath("persona_template.md").read_text(encoding="utf-8").strip()
+    neutral = persona.replace("{power}", "FRANCE")
+
+    assert "Additional instructions for FRANCE:\nNever ally with ENGLAND." in prompt
+    assert prompt.index(neutral) < prompt.index("Never ally with ENGLAND.")
+    assert prompt.index("Never ally with ENGLAND.") < prompt.index("Map adjacency:")
+
+
+def test_prompt_without_additional_instructions_is_unchanged() -> None:
+    assert "Additional instructions" not in main._system_prompt()
+    assert main._system_prompt(additional_instructions=None) == main._system_prompt()

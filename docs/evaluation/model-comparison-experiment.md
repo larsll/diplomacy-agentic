@@ -91,8 +91,8 @@ most supply centers, Turkey the fewest), which is expected with so few games.
 - `timing.maxGameTurns: 15`
 - The same `maxNegotiationRounds`, `maxMessagesPerAgentPerRound`, `orderRetryLimit`, and
   `modelCallTimeoutSeconds` in all 6 games.
-- `promptOverride: null` for every power (default neutral persona).
-- The same `promptVersion` and `budget.maxSpendUsd`. Set the budget high enough that no game
+- `additionalInstructions: null` for every power (default neutral persona).
+- The same `budget.maxSpendUsd` (`promptVersion` comes from the deployment default). Set the budget high enough that no game
   stops early.
 - The catalog's per-model reasoning settings, unchanged. Don't tune them per game.
 - The same deployed version for all 6 games, launched close together.
@@ -143,20 +143,20 @@ model rankings, but do count when computing each power's six-game baseline.
 
 ## Per-game `powers` config
 
-Merge each block into the game config at launch. Keep `timing`, `budget`, and `promptVersion`
+Merge each block into the game config at launch. Keep `timing` and `budget`
 identical across all games.
 
 ### Game 1
 
 ```json
 {
-  "AUSTRIA": {"provider": "bedrock-mantle", "modelId": "qwen.qwen3-32b", "promptOverride": null},
-  "ENGLAND": {"provider": "bedrock-runtime", "modelId": "global.openai.gpt-6.1-terra", "promptOverride": null},
-  "FRANCE": {"provider": "ollama-cloud", "modelId": "glm-5.3", "promptOverride": null},
-  "GERMANY": {"provider": "ollama-cloud", "modelId": "kimi-k2.6", "promptOverride": null},
-  "ITALY": {"provider": "ollama-cloud", "modelId": "mistral-large-4", "promptOverride": null},
-  "RUSSIA": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-opus-5-5", "promptOverride": null},
-  "TURKEY": {"provider": "bedrock-runtime", "modelId": "global.openai.gpt-6-sol", "promptOverride": null}
+  "AUSTRIA": {"provider": "bedrock-mantle", "modelId": "qwen.qwen3-32b", "additionalInstructions": null},
+  "ENGLAND": {"provider": "bedrock-runtime", "modelId": "global.openai.gpt-6.1-terra", "additionalInstructions": null},
+  "FRANCE": {"provider": "ollama-cloud", "modelId": "glm-5.3", "additionalInstructions": null},
+  "GERMANY": {"provider": "ollama-cloud", "modelId": "kimi-k2.6", "additionalInstructions": null},
+  "ITALY": {"provider": "ollama-cloud", "modelId": "mistral-large-4", "additionalInstructions": null},
+  "RUSSIA": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-opus-5-5", "additionalInstructions": null},
+  "TURKEY": {"provider": "bedrock-runtime", "modelId": "global.openai.gpt-6-sol", "additionalInstructions": null}
 }
 ```
 
@@ -164,13 +164,13 @@ identical across all games.
 
 ```json
 {
-  "AUSTRIA": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-haiku-5-5", "promptOverride": null},
-  "ENGLAND": {"provider": "bedrock-mantle", "modelId": "qwen.qwen3-32b", "promptOverride": null},
-  "FRANCE": {"provider": "bedrock-runtime", "modelId": "global.openai.gpt-6.1-terra", "promptOverride": null},
-  "GERMANY": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-sonnet-5-5", "promptOverride": null},
-  "ITALY": {"provider": "bedrock-runtime", "modelId": "global.openai.gpt-6-sol", "promptOverride": null},
-  "RUSSIA": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-26b-a4b", "promptOverride": null},
-  "TURKEY": {"provider": "ollama-cloud", "modelId": "kimi-k2.6", "promptOverride": null}
+  "AUSTRIA": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-haiku-5-5", "additionalInstructions": null},
+  "ENGLAND": {"provider": "bedrock-mantle", "modelId": "qwen.qwen3-32b", "additionalInstructions": null},
+  "FRANCE": {"provider": "bedrock-runtime", "modelId": "global.openai.gpt-6.1-terra", "additionalInstructions": null},
+  "GERMANY": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-sonnet-5-5", "additionalInstructions": null},
+  "ITALY": {"provider": "bedrock-runtime", "modelId": "global.openai.gpt-6-sol", "additionalInstructions": null},
+  "RUSSIA": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-26b-a4b", "additionalInstructions": null},
+  "TURKEY": {"provider": "ollama-cloud", "modelId": "kimi-k2.6", "additionalInstructions": null}
 }
 ```
 
@@ -178,13 +178,13 @@ identical across all games.
 
 ```json
 {
-  "AUSTRIA": {"provider": "ollama-cloud", "modelId": "kimi-k2.6", "promptOverride": null},
-  "ENGLAND": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-haiku-5-5", "promptOverride": null},
-  "FRANCE": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-opus-5-5", "promptOverride": null},
-  "GERMANY": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-31b", "promptOverride": null},
-  "ITALY": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-26b-a4b", "promptOverride": null},
-  "RUSSIA": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-sonnet-5-5", "promptOverride": null},
-  "TURKEY": {"provider": "ollama-cloud", "modelId": "mistral-large-4", "promptOverride": null}
+  "AUSTRIA": {"provider": "ollama-cloud", "modelId": "kimi-k2.6", "additionalInstructions": null},
+  "ENGLAND": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-haiku-5-5", "additionalInstructions": null},
+  "FRANCE": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-opus-5-5", "additionalInstructions": null},
+  "GERMANY": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-31b", "additionalInstructions": null},
+  "ITALY": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-26b-a4b", "additionalInstructions": null},
+  "RUSSIA": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-sonnet-5-5", "additionalInstructions": null},
+  "TURKEY": {"provider": "ollama-cloud", "modelId": "mistral-large-4", "additionalInstructions": null}
 }
 ```
 
@@ -192,13 +192,13 @@ identical across all games.
 
 ```json
 {
-  "AUSTRIA": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-26b-a4b", "promptOverride": null},
-  "ENGLAND": {"provider": "bedrock-runtime", "modelId": "global.openai.gpt-6-sol", "promptOverride": null},
-  "FRANCE": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-sonnet-5-5", "promptOverride": null},
-  "GERMANY": {"provider": "bedrock-runtime", "modelId": "global.openai.gpt-6.1-terra", "promptOverride": null},
-  "ITALY": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-opus-5-5", "promptOverride": null},
-  "RUSSIA": {"provider": "ollama-cloud", "modelId": "glm-5.3", "promptOverride": null},
-  "TURKEY": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-31b", "promptOverride": null}
+  "AUSTRIA": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-26b-a4b", "additionalInstructions": null},
+  "ENGLAND": {"provider": "bedrock-runtime", "modelId": "global.openai.gpt-6-sol", "additionalInstructions": null},
+  "FRANCE": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-sonnet-5-5", "additionalInstructions": null},
+  "GERMANY": {"provider": "bedrock-runtime", "modelId": "global.openai.gpt-6.1-terra", "additionalInstructions": null},
+  "ITALY": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-opus-5-5", "additionalInstructions": null},
+  "RUSSIA": {"provider": "ollama-cloud", "modelId": "glm-5.3", "additionalInstructions": null},
+  "TURKEY": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-31b", "additionalInstructions": null}
 }
 ```
 
@@ -206,13 +206,13 @@ identical across all games.
 
 ```json
 {
-  "AUSTRIA": {"provider": "bedrock-runtime", "modelId": "global.openai.gpt-6.1-terra", "promptOverride": null},
-  "ENGLAND": {"provider": "ollama-cloud", "modelId": "glm-5.3", "promptOverride": null},
-  "FRANCE": {"provider": "ollama-cloud", "modelId": "kimi-k2.6", "promptOverride": null},
-  "GERMANY": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-opus-5-5", "promptOverride": null},
-  "ITALY": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-31b", "promptOverride": null},
-  "RUSSIA": {"provider": "ollama-cloud", "modelId": "mistral-large-4", "promptOverride": null},
-  "TURKEY": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-haiku-5-5", "promptOverride": null}
+  "AUSTRIA": {"provider": "bedrock-runtime", "modelId": "global.openai.gpt-6.1-terra", "additionalInstructions": null},
+  "ENGLAND": {"provider": "ollama-cloud", "modelId": "glm-5.3", "additionalInstructions": null},
+  "FRANCE": {"provider": "ollama-cloud", "modelId": "kimi-k2.6", "additionalInstructions": null},
+  "GERMANY": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-opus-5-5", "additionalInstructions": null},
+  "ITALY": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-31b", "additionalInstructions": null},
+  "RUSSIA": {"provider": "ollama-cloud", "modelId": "mistral-large-4", "additionalInstructions": null},
+  "TURKEY": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-haiku-5-5", "additionalInstructions": null}
 }
 ```
 
@@ -220,13 +220,13 @@ identical across all games.
 
 ```json
 {
-  "AUSTRIA": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-sonnet-5-5", "promptOverride": null},
-  "ENGLAND": {"provider": "ollama-cloud", "modelId": "mistral-large-4", "promptOverride": null},
-  "FRANCE": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-haiku-5-5", "promptOverride": null},
-  "GERMANY": {"provider": "bedrock-runtime", "modelId": "global.openai.gpt-6-sol", "promptOverride": null},
-  "ITALY": {"provider": "ollama-cloud", "modelId": "glm-5.3", "promptOverride": null},
-  "RUSSIA": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-31b", "promptOverride": null},
-  "TURKEY": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-26b-a4b", "promptOverride": null}
+  "AUSTRIA": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-sonnet-5-5", "additionalInstructions": null},
+  "ENGLAND": {"provider": "ollama-cloud", "modelId": "mistral-large-4", "additionalInstructions": null},
+  "FRANCE": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-haiku-5-5", "additionalInstructions": null},
+  "GERMANY": {"provider": "bedrock-runtime", "modelId": "global.openai.gpt-6-sol", "additionalInstructions": null},
+  "ITALY": {"provider": "ollama-cloud", "modelId": "glm-5.3", "additionalInstructions": null},
+  "RUSSIA": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-31b", "additionalInstructions": null},
+  "TURKEY": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-26b-a4b", "additionalInstructions": null}
 }
 ```
 

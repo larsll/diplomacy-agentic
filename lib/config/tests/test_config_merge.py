@@ -12,7 +12,7 @@ def test_partial_override_is_deeply_merged_with_defaults() -> None:
     config = merge_game_config(
         {
             "timing": {"maxNegotiationRounds": 1},
-            "powers": {"FRANCE": {"promptOverride": "Be direct."}},
+            "powers": {"FRANCE": {"additionalInstructions": "Be direct."}},
         }
     )
 
@@ -22,7 +22,7 @@ def test_partial_override_is_deeply_merged_with_defaults() -> None:
     assert config["timing"]["maxImmobilizedSeasons"] == 1
     default_model_id = "google.gemma-4-31b"
     assert config["powers"]["FRANCE"]["modelId"] == default_model_id
-    assert config["powers"]["FRANCE"]["promptOverride"] == "Be direct."
+    assert config["powers"]["FRANCE"]["additionalInstructions"] == "Be direct."
 
 
 @pytest.mark.parametrize(
@@ -49,7 +49,16 @@ def test_partial_override_is_deeply_merged_with_defaults() -> None:
         ({"powers": {"ATLANTIS": {}}}, "Additional properties are not allowed"),
         ({"timing": None}, "None is not of type 'object'"),
         ({"powers": {"ENGLAND": None}}, "None is not of type 'object'"),
-        ({"powers": {"ENGLAND": {"promptOverride": "x" * 5001}}}, "is too long"),
+        ({"powers": {"ENGLAND": {"additionalInstructions": "x" * 5001}}}, "is too long"),
+        ({"powers": {"ENGLAND": {"promptOverride": "Be direct."}}}, "Additional properties"),
+        ({"promptVersion": "v9"}, "set by the system"),
+        ({"timing": {"modelCallTimeoutSeconds": 901}}, "greater than the maximum of 900"),
+        ({"budget": {"maxSpendUsd": 1e9}}, "greater than the maximum of 100000"),
+        ({"budget": {"maxSpendUsd": float("inf")}}, "must be finite"),
+        ({"budget": {"maxSpendUsd": float("nan")}}, "must be finite"),
+        ({"timing": {"orderRetryLimit": True}}, "is not of type 'integer'"),
+        ({"timing": {"orderRetryLimit": 1.5}}, "is not of type 'integer'"),
+        ({"powers": {"ENGLAND": {"memoryWindowYears": 101}}}, "greater than the maximum of 100"),
     ],
 )
 def test_invalid_overrides_are_rejected(override: dict[str, object], message: str) -> None:
@@ -86,13 +95,13 @@ def test_the_schema_provider_enum_matches_the_provider_registry() -> None:
 def test_merge_does_not_mutate_its_inputs() -> None:
     defaults = merge_game_config()
     snapshot = copy.deepcopy(defaults)
-    override = {"powers": {"FRANCE": {"promptOverride": "Be direct."}}}
+    override = {"powers": {"FRANCE": {"additionalInstructions": "Be direct."}}}
 
     merged = merge_game_config(override, defaults=defaults)
-    merged["powers"]["ENGLAND"]["promptOverride"] = "changed"
+    merged["powers"]["ENGLAND"]["additionalInstructions"] = "changed"
 
     assert defaults == snapshot
-    assert override == {"powers": {"FRANCE": {"promptOverride": "Be direct."}}}
+    assert override == {"powers": {"FRANCE": {"additionalInstructions": "Be direct."}}}
 
 
 def test_any_catalog_model_can_be_selected_per_game() -> None:
@@ -119,7 +128,34 @@ def test_memory_window_defaults_to_five_and_is_overridable_per_power() -> None:
     assert config["powers"]["ENGLAND"]["memoryWindowYears"] == 5
 
 
-def test_a_prompt_override_of_the_maximum_length_is_accepted() -> None:
-    config = merge_game_config({"powers": {"ENGLAND": {"promptOverride": "x" * 5000}}})
+def test_additional_instructions_of_the_maximum_length_is_accepted() -> None:
+    config = merge_game_config({"powers": {"ENGLAND": {"additionalInstructions": "x" * 5000}}})
 
-    assert len(config["powers"]["ENGLAND"]["promptOverride"]) == 5000
+    assert len(config["powers"]["ENGLAND"]["additionalInstructions"]) == 5000
+
+
+@pytest.mark.parametrize("override", [[], 0, False, "", "text", 1.5])
+def test_a_non_object_configuration_is_rejected(override: object) -> None:
+    with pytest.raises(InvalidGameConfigError, match="must be a JSON object"):
+        merge_game_config(override)  # type: ignore[arg-type]
+
+
+def test_integer_settings_given_as_whole_floats_are_stored_as_ints() -> None:
+    config = merge_game_config(
+        {
+            "timing": {"orderRetryLimit": 2.0, "maxGameTurns": 3.0},
+            "powers": {"FRANCE": {"memoryWindowYears": 2.0}},
+        }
+    )
+
+    assert config["timing"]["orderRetryLimit"] == 2
+    assert type(config["timing"]["orderRetryLimit"]) is int
+    assert type(config["timing"]["maxGameTurns"]) is int
+    assert type(config["powers"]["FRANCE"]["memoryWindowYears"]) is int
+    assert type(config["budget"]["maxSpendUsd"]) is float
+
+
+def test_the_prompt_version_comes_from_the_defaults() -> None:
+    config = merge_game_config(defaults={**merge_game_config(), "promptVersion": "ssm-v7"})
+
+    assert config["promptVersion"] == "ssm-v7"
