@@ -303,7 +303,7 @@ describe("Replay page", () => {
       expect(scoreProps().selectedPhase).toBe(FALL);
       expect(scoreProps().cumulativeFrames).toEqual(FRAMES);
 
-      await user.click(button("Previous turn")!);
+      await user.click(button("Previous phase")!);
 
       expect(heading()).toContain(`Game game-1 — ${SPRING}`);
       expect(mapText()).toBe(SPRING);

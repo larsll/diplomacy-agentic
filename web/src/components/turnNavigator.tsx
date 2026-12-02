@@ -89,6 +89,7 @@ export default function TurnNavigator({
 
   const lastTurn = turns[turns.length - 1];
   const index = turns.findIndex((turn) => turn.phase === selectedPhase);
+  const yearIndex = groups.findIndex((group) => group.id === `year:${selectedYear}`);
 
   return (
     <SpaceBetween size="xs">
@@ -104,16 +105,28 @@ export default function TurnNavigator({
           onClick={() => setExpanded(new Set())}
         />
         <Button
+          iconName="arrow-up"
+          ariaLabel="Previous year"
+          disabled={yearIndex <= 0}
+          onClick={() => onSelectPhase(groups[yearIndex - 1].turns[0].phase)}
+        />
+        <Button
           iconName="angle-up"
-          ariaLabel="Previous turn"
+          ariaLabel="Previous phase"
           disabled={index <= 0}
           onClick={() => onSelectPhase(turns[index - 1].phase)}
         />
         <Button
           iconName="angle-down"
-          ariaLabel="Next turn"
+          ariaLabel="Next phase"
           disabled={index < 0 || index >= turns.length - 1}
           onClick={() => onSelectPhase(turns[index + 1].phase)}
+        />
+        <Button
+          iconName="arrow-down"
+          ariaLabel="Next year"
+          disabled={yearIndex < 0 || yearIndex >= groups.length - 1}
+          onClick={() => onSelectPhase(groups[yearIndex + 1].turns[0].phase)}
         />
       </SpaceBetween>
       <div ref={scrollRef} style={{ maxHeight: "70vh", overflowY: "auto" }}>

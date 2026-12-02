@@ -62,10 +62,20 @@ describe("TurnNavigator", () => {
 
     await user.click(screen.getByText("Fall — Retreat"));
     expect(onSelectPhase).toHaveBeenLastCalledWith("1902-FALL-RETREAT");
-    await user.click(screen.getByRole("button", { name: "Previous turn" }));
+    await user.click(screen.getByRole("button", { name: "Previous phase" }));
     expect(onSelectPhase).toHaveBeenLastCalledWith("1901-WINTER-ADJUSTMENT");
-    await user.click(screen.getByRole("button", { name: "Next turn" }));
+    await user.click(screen.getByRole("button", { name: "Next phase" }));
     expect(onSelectPhase).toHaveBeenLastCalledWith("1902-FALL-RETREAT");
+  });
+
+  it("jumps to the first phase of the previous and next year", async () => {
+    const user = userEvent.setup();
+    const onSelectPhase = vi.fn();
+    render(<TurnNavigator turns={TURNS} selectedPhase="1901-FALL-MOVEMENT" onSelectPhase={onSelectPhase} />);
+
+    expect(screen.getByRole("button", { name: "Previous year" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Next year" }));
+    expect(onSelectPhase).toHaveBeenLastCalledWith("1902-SPRING-MOVEMENT");
   });
 
   it("shows the degraded summary beside a collapsed year and can expand and collapse all years", async () => {
@@ -99,9 +109,10 @@ describe("TurnNavigator", () => {
     const { rerender } = render(
       <TurnNavigator turns={TURNS} selectedPhase="1901-SPRING-MOVEMENT" onSelectPhase={vi.fn()} />,
     );
-    expect(screen.getByRole("button", { name: "Previous turn" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Previous phase" })).toBeDisabled();
     rerender(<TurnNavigator turns={TURNS} selectedPhase="1902-FALL-RETREAT" onSelectPhase={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "Next turn" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Next phase" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Next year" })).toBeDisabled();
   });
 
   it("marks turns as succeeded, warned when degraded, failed when aborted, and in progress while frames still load", () => {

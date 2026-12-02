@@ -137,7 +137,7 @@ Three pages:
      while a page publishes content and opens automatically on screens at least 1120px wide). The
      "New game" (creators only) and "Games" links live in the top bar next to "Sign out".
      Turns are grouped into collapsible years in a
-     height-capped, scrolling list with previous/next buttons. The selected turn's year stays open
+     height-capped, scrolling list with previous/next phase buttons and previous/next year buttons. The selected turn's year stays open
      and the selected turn is scrolled into view; degraded, elimination and game-end markers show
      per turn and are summarized on collapsed years. The map and details (and the live view's board
      and activity) sit side by side on wide screens and stack full-width below Cloudscape's `xl`
