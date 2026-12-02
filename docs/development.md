@@ -151,6 +151,14 @@ For Ollama thinking models, check the supported levels and default with
 unsupported name (such as `medium` for GLM-5.3) silently falls back to the model default. GLM-5.3
 defaults to `max` and, uncapped, did not reach a tool call within the 90 s per-call deadline.
 
+## Python dependency pins
+
+`requirements-dev.txt` pins `openai` and `strands-agents` to the versions locked in
+`runtime/diplomacy_turn_agent/uv.lock`, which is what the AgentCore Runtime image ships, so tests
+run against the same libraries as production. Bump both together: update the lock file with
+`uv lock --upgrade-package <name>` (in `runtime/diplomacy_turn_agent/`) and change the matching pin
+in `requirements-dev.txt`.
+
 ## Linting, formatting, type-checking
 
 **Python** (`engine/`, `lib/agents/`, `lib/api/`, `lib/config/`, `lib/orchestration/`, `scripts/`):

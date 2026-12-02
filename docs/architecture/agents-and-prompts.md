@@ -287,7 +287,10 @@ model in `eu-west-3`. `cdk/lib/agent-stack.ts`'s `bedrockModelResources` helper 
 **Prerequisite, not code — before first deploy:** Bedrock model access is opt-in per
 account/region/model. Every catalog model must be explicitly granted access in `eu-central-1`
 before anything will invoke — this surfaces as a runtime `AccessDeniedException`, not a
-deploy-time error.
+deploy-time error. Third-party (Marketplace) models additionally need a one-time, account-wide AWS
+Marketplace subscription, made by an identity with Marketplace permissions: the runtime roles lack
+`aws-marketplace:Subscribe`, so an unsubscribed model returns 403. Probe every catalog entry
+against the deployed Runtime with `PYTHONPATH=lib python -m scripts.check_model_catalog --stage <stage>`.
 
 ## Per-model reliability notes (feed Level 2 conformance fixtures)
 
