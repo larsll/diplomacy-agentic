@@ -121,7 +121,9 @@ def test_negotiation_infra_failure_is_degraded_and_keeps_the_round_open(deploy: 
         ("ENGLAND", 1),
         ("ENGLAND", 2),
     ] * 2
-    assert {(event["reason"], event["fallback"]) for event in degraded} == {("TIMEOUT", "SKIP")}
+    assert {(event["reason"], event["fallback"]) for event in degraded} == {
+        ("UNEXPECTED_ERROR", "SKIP")
+    }
     assert "Scripted NEGOTIATION infrastructure failure" in degraded[0]["detail"]
 
 
@@ -133,7 +135,7 @@ def test_orders_infra_failure_falls_back_to_hold_without_aborting(deploy: Deploy
     degraded = _degraded(run, "ORDERS")
     assert [event["power"] for event in degraded] == ["FRANCE", "FRANCE"]
     first = degraded[0]
-    assert (first["reason"], first["fallback"]) == ("TIMEOUT", "HOLD")
+    assert (first["reason"], first["fallback"]) == ("UNEXPECTED_ERROR", "HOLD")
     assert first["tokenUsage"]["failedCallCount"] == 1
     assert first["tokenUsage"]["modelCallCount"] == 0
     assert (
@@ -164,7 +166,7 @@ def test_diary_infra_failure_is_degraded_and_the_game_continues(deploy: Deploy) 
     # The Spring and Fall diaries, then the Winter builds diary.
     assert len(degraded) == 3
     assert {(event["power"], event["reason"], event["fallback"]) for event in degraded} == {
-        ("ITALY", "TIMEOUT", "SKIP")
+        ("ITALY", "UNEXPECTED_ERROR", "SKIP")
     }
     assert {"WriteDiaryInfraFailure", "WriteBuildsDiaryInfraFailure"} <= set(run.states_entered())
     assert "ITALY" not in {frame["payload"]["power"] for frame in run.frames_of("DIARY_ENTRY")}

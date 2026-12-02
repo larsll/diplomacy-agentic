@@ -1,6 +1,7 @@
 """Token and call-count Runtime telemetry attached to authoritative outcome frames."""
 
 from collections.abc import Iterable
+from contextvars import ContextVar
 from typing import Any
 
 from agents.runtime_bridge.client import RuntimeModelInvocation
@@ -21,6 +22,24 @@ class ModelInvocationLog(list[RuntimeModelInvocation]):
         self.throttling_retries = 0
         self.model_id: str | None = None
         self.provider: str | None = None
+
+
+_TURN_LOG: ContextVar[ModelInvocationLog | None] = ContextVar("turn_invocation_log", default=None)
+
+
+def start_turn_log() -> ModelInvocationLog:
+    """Begin the current turn's log and remember it, so the safety net can report spent tokens."""
+    log = ModelInvocationLog()
+    _TURN_LOG.set(log)
+    return log
+
+
+def current_turn_log() -> ModelInvocationLog | None:
+    return _TURN_LOG.get()
+
+
+def clear_turn_log() -> None:
+    _TURN_LOG.set(None)
 
 
 def aggregate_token_usage(

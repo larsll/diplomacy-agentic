@@ -201,6 +201,28 @@ def test_infra_failure_detail_explains_the_error_and_keeps_the_raw_cause() -> No
     )
 
 
+def test_catch_frame_is_a_timeout_only_for_a_deadline_or_throttling_error() -> None:
+    def reason(error_type: str) -> str:
+        frame = _catch_frame()
+        frame["payload"]["reason"] = "TIMEOUT"
+        out = _with_infra_failure_usage(frame, {"infraFailure": {"errorType": error_type}})
+        return str(out["payload"]["reason"])
+
+    for timeout in ("BedrockThrottlingError", "ModelDeadlineError", "States.Timeout"):
+        assert reason(timeout) == "TIMEOUT"
+    assert reason("Sandbox.Timedout") == "TIMEOUT"
+    assert reason("Lambda.TooManyRequestsException") == "UNEXPECTED_ERROR"
+    assert reason("KeyError") == "UNEXPECTED_ERROR"
+
+
+def test_infra_failure_detail_names_a_lambda_429() -> None:
+    out = _with_infra_failure_usage(
+        _catch_frame(), {"infraFailure": {"errorType": "Lambda.TooManyRequestsException"}}
+    )
+
+    assert str(out["payload"]["detail"]).startswith("Lambda was out of concurrent capacity (429)")
+
+
 def test_infra_failure_detail_drops_the_lambda_stack_trace() -> None:
     blob = json.dumps(
         {

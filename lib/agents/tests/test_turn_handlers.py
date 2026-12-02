@@ -33,6 +33,7 @@ from agents.harness_bridge import (
     retreats_turn_handler,
     validation,
 )
+from agents.runtime_bridge.client import RuntimeModelInvocation
 from engine.adjudicator import initialize_standard_game, lambda_handler
 
 _Validator = Callable[[Mapping[str, Any], str, Any], str | None]
@@ -187,12 +188,44 @@ def test_validator_falls_back_to_a_generic_message_when_the_error_has_no_message
 ) -> None:
     class _Silent:
         def invoke(self, **_: Any) -> dict[str, Any]:
-            return {"FunctionError": "Unhandled", "Payload": io.BytesIO(b"{}")}
+            body = {"errorType": "IllegalOrderError", "errorMessage": ""}
+            return {"FunctionError": "Unhandled", "Payload": io.BytesIO(json.dumps(body).encode())}
 
     monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine-fn")
     monkeypatch.setattr(boto3, "client", lambda service: _Silent())
 
     assert validator({}, "FRANCE", []) == fallback
+
+
+@pytest.mark.parametrize(
+    "validator",
+    [
+        validation._validate_orders,
+        validation._validate_retreat_orders,
+        validation._validate_builds_orders,
+    ],
+    ids=_IDS,
+)
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"errorType": "InvalidGameStateError", "errorMessage": "bad state"},
+        {"errorType": "Sandbox.Timedout", "errorMessage": "Task timed out after 30 seconds"},
+        {},
+    ],
+)
+def test_validator_raises_for_an_engine_failure_that_is_not_an_illegal_order(
+    monkeypatch: pytest.MonkeyPatch, validator: _Validator, body: dict[str, str]
+) -> None:
+    class _Crashing:
+        def invoke(self, **_: Any) -> dict[str, Any]:
+            return {"FunctionError": "Unhandled", "Payload": io.BytesIO(json.dumps(body).encode())}
+
+    monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine-fn")
+    monkeypatch.setattr(boto3, "client", lambda service: _Crashing())
+
+    with pytest.raises(validation.EngineFailureError):
+        validator({}, "FRANCE", [])
 
 
 def test_partial_validation_returns_per_order_results(engine_lambda: _EngineLambda) -> None:
@@ -544,6 +577,27 @@ def test_the_safety_net_maps_errors_to_a_reason_coded_degrade(
     assert frame["payload"]["reason"] == reason
     assert frame["payload"]["fallback"] == stage.fallback
     assert frame["payload"]["stage"] == stage.label
+
+
+@pytest.mark.parametrize("stage", _STAGE_PARAMS)
+def test_an_unexpected_error_degrade_keeps_the_tokens_already_spent(
+    stage: _Stage, rig: _Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _spend_then_fail(**kwargs: Any) -> Any:
+        kwargs["model_invocations"].append(
+            RuntimeModelInvocation("call-1", "model-1", 100, 20, 0, 0, 1)
+        )
+        raise KeyError("unexpected")
+
+    monkeypatch.setattr(
+        f"agents.harness_bridge.{stage.name}._invoke_once", Mock(side_effect=_spend_then_fail)
+    )
+
+    stage.handler(stage.event(retry_limit=0), None)
+
+    (frame,) = rig.written()
+    assert frame["payload"]["reason"] == "UNEXPECTED_ERROR"
+    assert frame["payload"]["tokenUsage"]["inputTokens"] == 100
 
 
 @pytest.mark.parametrize("stage", _STAGE_PARAMS)

@@ -21,7 +21,7 @@ structural rewrite.
   power, run adjudication and return the resolution + new state + DATC-relevant events
   (dislodgements, bounces, retreat options). Movement/retreat/adjustment validators pre-check the
   most common, most explainable failure conditions before falling through to pydip's bare
-  `assert`s, so the `retryReason` fed back into the next Harness turn names the actual problem
+  `assert`s, so the rejection reason fed back to the Harness as a tool result names the actual problem
   (unit not found, real neighbor list for a rejected destination, which SUPPORT leg failed, why a
   BUILD target is invalid, wrong-phase order type) — layered *in addition to*, not instead of, a
   generic fallback for any remaining pydip-side edge case.

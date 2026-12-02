@@ -6,7 +6,7 @@ from moto import mock_aws
 
 from orchestration.negotiation_context import (
     diary_recorded,
-    lambda_handler,
+    load_inbox,
     load_messages_for_round,
 )
 
@@ -45,17 +45,12 @@ def test_context_returns_only_private_inbox_and_public_press(monkeypatch: Any) -
             }
         )
 
-    result = lambda_handler(
-        {"gameId": "game-123", "power": "FRANCE", "phase": "1901-SPRING-MOVEMENT", "round": 2},
-        None,
-    )
+    result = load_inbox("game-123", "FRANCE", "1901-SPRING-MOVEMENT", 2)
 
-    assert result == {
-        "messages": [
-            {"from": "ENGLAND", "to": "FRANCE", "body": "Private for France."},
-            {"from": "GERMANY", "to": "PUBLIC", "body": "Public announcement."},
-        ]
-    }
+    assert result == [
+        {"from": "ENGLAND", "to": "FRANCE", "body": "Private for France."},
+        {"from": "GERMANY", "to": "PUBLIC", "body": "Public announcement."},
+    ]
 
 
 @mock_aws
@@ -77,12 +72,9 @@ def test_context_excludes_messages_from_other_phases(monkeypatch: Any) -> None:
         }
     )
 
-    result = lambda_handler(
-        {"gameId": "game-123", "power": "FRANCE", "phase": "1901-FALL-MOVEMENT", "round": 2},
-        None,
-    )
+    result = load_inbox("game-123", "FRANCE", "1901-FALL-MOVEMENT", 2)
 
-    assert result == {"messages": []}
+    assert result == []
 
 
 @mock_aws
@@ -101,21 +93,15 @@ def test_context_excludes_messages_from_earlier_rounds(monkeypatch: Any) -> None
 
     # Round 3's inbox is round 2's messages only - round 1's message was already shown to
     # FRANCE as part of round 2's inbox and must not resurface as "new" again.
-    result = lambda_handler(
-        {"gameId": "game-123", "power": "FRANCE", "phase": "1901-SPRING-MOVEMENT", "round": 3},
-        None,
-    )
+    result = load_inbox("game-123", "FRANCE", "1901-SPRING-MOVEMENT", 3)
 
-    assert result == {"messages": []}
+    assert result == []
 
 
 def test_context_round_one_returns_no_messages() -> None:
-    result = lambda_handler(
-        {"gameId": "game-123", "power": "FRANCE", "phase": "1901-SPRING-MOVEMENT", "round": 1},
-        None,
-    )
+    result = load_inbox("game-123", "FRANCE", "1901-SPRING-MOVEMENT", 1)
 
-    assert result == {"messages": []}
+    assert result == []
 
 
 @mock_aws
@@ -158,10 +144,7 @@ def test_load_messages_for_round_returns_only_visible_messages_from_that_round(
 
 def test_context_rejects_unknown_power() -> None:
     with pytest.raises(ValueError, match="Unknown receiving power"):
-        lambda_handler(
-            {"gameId": "game-123", "power": "SPAIN", "phase": "1901-SPRING-MOVEMENT", "round": 2},
-            None,
-        )
+        load_inbox("game-123", "SPAIN", "1901-SPRING-MOVEMENT", 2)
 
 
 @mock_aws

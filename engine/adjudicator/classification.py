@@ -98,6 +98,17 @@ def classify_order(order: Mapping[str, Any]) -> str:
     return UNKNOWN
 
 
+def _canonical_territory(name: str | None) -> str | None:
+    """Fold a single-coast fleet node ("Brest Coast") onto its territory name ("Brest").
+
+    The engine accepts either spelling for a fleet (#115), so the same legal pair must grade
+    the same however it is written.
+    """
+    if name is None:
+        return None
+    return name[: -len(" Coast")] if name.endswith(" Coast") else name
+
+
 def _territory_owner_map(state: Mapping[str, Any]) -> dict[str, str]:
     """Map each territory to the power of the unit currently stationed there.
 
@@ -108,7 +119,7 @@ def _territory_owner_map(state: Mapping[str, Any]) -> dict[str, str]:
     """
     owner: dict[str, str] = {}
     for unit in state.get("units") or []:
-        location = unit.get("location")
+        location = _canonical_territory(unit.get("location"))
         if location:
             owner[location] = unit.get("power", "")
     return owner
@@ -169,7 +180,7 @@ def complexity_for_orders(
     # location -> list of order indices sitting there (the actable units).
     location_to_orders: dict[str, list[int]] = {}
     for i, order in enumerate(orders):
-        location = order.get("location")
+        location = _canonical_territory(order.get("location"))
         if location is not None:
             location_to_orders.setdefault(location, []).append(i)
 
@@ -177,7 +188,7 @@ def complexity_for_orders(
     for i, order in enumerate(orders):
         if order.get("type") not in _RELATIONAL_ORDER_TYPES:
             continue
-        source = order.get("source")
+        source = _canonical_territory(order.get("source"))
         if source is None:
             continue
         for j in location_to_orders.get(source, ()):
@@ -194,9 +205,9 @@ def complexity_for_orders(
         p: set[str] = set()
         if powers[i]:
             p.add(powers[i])
-        territories = [orders[i].get("location")]
+        territories = [_canonical_territory(orders[i].get("location"))]
         if orders[i].get("type") in _RELATIONAL_ORDER_TYPES:
-            territories.append(orders[i].get("source"))
+            territories.append(_canonical_territory(orders[i].get("source")))
         for territory in territories:
             if territory is None:
                 continue
@@ -210,11 +221,11 @@ def complexity_for_orders(
         pieces: set[str] = set()
         powers_set: set[str] = set()
         for i in indices:
-            location = orders[i].get("location")
+            location = _canonical_territory(orders[i].get("location"))
             if location is not None:
                 pieces.add(location)
             if orders[i].get("type") in _RELATIONAL_ORDER_TYPES:
-                source = orders[i].get("source")
+                source = _canonical_territory(orders[i].get("source"))
                 if source is not None:
                     pieces.add(source)
             powers_set |= _order_powers(i)

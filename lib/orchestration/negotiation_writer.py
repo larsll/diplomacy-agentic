@@ -6,8 +6,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from orchestration.frame_writer import write_frames
-
 POWERS = {"AUSTRIA", "ENGLAND", "FRANCE", "GERMANY", "ITALY", "RUSSIA", "TURKEY"}
 # Models sometimes address the whole table as "ALL" instead of the canonical "PUBLIC"
 # recipient; treat it as an alias rather than rejecting an otherwise-valid broadcast.
@@ -246,21 +244,3 @@ def build_pass_frame(
             "tools": [str(tool_call.get("name")) for tool_call in tool_calls],
         },
     }
-
-
-def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, int | bool]:
-    """Legacy single-Task entry point: validate a negotiation turn and persist frames."""
-    result = evaluate_negotiation_turn(
-        power=event["power"],
-        phase=event["phase"],
-        round_number=event.get("round", 1),
-        timestamp=event["timestamp"],
-        tool_calls=event["toolCalls"],
-        max_messages=event["maxMessages"],
-    )
-    if not result.all_valid:
-        errors = "; ".join(r.text for r in result.tool_results if r.status == "error")
-        raise ValueError(errors)
-    write_frames(event["gameId"], result.frames)
-    written = sum(1 for frame in result.frames if frame["type"] == "MESSAGE")
-    return {"written": written, "ready": result.ready}

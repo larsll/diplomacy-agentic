@@ -17,7 +17,7 @@ from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
 
 from ._common import _log_event
-from .token_usage import add_token_usage, aggregate_token_usage
+from .token_usage import add_token_usage, aggregate_token_usage, clear_turn_log, current_turn_log
 
 
 def _token_usage(
@@ -55,6 +55,7 @@ def _safety_net(
     """
 
     def wrapper(event: dict[str, Any], context: Any) -> dict[str, Any]:
+        clear_turn_log()
         try:
             return core(event, context)
         except (BedrockThrottlingError, AgentTimeoutError):
@@ -83,11 +84,13 @@ def _safety_net(
                 reason, detail = "UNEXPECTED_ERROR", f"Unexpected error: {error!r}"
                 level, message = logging.ERROR, "Unexpected error degrading turn to fallback"
             _log_event(level, message, gameId=game_id, power=power, phase=phase, error=repr(error))
+            # Calls already made before the failure were paid for even though the turn degraded.
+            spent = {"model_invocations": log} if (log := current_turn_log()) is not None else {}
             if requires_power:
                 extras = degrade_extras(event) if degrade_extras else {}
-                return degrade(game_id, power, phase, reason, detail, **extras)
+                return degrade(game_id, power, phase, reason, detail, **extras, **spent)
             previous_summary = event.get("previousSummary") or ""
-            return degrade(game_id, phase, reason, previous_summary, detail)
+            return degrade(game_id, phase, reason, previous_summary, detail, **spent)
 
     return wrapper
 

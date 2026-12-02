@@ -34,4 +34,16 @@ def _per_order_result(order: Mapping[str, Any], check: Any) -> dict[str, Any]:
         check(order)
         return {"order": dict(order), "error": None}
     except _ORDER_ERROR_EXCEPTIONS as error:
-        return {"order": dict(order), "error": str(error)}
+        return {"order": dict(order), "error": _readable_reason(order, error)}
+
+
+def _readable_reason(order: Mapping[str, Any], error: Exception) -> str:
+    """The reason shown to the model and in the Replay, never a bare ``'source'`` or ``''``."""
+    if isinstance(error, KeyError) and error.args:
+        return f"Order is missing required field: {error.args[0]}"
+    message = str(error)
+    if message:
+        return message
+    location = order.get("location")
+    where = f" for the unit at '{location}'" if location else ""
+    return f"The {order.get('type', 'unknown')} order{where} is not legal in this position."

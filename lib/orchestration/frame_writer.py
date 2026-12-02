@@ -10,6 +10,12 @@ from typing import Any
 
 import boto3
 
+# Catch errors that really are a deadline or exhausted throttling; the state machine labels every
+# Catch ``TIMEOUT``, so any other error type is relabelled ``UNEXPECTED_ERROR`` here.
+_TIMEOUT_ERRORS = frozenset(
+    {"BedrockThrottlingError", "ModelDeadlineError", "States.Timeout", "Sandbox.Timedout"}
+)
+
 # Lambda errors that its own in-process retry loop retried before the state's Catch saw them.
 _RETRIED_MODEL_ERRORS = frozenset({"BedrockThrottlingError", "ModelDeadlineError"})
 
@@ -59,7 +65,13 @@ def _with_infra_failure_usage(
     cause = _readable_cause(payload.get("detail"))
     label = _infra_failure_label(error_type, int(infra_failure.get("retryAttempts", 0)))
     detail = f"{label}: {cause}" if cause else label
-    return {**frame, "payload": {**payload, "detail": detail, "tokenUsage": usage}}
+    reason = payload.get("reason")
+    if reason == "TIMEOUT" and error_type not in _TIMEOUT_ERRORS:
+        reason = "UNEXPECTED_ERROR"
+    return {
+        **frame,
+        "payload": {**payload, "reason": reason, "detail": detail, "tokenUsage": usage},
+    }
 
 
 def _readable_cause(cause: Any) -> str | None:
@@ -76,7 +88,7 @@ def _readable_cause(cause: Any) -> str | None:
 
 
 def _infra_failure_label(error_type: Any, retry_attempts: int) -> str:
-    """Plain-language reason for a Catch-written TIMEOUT, whose raw cause is an AWS error blob."""
+    """Plain-language reason for a Catch-written frame, whose raw cause is an AWS error blob."""
     if error_type == "BedrockThrottlingError":
         return f"Model stayed throttled after {retry_attempts} retries"
     if error_type == "ModelDeadlineError":
@@ -85,6 +97,8 @@ def _infra_failure_label(error_type: Any, retry_attempts: int) -> str:
         return "Turn exceeded the Step Functions task timeout"
     if error_type == "Sandbox.Timedout":
         return "Turn exceeded the Lambda timeout"
+    if error_type == "Lambda.TooManyRequestsException":
+        return "Lambda was out of concurrent capacity (429) before the turn could start"
     return f"Turn failed before it could record a result ({error_type})"
 
 

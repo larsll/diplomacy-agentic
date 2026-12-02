@@ -120,3 +120,28 @@ def test_disconnected_orders_are_graded_independently() -> None:
         {"type": "MOVE", "location": "C", "destination": "D"},
     ]
     assert complexity_for_orders(orders, ["ENGLAND", "ENGLAND"]) == [LOW, LOW]
+
+
+def test_bare_and_coast_names_of_a_single_coast_fleet_grade_the_same() -> None:
+    # The engine accepts "Brest" for the fleet at "Brest Coast" (#115); so must the grading.
+    for source in ("Brest", "Brest Coast"):
+        orders = [
+            {"type": "MOVE", "location": "Brest Coast", "destination": "English Channel"},
+            {"type": "SUPPORT", "location": "Paris", "source": source, "destination": "Picardy"},
+        ]
+        assert complexity_for_orders(orders, ["FRANCE", "FRANCE"]) == [MEDIUM, MEDIUM], source
+
+
+def test_cross_power_support_naming_a_fleet_by_its_bare_territory_is_high() -> None:
+    state = {
+        "units": [
+            {"power": "FRANCE", "type": "FLEET", "location": "Brest Coast"},
+            {"power": "ENGLAND", "type": "FLEET", "location": "London Coast"},
+        ]
+    }
+    orders = [
+        {"type": "HOLD", "location": "Brest Coast"},
+        {"type": "SUPPORT", "location": "London Coast", "source": "Brest", "destination": "Brest"},
+    ]
+
+    assert complexity_for_orders(orders, None, state) == [HIGH, HIGH]

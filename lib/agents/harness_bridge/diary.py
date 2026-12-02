@@ -25,7 +25,7 @@ from .messages import (
     _uniform_error_results,
     _uniform_success_results,
 )
-from .token_usage import ModelInvocationLog, add_token_usage
+from .token_usage import add_token_usage, start_turn_log
 
 
 def _diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -45,7 +45,7 @@ def _diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": [{"text": _render_turn_context({**event, "phase": "diary"})}]}
     ]
-    model_invocations: list[RuntimeModelInvocation] = ModelInvocationLog()
+    model_invocations: list[RuntimeModelInvocation] = start_turn_log()
 
     for attempt in range(_MAX_DIARY_NARRATOR_RETRY_ATTEMPTS + 1):
         try:

@@ -882,6 +882,22 @@ describe.each(["dev", "prod"] as const)("%s game initialization workflow", (name
 
     // Negotiation repeats until every active power is ready or the round limit is reached.
     expect(states.NegotiationTurns).toMatchObject({ Next: "EvaluateNegotiation" });
+    // Each turn ends by reducing its item state to the readiness flag, so the Map result does not
+    // carry a copy of the game state per power - on the success path and the Catch path alike.
+    const turnStates = (
+      states.NegotiationTurns as {
+        ItemProcessor: { States: Record<string, Record<string, unknown>> };
+      }
+    ).ItemProcessor.States;
+    expect(turnStates.KeepNegotiationReadiness).toMatchObject({
+      Type: "Pass",
+      Parameters: { "ready.$": "$.result.ready" },
+      End: true,
+    });
+    expect(turnStates.InvokeNegotiationTurn).toMatchObject({ Next: "KeepNegotiationReadiness" });
+    expect(turnStates.MarkNegotiationInfraFailureNotReady).toMatchObject({
+      Next: "KeepNegotiationReadiness",
+    });
     const negotiationChoices = (states.EvaluateNegotiation?.Choices ?? []) as Record<
       string,
       unknown
@@ -892,7 +908,7 @@ describe.each(["dev", "prod"] as const)("%s game initialization workflow", (name
       powers.map((_, index) => ({
         Or: [
           { Variable: `$.negotiationTurns[${index}]`, IsPresent: false },
-          { Variable: `$.negotiationTurns[${index}].result.ready`, BooleanEquals: true },
+          { Variable: `$.negotiationTurns[${index}].ready`, BooleanEquals: true },
         ],
       })),
     );

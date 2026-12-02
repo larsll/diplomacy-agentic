@@ -3,22 +3,12 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
 from typing import Any
 
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
 
 from orchestration.negotiation_writer import POWERS
-
-
-def lambda_handler(event: Mapping[str, Any], _context: Any) -> dict[str, Any]:
-    """Return replay-ordered messages visible to the requested power."""
-    return {
-        "messages": load_inbox(
-            event["gameId"], event["power"], event["phase"], event.get("round", 1)
-        )
-    }
 
 
 def load_inbox(game_id: str, power: str, phase: str, round_number: int) -> list[dict[str, str]]:

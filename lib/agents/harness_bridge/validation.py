@@ -17,6 +17,30 @@ from .messages import _send_confirmation, _uniform_error_results, _uniform_succe
 from .token_usage import add_token_usage
 
 
+class EngineFailureError(RuntimeError):
+    """The engine Lambda failed for a reason other than the orders being illegal.
+
+    A crash, timeout or invalid game state is an infrastructure failure: it must not be fed back
+    to the model as its mistake or counted as an ``ILLEGAL_ORDER`` degradation.
+    """
+
+
+def _illegal_order_detail(response: Mapping[str, Any], fallback: str) -> str | None:
+    """The engine's rejection message, or None when the engine accepted the orders.
+
+    Raises ``EngineFailureError`` when the engine failed with anything but ``IllegalOrderError``.
+    """
+    if not response.get("FunctionError"):
+        return None
+    payload = json.loads(response["Payload"].read())
+    if payload.get("errorType") != "IllegalOrderError":
+        raise EngineFailureError(
+            f"Engine {payload.get('errorType') or response['FunctionError']}: "
+            f"{payload.get('errorMessage') or 'no message'}"
+        )
+    return str(payload.get("errorMessage") or fallback)
+
+
 def _validate_orders(game_state: Mapping[str, Any], power: str, orders: Any) -> str | None:
     """Validate submitted orders via the engine Lambda; return an error detail, or None if legal."""
     response = boto3.client("lambda").invoke(
@@ -25,10 +49,7 @@ def _validate_orders(game_state: Mapping[str, Any], power: str, orders: Any) -> 
             {"action": "validate_orders", "state": game_state, "power": power, "orders": orders}
         ).encode("utf-8"),
     )
-    if not response.get("FunctionError"):
-        return None
-    payload = json.loads(response["Payload"].read())
-    return str(payload.get("errorMessage") or "Submitted orders are illegal.")
+    return _illegal_order_detail(response, "Submitted orders are illegal.")
 
 
 def _validate_retreat_orders(game_state: Mapping[str, Any], power: str, orders: Any) -> str | None:
@@ -44,10 +65,7 @@ def _validate_retreat_orders(game_state: Mapping[str, Any], power: str, orders: 
             }
         ).encode("utf-8"),
     )
-    if not response.get("FunctionError"):
-        return None
-    payload = json.loads(response["Payload"].read())
-    return str(payload.get("errorMessage") or "Submitted retreat orders are illegal.")
+    return _illegal_order_detail(response, "Submitted retreat orders are illegal.")
 
 
 def _validate_builds_orders(game_state: Mapping[str, Any], power: str, orders: Any) -> str | None:
@@ -63,10 +81,7 @@ def _validate_builds_orders(game_state: Mapping[str, Any], power: str, orders: A
             }
         ).encode("utf-8"),
     )
-    if not response.get("FunctionError"):
-        return None
-    payload = json.loads(response["Payload"].read())
-    return str(payload.get("errorMessage") or "Submitted build orders are illegal.")
+    return _illegal_order_detail(response, "Submitted build orders are illegal.")
 
 
 def _validate_partial(

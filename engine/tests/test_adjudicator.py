@@ -1379,6 +1379,36 @@ def test_validate_orders_partial_drops_duplicate_units_keep_first() -> None:
     assert "Multiple orders submitted" in results[1]["error"]
 
 
+def test_validate_orders_partial_gives_readable_reasons_for_missing_fields() -> None:
+    # A bare KeyError ("'source'") or an empty pydip assertion must never become the reason.
+    state = initialize_standard_game()
+
+    results = validate_orders_partial(
+        state,
+        "FRANCE",
+        [
+            {"type": "SUPPORT", "location": "Paris", "destination": "Burgundy"},
+            {"type": "MOVE", "destination": "Burgundy"},
+            {"type": "CONVOY_MOVE", "location": "Marseilles", "destination": "Moscow"},
+        ],
+    )
+
+    reasons = [result["error"] for result in results]
+    assert "missing 'source'" in reasons[0]
+    assert reasons[1] == "Order is missing required field: location"
+    assert reasons[2] and "CONVOY_MOVE" in reasons[2] and "Marseilles" in reasons[2]
+
+
+def test_validate_retreat_orders_partial_names_a_missing_destination() -> None:
+    state = _state_with_dislodged_french_army()
+
+    (result,) = validate_retreat_orders_partial(
+        state, "FRANCE", [{"type": "RETREAT", "location": "Burgundy"}]
+    )
+
+    assert result["error"] == "Order is missing required field: destination"
+
+
 def test_validate_retreat_orders_partial_splits_a_mixed_sheet() -> None:
     state = _state_with_dislodged_french_army()
 
