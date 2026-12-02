@@ -51,32 +51,17 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     cost_estimate = _estimate_cost(resolved_config, catalog)
     unmetered_powers = _unmetered_powers(resolved_config, catalog)
     game_id = str(uuid4())
-    now = datetime.now(UTC).isoformat()
     created_by = event["requestContext"]["authorizer"]["claims"]["sub"]
-    games_table = boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"])
-    games_table.put_item(
-        Item={
-            "PK": f"GAME#{game_id}",
-            "SK": "META",
-            "recordType": "GAME",
-            "resolvedConfig": _to_dynamodb_value(resolved_config),
-            "status": "RUNNING",
-            "createdAt": now,
-            "createdBy": created_by,
-            "totalSpendUsd": 0,
-        },
-        ConditionExpression="attribute_not_exists(PK)",
-    )
     try:
-        boto3.client("stepfunctions").start_execution(
-            stateMachineArn=os.environ["STATE_MACHINE_ARN"],
-            name=game_id,
-            input=json.dumps({"gameId": game_id, "config": resolved_config}),
+        start_game(
+            games_table=boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"]),
+            stepfunctions=boto3.client("stepfunctions"),
+            state_machine_arn=os.environ["STATE_MACHINE_ARN"],
+            game_id=game_id,
+            resolved_config=resolved_config,
+            created_by=created_by,
         )
-    except ClientError:
-        # No execution means the stored game could never finish; do not leave it RUNNING.
-        logger.exception("Could not start the execution for game %s", game_id)
-        games_table.delete_item(Key={"PK": f"GAME#{game_id}", "SK": "META"})
+    except GameStartError:
         return _response(
             event, 503, {"message": "The game could not be started. Please try again."}
         )
@@ -98,6 +83,50 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     if unmetered_powers:
         response_body["unmeteredPowers"] = unmetered_powers
     return _response(event, 201, response_body)
+
+
+class GameStartError(RuntimeError):
+    """Raised when a game's execution could not be started; its META item has been removed."""
+
+
+def start_game(
+    *,
+    games_table: Any,
+    stepfunctions: Any,
+    state_machine_arn: str,
+    game_id: str,
+    resolved_config: Mapping[str, Any],
+    created_by: str,
+) -> None:
+    """Write the game's META item, then start its execution.
+
+    Every start path must go through here: the budget gate reads ``resolvedConfig`` from META
+    after each season, so an execution without it cannot finish.
+    """
+    games_table.put_item(
+        Item={
+            "PK": f"GAME#{game_id}",
+            "SK": "META",
+            "recordType": "GAME",
+            "resolvedConfig": _to_dynamodb_value(resolved_config),
+            "status": "RUNNING",
+            "createdAt": datetime.now(UTC).isoformat(),
+            "createdBy": created_by,
+            "totalSpendUsd": 0,
+        },
+        ConditionExpression="attribute_not_exists(PK)",
+    )
+    try:
+        stepfunctions.start_execution(
+            stateMachineArn=state_machine_arn,
+            name=game_id,
+            input=json.dumps({"gameId": game_id, "config": resolved_config}),
+        )
+    except ClientError as error:
+        # No execution means the stored game could never finish; do not leave it RUNNING.
+        logger.exception("Could not start the execution for game %s", game_id)
+        games_table.delete_item(Key={"PK": f"GAME#{game_id}", "SK": "META"})
+        raise GameStartError(game_id) from error
 
 
 def _response(event: dict[str, Any], status_code: int, body: dict[str, Any]) -> dict[str, Any]:

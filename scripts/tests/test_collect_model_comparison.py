@@ -202,3 +202,29 @@ def test_fetch_game_rejects_an_unknown_game(
 
     with pytest.raises(LookupError, match="Game missing not found in stage test"):
         fetch_game("test", "eu-central-1", "missing")
+
+
+def test_collector_default_output_holds_the_raw_games_the_showcase_exporter_reads() -> None:
+    from scripts.collect_model_comparison import DEFAULT_OUT_DIR
+    from scripts.export_showcase_data import DEFAULT_RAW_DIR, REPO_ROOT
+
+    assert REPO_ROOT / DEFAULT_OUT_DIR / "raw" == DEFAULT_RAW_DIR
+
+
+def test_fetch_game_reads_the_frames_in_the_requested_region(
+    data_tables: tuple[Any, Any],
+    stack_lookup: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    games, _ = data_tables
+    stack_lookup("scripts.collect_model_comparison")
+    games.put_item(Item={"PK": "GAME#g1", "SK": "META", "status": "COMPLETED"})
+    regions: list[str | None] = []
+    monkeypatch.setattr(
+        "scripts.collect_model_comparison.fetch_frames",
+        lambda _table, _game, region=None: regions.append(region) or [],
+    )
+
+    fetch_game("test", "eu-central-1", "g1")
+
+    assert regions == ["eu-central-1"]

@@ -79,6 +79,12 @@ def main() -> None:
         if not stats:
             skipped += 1
             continue
+        # A reason the frames cannot give back (e.g. IMMOBILIZED_POWER on an ABORTED game) falls
+        # back to the status above; --force must not overwrite the recorded one with it.
+        existing = item.get("stats")
+        recorded = existing.get("endReason") if isinstance(existing, dict) else None
+        if stats["endReason"] == status and isinstance(recorded, str) and recorded != "HUNG":
+            stats["endReason"] = recorded
         updated += 1
         verb = "Would finalize" if args.dry_run else "Finalizing"
         print(f"{verb} {game_id}: {stats}")

@@ -25,6 +25,7 @@ import json
 import os
 import re
 import time
+import uuid
 import zipfile
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -35,6 +36,7 @@ from unittest import mock
 import boto3
 from boto3.dynamodb.conditions import Key
 
+from api.create_game import start_game
 from tests.emulator.assembly import ACCOUNT_ID, CloudAssembly, PhysicalResource, Resolver, Stack
 
 REGION = "eu-central-1"
@@ -271,13 +273,28 @@ class EmulatedApp:
         if response["statusCode"] != 201:
             raise AssertionError(f"create_game failed: {response}")
         game_id = json.loads(response["body"])["gameId"]
-        run = GameRun(game_id=game_id, create_response=response)
+        return self._await(GameRun(game_id=game_id, create_response=response))
+
+    def play_without_api(self, resolved_config: Mapping[str, Any]) -> GameRun:
+        """Start a game the way ``scripts/run_smoke_game.py`` does (no HTTP API) and wait for it."""
+        game_id = str(uuid.uuid4())
+        start_game(
+            games_table=boto3.resource("dynamodb").Table(self.tables["Games"]),
+            stepfunctions=boto3.client("stepfunctions"),
+            state_machine_arn=self.state_machine_arn,
+            game_id=game_id,
+            resolved_config=resolved_config,
+            created_by="smoke-script",
+        )
+        return self._await(GameRun(game_id=game_id, create_response={}))
+
+    def _await(self, run: GameRun) -> GameRun:
         execution_arn = self.state_machine_arn.replace(":stateMachine:", ":execution:")
-        execution_arn = f"{execution_arn}:{game_id}"
+        execution_arn = f"{execution_arn}:{run.game_id}"
         client = boto3.client("stepfunctions")
         _wait_until(
             lambda: client.describe_execution(executionArn=execution_arn)["status"] != "RUNNING",
-            f"execution {game_id} to stop",
+            f"execution {run.game_id} to stop",
             timeout=_EXECUTION_TIMEOUT_SECONDS,
         )
         run.execution = client.describe_execution(executionArn=execution_arn)

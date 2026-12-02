@@ -155,6 +155,35 @@ def test_stats_backfill_force_overwrites_an_existing_block(
     assert "stats" not in _item(games, "running")
 
 
+def test_stats_backfill_force_keeps_a_recorded_reason_the_frames_cannot_derive(
+    stats_tables: tuple[Any, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    games, frames = stats_tables
+    games.put_item(
+        Item=_meta(
+            "immobilized",
+            status="ABORTED",
+            stats={"frameCount": 99, "endReason": "IMMOBILIZED_POWER"},
+        )
+    )
+    games.put_item(
+        Item=_meta("hung", status="ABORTED", stats={"frameCount": 1, "endReason": "HUNG"})
+    )
+    for game_id in ("immobilized", "hung"):
+        frames.put_item(Item=_frame(game_id, 1, "MESSAGE"))
+
+    _run(backfill_games_stats, monkeypatch, capsys, "--force")
+
+    assert _item(games, "immobilized")["stats"]["endReason"] == "IMMOBILIZED_POWER"
+    assert _item(games, "immobilized")["stats"]["frameCount"] == 1
+    # A HUNG placeholder is not a real reason; it is replaced by the terminal status.
+    assert _item(games, "hung")["stats"]["endReason"] == "ABORTED"
+    # A natural GAME_END reason still wins over the status.
+    assert _item(games, "done")["stats"]["endReason"] == "SOLO_VICTORY"
+
+
 def test_stats_backfill_game_id_limits_the_run_to_one_game(
     stats_tables: tuple[Any, Any],
     monkeypatch: pytest.MonkeyPatch,
