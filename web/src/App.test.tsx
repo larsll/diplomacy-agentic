@@ -1,8 +1,10 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { useEffect } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "./App";
+import { useSplitPanel } from "./splitPanelContext";
 
 const auth = vi.hoisted(() => ({
   staticData: false,
@@ -12,6 +14,7 @@ const auth = vi.hoisted(() => ({
   redirectToLogin: vi.fn(),
   signOut: vi.fn(),
   replayThrows: false,
+  replayNavigation: false,
 }));
 
 vi.mock("./auth", () => ({
@@ -30,7 +33,13 @@ vi.mock("./pages/GamesList", () => ({ default: () => <div>page:games-list</div> 
 vi.mock("./pages/Scoreboard", () => ({ default: () => <div>page:scoreboard</div> }));
 vi.mock("./pages/Showcase", () => ({ default: () => <div>page:showcase</div> }));
 vi.mock("./pages/Replay", () => ({
-  default: () => {
+  default: function ReplayPage() {
+    const { setNavigationContent } = useSplitPanel();
+    useEffect(() => {
+      if (!auth.replayNavigation) return;
+      setNavigationContent(<div>nav:turn-list</div>);
+      return () => setNavigationContent(null);
+    }, [setNavigationContent]);
     if (auth.replayThrows) throw new Error("replay exploded");
     return <div>page:replay</div>;
   },
@@ -50,6 +59,7 @@ describe("App", () => {
     auth.staticData = false;
     auth.role = "creator";
     auth.replayThrows = false;
+    auth.replayNavigation = false;
     auth.signOut.mockReset();
     auth.renewSession.mockReset().mockReturnValue(new Promise(() => undefined));
     auth.redirectToLogin.mockReset();
@@ -174,6 +184,41 @@ describe("App", () => {
       await renderApp();
 
       expect(await screen.findByText(page)).toBeInTheDocument();
+    });
+
+    describe("page navigation content", () => {
+      afterEach(() => vi.unstubAllGlobals());
+
+      function stubViewport(wide: boolean) {
+        vi.stubGlobal("matchMedia", (query: string) => ({
+          matches: wide,
+          media: query,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+        }));
+      }
+
+      it("shows content published by the page and opens the menu on wide screens", async () => {
+        stubViewport(true);
+        auth.replayNavigation = true;
+        openAt("/games/g-1");
+        await renderApp();
+
+        expect((await screen.findByText("nav:turn-list")).closest("nav")).toHaveAttribute("aria-hidden", "false");
+        expect(screen.getByRole("link", { name: "Games" })).toBeInTheDocument();
+      });
+
+      it("leaves the menu closed on narrow screens", async () => {
+        stubViewport(false);
+        auth.replayNavigation = true;
+        openAt("/games/g-1");
+        await renderApp();
+
+        await screen.findByText("page:replay");
+        expect(screen.getByText("nav:turn-list").closest("nav")).toHaveAttribute("aria-hidden", "true");
+      });
     });
 
     it("redirects unknown routes home", async () => {

@@ -494,7 +494,7 @@ function LiveView({
         )}
       </Container>
 
-      <Grid gridDefinition={[{ colspan: 4 }, { colspan: 8 }]}>
+      <Grid gridDefinition={[{ colspan: { default: 12, xl: 4 } }, { colspan: { default: 12, xl: 8 } }]}>
         <Container header={<Header variant="h3">Current board</Header>}>
           {phaseMap.board ? (
             <ReplayMap
@@ -697,21 +697,31 @@ function CompletedGameGrid({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedTurn, notableEvents, frames, powers, powerModels, modelCatalog, providers]);
 
-  return (
-    <Grid gridDefinition={[{ colspan: 2 }, { colspan: 5 }, { colspan: 5 }]}>
-      <Container header={<Header variant="h2">Turns</Header>} fitHeight={true}>
-        {turns.length === 0 ? (
-          <Box textAlign="center">No frames yet.</Box>
-        ) : (
-          <TurnNavigator
-            turns={turns}
-            selectedPhase={effectivePhase}
-            onSelectPhase={onSelectPhase}
-            loading={loading}
-          />
-        )}
-      </Container>
+  // The turn list lives in the app's left navigation, so the page itself only holds map and details.
+  const { setNavigationContent } = useSplitPanel();
+  useEffect(() => {
+    setNavigationContent(
+      turns.length === 0 ? null : (
+        <Box padding={{ horizontal: "l", vertical: "s" }}>
+          <SpaceBetween size="xs">
+            <Header variant="h3">Turns</Header>
+            <TurnNavigator
+              turns={turns}
+              selectedPhase={effectivePhase}
+              onSelectPhase={onSelectPhase}
+              loading={loading}
+            />
+          </SpaceBetween>
+        </Box>
+      ),
+    );
+    return () => {
+      setNavigationContent(null);
+    };
+  }, [turns, effectivePhase, onSelectPhase, loading, setNavigationContent]);
 
+  return (
+    <Grid gridDefinition={[{ colspan: { default: 12, xl: 5 } }, { colspan: { default: 12, xl: 7 } }]}>
       <Container header={<Header variant="h2">Map</Header>} fitHeight={true}>
         <ReplayMap
           board={phaseMap.board}

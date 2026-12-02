@@ -217,6 +217,12 @@ describe("Replay page", () => {
     return null;
   }
 
+  // Shell renders the turn list published by the page into the left navigation.
+  function NavigationProbe() {
+    const { navigationContent } = useSplitPanel();
+    return <nav>{navigationContent}</nav>;
+  }
+
   beforeEach(() => {
     vi.stubGlobal("matchMedia", vi.fn().mockImplementation(() => ({
       matches: false,
@@ -251,6 +257,7 @@ describe("Replay page", () => {
               <Route path="/games/:gameId" element={<Replay />} />
             </Routes>
             <PanelProbe />
+            <NavigationProbe />
           </SplitPanelProvider>
         </MemoryRouter>,
       ),
@@ -383,7 +390,7 @@ describe("Replay page", () => {
     it("switches to the finished-game view and stops polling when the game completes", async () => {
       await renderPage();
       expect(button("Abort game")).toBeDefined();
-      expect(container.textContent).not.toContain("Turns");
+      expect(container.querySelector("nav")?.textContent).not.toContain("Turns");
 
       const last = seq(2, FALL, "BOARD_STATE", board(FALL));
       vi.mocked(getFrames).mockResolvedValue({ frames: [last] });
@@ -391,7 +398,7 @@ describe("Replay page", () => {
       await advance(4000);
 
       expect(heading()).toContain("COMPLETED");
-      expect(container.textContent).toContain("Turns");
+      expect(container.querySelector("nav")?.textContent).toContain("Turns");
       expect(button("Abort game")).toBeUndefined();
       expect(mapText()).toBe(FALL);
 

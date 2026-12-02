@@ -74,10 +74,13 @@ function Home() {
   return <AccessDenied />;
 }
 
+// Cloudscape's `xl` breakpoint: below it (tablets and phones) there is no room for a menu column.
+const DESKTOP_QUERY = "(min-width: 1120px)";
+
 function Shell() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { panel, isOpen, setOpen } = useSplitPanel();
+  const { panel, isOpen, setOpen, navigationContent } = useSplitPanel();
   // The role is stable for the lifetime of the cached token; read it once for nav gating.
   const role = getUserRole();
   const isCreator = role === "creator";
@@ -109,6 +112,14 @@ function Shell() {
     setLastGameView(isGameView);
     setNavigationOpen(!isGameView);
   }
+  // A page that publishes navigation content (the Replay turn list) is only useful if the viewer
+  // can see it, so open the menu when it first appears — unless the screen is too narrow to share.
+  const hasNavigationContent = navigationContent !== null;
+  const [lastHasNavigationContent, setLastHasNavigationContent] = useState(false);
+  if (hasNavigationContent !== lastHasNavigationContent) {
+    setLastHasNavigationContent(hasNavigationContent);
+    if (hasNavigationContent && window.matchMedia?.(DESKTOP_QUERY).matches) setNavigationOpen(true);
+  }
   return (
     <>
       <TopNavigation
@@ -121,14 +132,17 @@ function Shell() {
       <AppLayout
         navigationHide={STATIC_DATA}
         navigation={
-          <SideNavigation
-            activeHref={window.location.pathname}
-            items={navItems}
-            onFollow={(event) => {
-              event.preventDefault();
-              navigate(event.detail.href);
-            }}
-          />
+          <>
+            <SideNavigation
+              activeHref={window.location.pathname}
+              items={navItems}
+              onFollow={(event) => {
+                event.preventDefault();
+                navigate(event.detail.href);
+              }}
+            />
+            {navigationContent}
+          </>
         }
         navigationOpen={navigationOpen}
         onNavigationChange={({ detail }) => setNavigationOpen(detail.open)}
