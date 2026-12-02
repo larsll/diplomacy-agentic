@@ -33,6 +33,7 @@ import { FrameTabs } from "../components/replayParts";
 import { detailPositions, stepDetail, type TurnTabId } from "../components/replayFrameHelpers";
 import { usePhaseMap } from "../components/usePhaseMap";
 import TurnNavigator from "../components/turnNavigator";
+import { useTurnKeyboardShortcuts } from "../components/turnNavigatorHelpers";
 import GameConfigModal from "../components/gameConfigModal";
 import { PowerModelProvider } from "../components/powerBadge";
 import {
@@ -725,6 +726,7 @@ function CompletedGameGrid({
     };
   };
   const detailStep = { previous: stepTo(-1), next: stepTo(1) };
+  useTurnKeyboardShortcuts(turns, effectivePhase, onSelectPhase, detailStep);
   useEffect(() => {
     setNavigationContent(
       turns.length === 0

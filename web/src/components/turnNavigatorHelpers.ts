@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+
 import { parsePhase } from "../liveView";
 
 export interface NavigatorTurn {
@@ -50,4 +52,46 @@ export function turnLabel(phase: string): string {
 export function yearOf(phase: string | null): string | null {
   if (phase === null) return null;
   return /^(\d+)-/.exec(phase)?.[1] ?? OTHER_YEAR;
+}
+
+// Elements that use the arrow keys themselves; the shortcuts stay out of their way.
+const KEY_OWNERS =
+  'input, textarea, select, [contenteditable="true"], [role="tree"], [role="tablist"], [role="listbox"], [role="menu"], [role="dialog"], [role="slider"]';
+
+export type DetailStep = { previous: (() => void) | null; next: (() => void) | null };
+
+/**
+ * Up/Down step turns and Left/Right step detail tabs, unless the key belongs to a focused control.
+ * Lives outside the navigator so it works while the navigation panel is collapsed.
+ */
+export function useTurnKeyboardShortcuts(
+  turns: NavigatorTurn[],
+  selectedPhase: string | null,
+  onSelectPhase: (phase: string) => void,
+  detailStep?: DetailStep,
+) {
+  const index = turns.findIndex((turn) => turn.phase === selectedPhase);
+  const previousPhase = index > 0 ? turns[index - 1].phase : null;
+  const nextPhase = index >= 0 && index < turns.length - 1 ? turns[index + 1].phase : null;
+  const detailPrevious = detailStep?.previous ?? null;
+  const detailNext = detailStep?.next ?? null;
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest(KEY_OWNERS)) return;
+      const action = {
+        ArrowUp: previousPhase ? () => onSelectPhase(previousPhase) : null,
+        ArrowDown: nextPhase ? () => onSelectPhase(nextPhase) : null,
+        ArrowLeft: detailPrevious,
+        ArrowRight: detailNext,
+      }[event.key];
+      if (!action) return;
+      event.preventDefault();
+      action();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [previousPhase, nextPhase, detailPrevious, detailNext, onSelectPhase]);
 }

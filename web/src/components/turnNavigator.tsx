@@ -10,6 +10,7 @@ import {
   groupTurnsByYear,
   turnLabel,
   yearOf,
+  type DetailStep,
   type NavigatorTurn,
   type TreeNode,
 } from "./turnNavigatorHelpers";
@@ -69,7 +70,7 @@ export default function TurnNavigator({
   /** More frames are still arriving, so the last turn may not be complete yet. */
   loading?: boolean;
   /** Steps through the detail tabs, running into the next phase's tabs; null = nothing that way. */
-  detailStep?: { previous: (() => void) | null; next: (() => void) | null };
+  detailStep?: DetailStep;
 }) {
   const groups = useMemo(() => groupTurnsByYear(turns), [turns]);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -92,34 +93,40 @@ export default function TurnNavigator({
 
   const lastTurn = turns[turns.length - 1];
   const index = turns.findIndex((turn) => turn.phase === selectedPhase);
+  const previousPhase = index > 0 ? turns[index - 1].phase : null;
+  const nextPhase = index >= 0 && index < turns.length - 1 ? turns[index + 1].phase : null;
 
   return (
     <SpaceBetween size="xs">
-      <SpaceBetween direction="horizontal" size="xs">
-        <Button
-          iconName="treeview-expand"
-          ariaLabel="Expand all years"
-          onClick={() => setExpanded(new Set(groups.map((group) => group.id)))}
-        />
-        <Button
-          iconName="treeview-collapse"
-          ariaLabel="Collapse all years"
-          onClick={() => setExpanded(new Set())}
-        />
-        <Button
-          iconName="angle-up"
-          ariaLabel="Previous turn"
-          disabled={index <= 0}
-          onClick={() => onSelectPhase(turns[index - 1].phase)}
-        />
-        <Button
-          iconName="angle-down"
-          ariaLabel="Next turn"
-          disabled={index < 0 || index >= turns.length - 1}
-          onClick={() => onSelectPhase(turns[index + 1].phase)}
-        />
+      <SpaceBetween direction="horizontal" size="l">
+        <SpaceBetween direction="horizontal" size="xs">
+          <Button
+            iconName="treeview-expand"
+            ariaLabel="Expand all years"
+            onClick={() => setExpanded(new Set(groups.map((group) => group.id)))}
+          />
+          <Button
+            iconName="treeview-collapse"
+            ariaLabel="Collapse all years"
+            onClick={() => setExpanded(new Set())}
+          />
+        </SpaceBetween>
+        <SpaceBetween direction="horizontal" size="xs">
+          <Button
+            iconName="angle-up"
+            ariaLabel="Previous turn"
+            disabled={!previousPhase}
+            onClick={() => previousPhase && onSelectPhase(previousPhase)}
+          />
+          <Button
+            iconName="angle-down"
+            ariaLabel="Next turn"
+            disabled={!nextPhase}
+            onClick={() => nextPhase && onSelectPhase(nextPhase)}
+          />
+        </SpaceBetween>
         {detailStep ? (
-          <>
+          <SpaceBetween direction="horizontal" size="xs">
             <Button
               iconName="angle-left"
               ariaLabel="Previous tab"
@@ -132,7 +139,7 @@ export default function TurnNavigator({
               disabled={!detailStep.next}
               onClick={() => detailStep.next?.()}
             />
-          </>
+          </SpaceBetween>
         ) : null}
       </SpaceBetween>
       <div ref={scrollRef} style={{ maxHeight: "70vh", overflowY: "auto" }}>

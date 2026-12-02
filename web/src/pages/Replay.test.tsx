@@ -333,6 +333,35 @@ describe("Replay page", () => {
       expect(heading()).toContain(FALL);
     });
 
+    it("steps with the arrow keys, except while a control owns them", async () => {
+      vi.mocked(getFrames).mockResolvedValue({
+        frames: [
+          seq(1, SPRING, "NARRATION", { overview: "Spring briefing" }),
+          seq(2, SPRING, "BOARD_STATE", board(SPRING)),
+          seq(3, FALL, "NARRATION", { overview: "Fall briefing" }),
+          seq(4, FALL, "BOARD_STATE", board(FALL)),
+        ],
+      });
+      await renderPage();
+      expect(heading()).toContain(FALL);
+
+      await user.keyboard("{ArrowUp}");
+      expect(heading()).toContain(SPRING);
+      await user.keyboard("{ArrowDown}");
+      expect(heading()).toContain(FALL);
+      await user.keyboard("{ArrowLeft}");
+      expect(heading()).toContain(SPRING);
+      await user.keyboard("{ArrowRight}");
+      expect(heading()).toContain(FALL);
+
+      const input = document.createElement("input");
+      document.body.appendChild(input);
+      input.focus();
+      await user.keyboard("{ArrowUp}");
+      input.remove();
+      expect(heading()).toContain(FALL);
+    });
+
     it("does not poll and offers no abort for a finished game", async () => {
       await renderPage();
       await advance(20000);

@@ -140,7 +140,8 @@ Three pages:
      height-capped, scrolling list with previous/next turn buttons (Spring — Movement → Fall —
      Movement …) and previous/next tab buttons that step through the details tabs (Diaries,
      Narrator, Negotiations, Orders, Adjudication), running from a phase's last tab into the next
-     phase's first. The selected turn's year stays open
+     phase's first. The arrow keys do the same (Up/Down turns, Left/Right tabs) unless focus is in a
+     text field, tree, tab list or dialog. The selected turn's year stays open
      and the selected turn is scrolled into view; degraded, elimination and game-end markers show
      per turn and are summarized on collapsed years. The map and details (and the live view's board
      and activity) sit side by side on wide screens and stack full-width below Cloudscape's `xl`
