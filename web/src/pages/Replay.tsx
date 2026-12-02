@@ -697,10 +697,10 @@ function CompletedGameGrid({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedTurn, notableEvents, frames, powers, powerModels, modelCatalog, providers]);
 
-  // The turn list lives in the app's right-hand tools panel, so the page itself only holds map and details.
-  const { setToolsContent } = useSplitPanel();
+  // The turn list lives in the app's left navigation, so the page itself only holds map and details.
+  const { setNavigationContent } = useSplitPanel();
   useEffect(() => {
-    setToolsContent(
+    setNavigationContent(
       turns.length === 0
         ? null
         : {
@@ -716,9 +716,9 @@ function CompletedGameGrid({
           },
     );
     return () => {
-      setToolsContent(null);
+      setNavigationContent(null);
     };
-  }, [turns, effectivePhase, onSelectPhase, loading, setToolsContent]);
+  }, [turns, effectivePhase, onSelectPhase, loading, setNavigationContent]);
 
   return (
     <Grid gridDefinition={[{ colspan: { default: 12, xl: 5 } }, { colspan: { default: 12, xl: 7 } }]}>

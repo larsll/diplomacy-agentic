@@ -14,7 +14,7 @@ const auth = vi.hoisted(() => ({
   redirectToLogin: vi.fn(),
   signOut: vi.fn(),
   replayThrows: false,
-  replayTools: false,
+  replayNavigation: false,
 }));
 
 vi.mock("./auth", () => ({
@@ -34,12 +34,12 @@ vi.mock("./pages/Scoreboard", () => ({ default: () => <div>page:scoreboard</div>
 vi.mock("./pages/Showcase", () => ({ default: () => <div>page:showcase</div> }));
 vi.mock("./pages/Replay", () => ({
   default: function ReplayPage() {
-    const { setToolsContent } = useSplitPanel();
+    const { setNavigationContent } = useSplitPanel();
     useEffect(() => {
-      if (!auth.replayTools) return;
-      setToolsContent({ header: "Turns", body: <div>tools:turn-list</div> });
-      return () => setToolsContent(null);
-    }, [setToolsContent]);
+      if (!auth.replayNavigation) return;
+      setNavigationContent({ header: "Turns", body: <div>nav:turn-list</div> });
+      return () => setNavigationContent(null);
+    }, [setNavigationContent]);
     if (auth.replayThrows) throw new Error("replay exploded");
     return <div>page:replay</div>;
   },
@@ -59,7 +59,7 @@ describe("App", () => {
     auth.staticData = false;
     auth.role = "creator";
     auth.replayThrows = false;
-    auth.replayTools = false;
+    auth.replayNavigation = false;
     auth.signOut.mockReset();
     auth.renewSession.mockReset().mockReturnValue(new Promise(() => undefined));
     auth.redirectToLogin.mockReset();
@@ -154,23 +154,23 @@ describe("App", () => {
       auth.role = "creator";
       await renderApp();
 
-      expect(await screen.findByRole("link", { name: "New game" })).toBeInTheDocument();
-      expect(screen.getByRole("link", { name: "Games" })).toBeInTheDocument();
+      expect((await screen.findAllByRole("link", { name: "New game", hidden: true }))[0]).toBeInTheDocument();
+      expect(screen.getAllByRole("link", { name: "Games", hidden: true })[0]).toBeInTheDocument();
     });
 
     it("does not offer viewers the New game link", async () => {
       auth.role = "viewer";
       await renderApp();
 
-      expect(await screen.findByRole("link", { name: "Games" })).toBeInTheDocument();
-      expect(screen.queryByRole("link", { name: "New game" })).not.toBeInTheDocument();
+      expect((await screen.findAllByRole("link", { name: "Games", hidden: true }))[0]).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "New game", hidden: true })).not.toBeInTheDocument();
     });
 
-    it("follows side-navigation links without a page load", async () => {
+    it("follows top-bar links without a page load", async () => {
       auth.role = "creator";
       await renderApp();
 
-      await userEvent.click(await screen.findByRole("link", { name: "Games" }));
+      await userEvent.click((await screen.findAllByRole("link", { name: "Games", hidden: true }))[0]);
 
       expect(await screen.findByText("page:games-list")).toBeInTheDocument();
       expect(window.location.pathname).toBe("/games");
@@ -186,7 +186,7 @@ describe("App", () => {
       expect(await screen.findByText(page)).toBeInTheDocument();
     });
 
-    describe("page tools content", () => {
+    describe("page navigation content", () => {
       afterEach(() => vi.unstubAllGlobals());
 
       function stubViewport(wide: boolean) {
@@ -202,21 +202,21 @@ describe("App", () => {
 
       it("shows content published by the page and opens the panel on wide screens", async () => {
         stubViewport(true);
-        auth.replayTools = true;
+        auth.replayNavigation = true;
         openAt("/games/g-1");
         await renderApp();
 
-        expect((await screen.findByText("tools:turn-list")).closest("aside")).toHaveAttribute("aria-hidden", "false");
+        expect((await screen.findByText("nav:turn-list")).closest("nav")).toHaveAttribute("aria-hidden", "false");
       });
 
       it("leaves the panel closed on narrow screens", async () => {
         stubViewport(false);
-        auth.replayTools = true;
+        auth.replayNavigation = true;
         openAt("/games/g-1");
         await renderApp();
 
         await screen.findByText("page:replay");
-        expect(screen.getByText("tools:turn-list").closest("aside")).toHaveAttribute("aria-hidden", "true");
+        expect(screen.getByText("nav:turn-list").closest("nav")).toHaveAttribute("aria-hidden", "true");
       });
     });
 
@@ -247,12 +247,12 @@ describe("App", () => {
       openAt("/");
     });
 
-    it("serves the showcase at the root, with no sign-out and no side navigation", async () => {
+    it("serves the showcase at the root, with no sign-out and no top-bar links", async () => {
       await renderApp();
 
       expect(await screen.findByText("page:showcase")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Sign out", hidden: true })).not.toBeInTheDocument();
-      expect(screen.queryByRole("link", { name: "Games" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Games", hidden: true })).not.toBeInTheDocument();
     });
 
     it("uses hash routes so static hosting needs no rewrites", async () => {

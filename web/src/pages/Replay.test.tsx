@@ -217,10 +217,10 @@ describe("Replay page", () => {
     return null;
   }
 
-  // Shell renders the turn list published by the page into the tools panel.
-  function ToolsProbe() {
-    const { toolsContent } = useSplitPanel();
-    return <aside>{toolsContent?.header}{toolsContent?.body}</aside>;
+  // Shell renders the turn list published by the page into the left navigation.
+  function NavigationProbe() {
+    const { navigationContent } = useSplitPanel();
+    return <nav>{navigationContent?.header}{navigationContent?.body}</nav>;
   }
 
   beforeEach(() => {
@@ -257,7 +257,7 @@ describe("Replay page", () => {
               <Route path="/games/:gameId" element={<Replay />} />
             </Routes>
             <PanelProbe />
-            <ToolsProbe />
+            <NavigationProbe />
           </SplitPanelProvider>
         </MemoryRouter>,
       ),
@@ -390,7 +390,7 @@ describe("Replay page", () => {
     it("switches to the finished-game view and stops polling when the game completes", async () => {
       await renderPage();
       expect(button("Abort game")).toBeDefined();
-      expect(container.querySelector("aside")?.textContent).not.toContain("Turns");
+      expect(container.querySelector("nav")?.textContent).not.toContain("Turns");
 
       const last = seq(2, FALL, "BOARD_STATE", board(FALL));
       vi.mocked(getFrames).mockResolvedValue({ frames: [last] });
@@ -398,7 +398,7 @@ describe("Replay page", () => {
       await advance(4000);
 
       expect(heading()).toContain("COMPLETED");
-      expect(container.querySelector("aside")?.textContent).toContain("Turns");
+      expect(container.querySelector("nav")?.textContent).toContain("Turns");
       expect(button("Abort game")).toBeUndefined();
       expect(mapText()).toBe(FALL);
 
