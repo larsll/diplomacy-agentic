@@ -146,7 +146,8 @@ Three pages:
      per turn and are summarized on collapsed years. The map and details (and the live view's board
      and activity) sit side by side on wide screens and stack full-width below Cloudscape's `xl`
      breakpoint, i.e. on tablets. The map is capped to the viewport height (`100dvh` less page chrome)
-     and letterboxed rather than scrolled.
+     and letterboxed rather than scrolled; in completed games the Map box collapses to its header,
+     which gives the details the full width.
    - **Game configuration modal** (issue #119): a "Game configuration" button in the page header —
      available to both `GameCreators` and `GameViewers`, since it only reads the already-fetched
      `GET /games/{id}` detail (`resolvedConfig`) and never calls a creation endpoint — opens a

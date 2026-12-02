@@ -4,6 +4,7 @@ import Badge from "@cloudscape-design/components/badge";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
 import Container from "@cloudscape-design/components/container";
+import ExpandableSection from "@cloudscape-design/components/expandable-section";
 import ContentLayout from "@cloudscape-design/components/content-layout";
 import Grid from "@cloudscape-design/components/grid";
 import Header from "@cloudscape-design/components/header";
@@ -665,6 +666,7 @@ function CompletedGameGrid({
 
   // The viewer's tab choice lives here so the navigator's tab buttons can drive it across phases.
   const [selectedTab, setSelectedTab] = useState<TurnTabId | null>(null);
+  const [mapOpen, setMapOpen] = useState(true);
 
   // The Orders and Adjudication detail tabs draw their orders as arrows on the map.
   const phaseMap = usePhaseMap(selectedTurn?.board, selectedFrames, selectedTurn?.phase ?? null);
@@ -752,15 +754,27 @@ function CompletedGameGrid({
   }, [turns, effectivePhase, onSelectPhase, loading, setNavigationContent, positions, selectedTurn, phaseMap.activeDetailTab]);
 
   return (
-    <Grid gridDefinition={[{ colspan: { default: 12, xl: 5 } }, { colspan: { default: 12, xl: 7 } }]}>
-      <Container header={<Header variant="h2">Map</Header>} fitHeight={true}>
+    // A collapsed map gives the details the full width.
+    <Grid
+      gridDefinition={
+        mapOpen
+          ? [{ colspan: { default: 12, xl: 5 } }, { colspan: { default: 12, xl: 7 } }]
+          : [{ colspan: 12 }, { colspan: 12 }]
+      }
+    >
+      <ExpandableSection
+        variant="container"
+        headerText="Map"
+        expanded={mapOpen}
+        onChange={({ detail }) => setMapOpen(detail.expanded)}
+      >
         <ReplayMap
           board={phaseMap.board}
           orders={phaseMap.orders}
           dislodged={phaseMap.dislodged}
           adjustments={phaseMap.adjustments}
         />
-      </Container>
+      </ExpandableSection>
 
       <Container header={<Header variant="h2">Details</Header>} fitHeight={true}>
         {/* Cap the height and scroll the content inside the box so the page

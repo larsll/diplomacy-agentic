@@ -1,5 +1,6 @@
 import { isValidElement, useEffect, type ComponentProps } from "react";
 import { act, cleanup, render } from "@testing-library/react";
+import createWrapper from "@cloudscape-design/components/test-utils/dom";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -360,6 +361,19 @@ describe("Replay page", () => {
       await user.keyboard("{ArrowUp}");
       input.remove();
       expect(heading()).toContain(FALL);
+    });
+
+    it("lets the viewer collapse and reopen the map", async () => {
+      await renderPage();
+      const section = createWrapper(container).findExpandableSection()!;
+      expect(section.getElement().textContent).toContain("Map");
+      expect(section.findExpandedContent()).not.toBeNull();
+
+      await user.click(section.findHeader().getElement());
+      expect(section.findExpandedContent()).toBeNull();
+
+      await user.click(section.findHeader().getElement());
+      expect(section.findExpandedContent()).not.toBeNull();
     });
 
     it("does not poll and offers no abort for a finished game", async () => {
