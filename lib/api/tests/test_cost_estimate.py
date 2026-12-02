@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from api.cost_estimate import estimate_cost, load_profile, turn_tokens
+from config.catalog import load_catalog
 
 _DEFAULT_CONFIG: dict[str, Any] = json.loads(
     (Path(__file__).parents[2] / "config" / "default-game-config.json").read_text(encoding="utf-8")
@@ -91,6 +92,25 @@ def test_model_without_a_measured_profile_falls_back_to_the_default_profile() ->
 
     assert "mistral.devstral-2-123b" not in profile["models"]
     assert estimate_cost(unmeasured, profile)["minimum"] > 0
+
+
+def test_subscription_billed_powers_are_left_out_of_the_estimate() -> None:
+    catalog = load_catalog()
+    subscription = {
+        "provider": "ollama-cloud",
+        "modelId": "flat-rate",
+        "displayName": "Flat rate",
+        "apiFormat": "responses",
+        "billing": "subscription",
+    }
+    config = deepcopy(_DEFAULT_CONFIG)
+    config["powers"]["FRANCE"] = {"provider": "ollama-cloud", "modelId": "flat-rate"}
+    without_france = deepcopy(_DEFAULT_CONFIG)
+    del without_france["powers"]["FRANCE"]
+
+    assert estimate_cost(config, catalog=[*catalog, subscription]) == estimate_cost(
+        without_france, catalog=catalog
+    )
 
 
 def test_unpriced_model_is_an_error() -> None:

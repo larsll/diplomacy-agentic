@@ -16,7 +16,7 @@ from typing import Any
 
 from agents.runtime_bridge.client import RuntimeModelInvocation
 from agents.runtime_bridge.usage import compute_cost_usd
-from config.catalog import find_entry, is_subscription_billed, load_catalog
+from config.catalog import find_entry, is_subscription_billed, load_catalog, resolve_provider
 
 PROFILE_PATH = Path(__file__).parent.parent / "config" / "model-cost-profile.json"
 
@@ -81,47 +81,66 @@ def estimate_cost(
     turns = game_turns if game_turns is not None else timing["maxGameTurns"]
     activity = profile["activity"]
     rounds = timing["maxNegotiationRounds"] * activity["negotiationRoundFraction"]
-    totals: dict[str, dict[str, float]] = defaultdict(lambda: dict.fromkeys(_TOKEN_KEYS, 0.0))
+    totals: dict[tuple[str, str], dict[str, float]] = defaultdict(
+        lambda: dict.fromkeys(_TOKEN_KEYS, 0.0)
+    )
 
-    def add(model_id: str, kind: str, count: float, index: int) -> None:
+    def add(provider: str, model_id: str, kind: str, count: float, index: int) -> None:
         models = profile["models"]
         entry = models.get(model_id, {}).get(kind) or profile["default"][kind]
         for key, value in turn_tokens(entry, index).items():
-            totals[model_id][key] += value * count
+            totals[provider, model_id][key] += value * count
 
     narrator = profile["narratorModelId"]
+    narrator_provider = resolve_provider(catalog, narrator)
     # A diary entry is recorded when the phase after the one it reflects on begins, so its prompt
     # is sized for the following season (and the profile was fitted to that same labelling).
     for game_turn in range(turns):
         for season in (0, 1):
             index = season_index(game_turn, season)
-            add(narrator, NARRATION, activity["narrationsPerMovementPhase"], index)
+            add(
+                narrator_provider,
+                narrator,
+                NARRATION,
+                activity["narrationsPerMovementPhase"],
+                index,
+            )
             for selection in powers:
-                model_id = selection["modelId"]
-                add(model_id, NEGOTIATION, rounds, index)
-                add(model_id, DIARY, activity["diaryPerMovementPhase"], index + 1)
-                add(model_id, ORDERS, 1 + activity["retreatOrdersPerMovementPhase"], index)
+                provider, model_id = selection["provider"], selection["modelId"]
+                add(provider, model_id, NEGOTIATION, rounds, index)
+                add(provider, model_id, DIARY, activity["diaryPerMovementPhase"], index + 1)
+                add(
+                    provider,
+                    model_id,
+                    ORDERS,
+                    1 + activity["retreatOrdersPerMovementPhase"],
+                    index,
+                )
         adjustment_index = season_index(game_turn, 2)
         for selection in powers:
-            model_id = selection["modelId"]
-            add(model_id, DIARY, activity["diaryPerAdjustmentPhase"], adjustment_index + 1)
-            add(model_id, ORDERS, activity["ordersPerAdjustmentPhase"], adjustment_index)
+            provider, model_id = selection["provider"], selection["modelId"]
+            add(
+                provider, model_id, DIARY, activity["diaryPerAdjustmentPhase"], adjustment_index + 1
+            )
+            add(provider, model_id, ORDERS, activity["ordersPerAdjustmentPhase"], adjustment_index)
 
     expected = 0.0
-    for model_id, tokens in totals.items():
+    for (provider, model_id), tokens in totals.items():
         # Cost is linear in tokens, so one pseudo-invocation of the totals prices the model.
         cost, _ = compute_cost_usd(
             [
                 RuntimeModelInvocation(
                     invocation_id="",
                     model_id=model_id,
+                    provider=provider,
                     input_tokens=round(tokens["input"]),
                     output_tokens=round(tokens["output"]),
                     cache_read_input_tokens=round(tokens["cacheRead"]),
                     cache_write_input_tokens=round(tokens["cacheWrite"]),
                     latency_ms=0,
                 )
-            ]
+            ],
+            catalog,
         )
         if cost is None:
             raise LookupError(f"No complete pricing is configured for {model_id}.")

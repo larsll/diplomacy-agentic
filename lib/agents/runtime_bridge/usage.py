@@ -6,6 +6,7 @@ import logging
 import os
 import random
 import time
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -65,7 +66,7 @@ def aggregate_usage(invocations: list[RuntimeModelInvocation]) -> dict[str, Any]
 
 
 def _catalog_entry(
-    catalog: list[dict[str, Any]], invocation: RuntimeModelInvocation
+    catalog: Sequence[Mapping[str, Any]], invocation: RuntimeModelInvocation
 ) -> dict[str, Any] | None:
     """Price by the (provider, modelId) pair; a bare legacy modelId must resolve unambiguously."""
     try:
@@ -77,13 +78,14 @@ def _catalog_entry(
 
 def compute_cost_usd(
     invocations: list[RuntimeModelInvocation],
+    catalog: Sequence[Mapping[str, Any]] | None = None,
 ) -> tuple[Decimal | None, list[str]]:
     """Calculate measured usage cost from the versioned local model catalog.
 
     Unknown cost is ``None``, never zero: unpriced models and subscription-billed models have no
     measurable USD cost.
     """
-    catalog = load_catalog(_CATALOG_PATH)
+    catalog = catalog if catalog is not None else load_catalog(_CATALOG_PATH)
     total = Decimal("0")
     assumptions: list[str] = []
     for invocation in invocations:

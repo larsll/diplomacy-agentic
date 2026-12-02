@@ -14,7 +14,10 @@ from scripts.build_cost_profile import (
 
 _MODEL = "google.gemma-4-31b"
 _CONFIG = {
-    "powers": {"FRANCE": {"modelId": _MODEL}, "GERMANY": {"modelId": _MODEL}},
+    "powers": {
+        "FRANCE": {"provider": "bedrock-mantle", "modelId": _MODEL},
+        "GERMANY": {"provider": "bedrock-mantle", "modelId": _MODEL},
+    },
     "timing": {"maxNegotiationRounds": 2, "maxGameTurns": 1},
 }
 
@@ -134,7 +137,7 @@ def test_build_profile_falls_back_to_pooled_entries_for_sparse_models() -> None:
     turns += [_turn("NEGOTIATION", movement, 5_000 + i, index=i % 3) for i in range(6)]
     game = {"id": "g", "status": "ABORTED", "config": _CONFIG, "turns": turns}
 
-    profile = build_profile([game], "dev")
+    profile = build_profile([game], ["dev"])
 
     assert set(profile["models"][_MODEL]) == {"ORDERS"}
     assert set(profile["default"]) == {"ORDERS", "NEGOTIATION"}
@@ -148,7 +151,7 @@ def test_unfinished_games_do_not_set_the_range(status: str) -> None:
 
     profile = build_profile(
         [{"id": str(i), "status": status, "config": _CONFIG, "turns": turns} for i in range(6)],
-        "dev",
+        ["dev"],
     )
 
     assert profile["source"]["backtestGames"] == 0

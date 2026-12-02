@@ -43,14 +43,17 @@ entry, and an order turn (plus rare retreats), with one Narrator turn per moveme
 tokens come from `lib/config/model-cost-profile.json`: per model and turn kind, the prompt (and the
 cache-read/write part of it) grows linearly with the season index because the agent's session history
 accumulates, capped at the largest size observed, plus the mean output. Prices still come from
-`model-catalog.json`; powers on subscription billing are left out of the USD estimate. Models without measurements use a pooled default profile. The reported
+`model-catalog.json`; powers on subscription billing are left out of the USD estimate. Models without
+measurements use a pooled default profile. The reported
 min/max is the expected cost scaled by the p10/p90 of actual/estimated cost over completed games.
 If `budget.maxSpendUsd` is below the minimum or more than 5x the maximum, the response includes a
 warning rather than silently proceeding.
 
 Regenerate the profile after changing prompts, models or defaults that move token usage:
-`PYTHONPATH=lib python -m scripts.build_cost_profile --stage dev` (reads the stage's Games and
-Frames tables; games recorded before token telemetry are skipped).
+`PYTHONPATH=lib python -m scripts.build_cost_profile --stage prod --stage dev --prompt-version v2`
+(reads each stage's Games and Frames tables; games recorded before token telemetry are skipped, and
+`--prompt-version` keeps only games run with the current prompts so the profile reflects the current
+context growth).
 
 ## Cognito
 

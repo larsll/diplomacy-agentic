@@ -7,7 +7,12 @@ fits per model and turn kind how the prompt grows with the season index, and mea
 each kind of turn occurs per power. Finally it backtests the estimator against the completed
 games to set the min/max spread.
 
-Usage: PYTHONPATH=lib python -m scripts.build_cost_profile --stage dev [--output PATH]
+Usage: PYTHONPATH=lib python -m scripts.build_cost_profile --stage prod [--stage dev]
+           [--prompt-version v2] [--output PATH]
+
+``--prompt-version`` keeps only games run with that prompt version. Token consumption changes
+whenever the prompts or the agent's context handling change, so a profile should be measured on
+games that ran the current behaviour.
 
 Only frames that carry ``tokenUsage`` contribute; games recorded before that telemetry existed
 are skipped. (``PYTHONPATH=lib`` is needed because agents/api/config live under ``lib/``.)
@@ -34,7 +39,7 @@ from scripts.report_game import fetch_frames
 from scripts.run_smoke_game import _physical_resource_id
 
 # Mirrors NARRATOR_MODEL_ID in cdk/lib/agent-stack.ts.
-NARRATOR_MODEL_ID = "openai.gpt-oss-120b"
+NARRATOR_MODEL_ID = "global.anthropic.claude-haiku-5-5"
 
 _KIND_BY_FRAME_TYPE = {
     "MESSAGE": NEGOTIATION,
@@ -56,6 +61,7 @@ _SEASONS = {"SPRING": 0, "FALL": 1, "WINTER": 2}
 _MIN_TURNS_PER_ENTRY = 8
 _MIN_BACKTEST_GAMES = 5
 _REGION = "eu-central-1"
+_NARRATOR_PROVIDER = "bedrock-runtime"
 
 
 def _season_index(phase: str) -> int:
@@ -80,6 +86,7 @@ def collect_turns(
 ) -> list[dict[str, Any]]:
     """Reduce a game's frames to one record per logical turn that made a model call."""
     power_models = {power: item["modelId"] for power, item in config["powers"].items()}
+    power_providers = {power: item["provider"] for power, item in config["powers"].items()}
     latest: dict[str, tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = {}
     for frame in frames:
         payload = frame.get("payload", {})
@@ -97,10 +104,14 @@ def collect_turns(
         )
         if model_id is None:
             continue
+        provider = usage.get("provider") or (
+            _NARRATOR_PROVIDER if kind == NARRATION else power_providers.get(actor)
+        )
         turns.append(
             {
                 "kind": kind,
                 "model": model_id,
+                "provider": provider,
                 "phase": frame["phase"],
                 "phaseType": frame["phase"].split("-")[2][0],
                 "index": _season_index(frame["phase"]),
@@ -121,6 +132,7 @@ def turn_cost(turn: Mapping[str, Any]) -> float | None:
             RuntimeModelInvocation(
                 invocation_id="",
                 model_id=turn["model"],
+                provider=turn.get("provider"),
                 input_tokens=turn["input"],
                 output_tokens=turn["output"],
                 cache_read_input_tokens=turn["cacheRead"],
@@ -223,7 +235,9 @@ def backtest_ratios(games: Sequence[Mapping[str, Any]], profile: Mapping[str, An
     return ratios
 
 
-def build_profile(games: Sequence[Mapping[str, Any]], stage: str) -> dict[str, Any]:
+def build_profile(
+    games: Sequence[Mapping[str, Any]], stages: Sequence[str], prompt_version: str | None = None
+) -> dict[str, Any]:
     by_model_kind: dict[str, dict[str, list[Mapping[str, Any]]]] = defaultdict(
         lambda: defaultdict(list)
     )
@@ -236,7 +250,8 @@ def build_profile(games: Sequence[Mapping[str, Any]], stage: str) -> dict[str, A
             by_kind[turn["kind"]].append(turn)
     profile: dict[str, Any] = {
         "source": {
-            "stage": stage,
+            "stages": list(stages),
+            **({"promptVersion": prompt_version} if prompt_version else {}),
             "games": len(games),
             "logicalTurns": sum(len(game["turns"]) for game in games),
         },
@@ -274,7 +289,7 @@ def _has_complete_telemetry(frames: Sequence[Mapping[str, Any]], turns: Sequence
     return submitted >= 1 and measured >= 0.95 * submitted
 
 
-def load_games(stage: str) -> list[dict[str, Any]]:
+def load_games(stage: str, prompt_version: str | None = None) -> list[dict[str, Any]]:
     games_table = _physical_resource_id(
         f"AiDiplomacy-Data-{stage}", "Games", "AWS::DynamoDB::Table", _REGION
     )
@@ -297,6 +312,8 @@ def load_games(stage: str) -> list[dict[str, Any]]:
     for item in items:
         game_id = item["PK"].removeprefix("GAME#")
         config = json.loads(json.dumps(item["resolvedConfig"], default=_decimal_to_number))
+        if prompt_version and config.get("promptVersion") != prompt_version:
+            continue
         frames = fetch_frames(frames_table, game_id)
         turns = collect_turns(frames, config)
         if _has_complete_telemetry(frames, turns):
@@ -308,11 +325,13 @@ def load_games(stage: str) -> list[dict[str, Any]]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", default="dev")
+    parser.add_argument("--stage", action="append", dest="stages")
+    parser.add_argument("--prompt-version")
     parser.add_argument("--output", type=Path, default=PROFILE_PATH)
     args = parser.parse_args()
-    games = load_games(args.stage)
-    profile = build_profile(games, args.stage)
+    stages = args.stages or ["dev"]
+    games = [game for stage in stages for game in load_games(stage, args.prompt_version)]
+    profile = build_profile(games, stages, args.prompt_version)
     args.output.write_text(json.dumps(profile, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     print(f"Wrote {args.output}: {profile['source']} range={profile['range']}")
 
