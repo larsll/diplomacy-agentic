@@ -1,6 +1,7 @@
 import AppLayout from "@cloudscape-design/components/app-layout";
 import Alert from "@cloudscape-design/components/alert";
 import Box from "@cloudscape-design/components/box";
+import HelpPanel from "@cloudscape-design/components/help-panel";
 import Button from "@cloudscape-design/components/button";
 import SplitPanel from "@cloudscape-design/components/split-panel";
 import Spinner from "@cloudscape-design/components/spinner";
@@ -74,13 +75,13 @@ function Home() {
   return <AccessDenied />;
 }
 
-// Cloudscape's `xl` breakpoint: below it (tablets and phones) there is no room for a menu column.
+// Cloudscape's `xl` breakpoint: below it (tablets and phones) there is no room for a side panel next to the content.
 const DESKTOP_QUERY = "(min-width: 1120px)";
 
 function Shell() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { panel, isOpen, setOpen, navigationContent } = useSplitPanel();
+  const { panel, isOpen, setOpen, toolsContent } = useSplitPanel();
   // The role is stable for the lifetime of the cached token; read it once for nav gating.
   const role = getUserRole();
   const isCreator = role === "creator";
@@ -112,13 +113,14 @@ function Shell() {
     setLastGameView(isGameView);
     setNavigationOpen(!isGameView);
   }
-  // A page that publishes navigation content (the Replay turn list) is only useful if the viewer
-  // can see it, so open the menu when it first appears — unless the screen is too narrow to share.
-  const hasNavigationContent = navigationContent !== null;
-  const [lastHasNavigationContent, setLastHasNavigationContent] = useState(false);
-  if (hasNavigationContent !== lastHasNavigationContent) {
-    setLastHasNavigationContent(hasNavigationContent);
-    if (hasNavigationContent && window.matchMedia?.(DESKTOP_QUERY).matches) setNavigationOpen(true);
+  // A page that publishes tools content (the Replay turn list) is only useful if the viewer can see
+  // it, so open the panel when it first appears — unless the screen is too narrow to share.
+  const hasToolsContent = toolsContent !== null;
+  const [lastHasToolsContent, setLastHasToolsContent] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  if (hasToolsContent !== lastHasToolsContent) {
+    setLastHasToolsContent(hasToolsContent);
+    setToolsOpen(hasToolsContent && !!window.matchMedia?.(DESKTOP_QUERY).matches);
   }
   return (
     <>
@@ -132,22 +134,22 @@ function Shell() {
       <AppLayout
         navigationHide={STATIC_DATA}
         navigation={
-          <>
-            <SideNavigation
-              header={{ text: "Menu", href: "/" }}
-              activeHref={window.location.pathname}
-              items={navItems}
-              onFollow={(event) => {
-                event.preventDefault();
-                navigate(event.detail.href);
-              }}
-            />
-            {navigationContent}
-          </>
+          <SideNavigation
+            header={{ text: "Menu", href: "/" }}
+            activeHref={window.location.pathname}
+            items={navItems}
+            onFollow={(event) => {
+              event.preventDefault();
+              navigate(event.detail.href);
+            }}
+          />
         }
         navigationOpen={navigationOpen}
         onNavigationChange={({ detail }) => setNavigationOpen(detail.open)}
-        toolsHide
+        toolsHide={toolsContent === null}
+        tools={toolsContent ? <HelpPanel header={<h2>{toolsContent.header}</h2>}>{toolsContent.body}</HelpPanel> : undefined}
+        toolsOpen={toolsOpen}
+        onToolsChange={({ detail }) => setToolsOpen(detail.open)}
         splitPanelOpen={isOpen && panel !== null}
         onSplitPanelToggle={({ detail }) => setOpen(detail.open)}
         splitPanel={panel ? <SplitPanel header={panel.header}>{panel.body}</SplitPanel> : undefined}

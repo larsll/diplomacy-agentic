@@ -697,33 +697,28 @@ function CompletedGameGrid({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedTurn, notableEvents, frames, powers, powerModels, modelCatalog, providers]);
 
-  // The turn list lives in the app's left navigation, so the page itself only holds map and details.
-  const { setNavigationContent } = useSplitPanel();
+  // The turn list lives in the app's right-hand tools panel, so the page itself only holds map and details.
+  const { setToolsContent } = useSplitPanel();
   useEffect(() => {
-    setNavigationContent(
-      turns.length === 0 ? null : (
-        // The negative margin pulls the section up into the menu's bottom padding; the horizontal
-        // padding lines it up with the menu links above it.
-        <div style={{ marginTop: "-16px" }}>
-          <Box padding={{ horizontal: "xl", bottom: "s" }}>
-            <SpaceBetween size="xs">
-              <Divider />
-              <Box variant="h4">Turns</Box>
+    setToolsContent(
+      turns.length === 0
+        ? null
+        : {
+            header: "Turns",
+            body: (
               <TurnNavigator
                 turns={turns}
                 selectedPhase={effectivePhase}
                 onSelectPhase={onSelectPhase}
                 loading={loading}
               />
-            </SpaceBetween>
-          </Box>
-        </div>
-      ),
+            ),
+          },
     );
     return () => {
-      setNavigationContent(null);
+      setToolsContent(null);
     };
-  }, [turns, effectivePhase, onSelectPhase, loading, setNavigationContent]);
+  }, [turns, effectivePhase, onSelectPhase, loading, setToolsContent]);
 
   return (
     <Grid gridDefinition={[{ colspan: { default: 12, xl: 5 } }, { colspan: { default: 12, xl: 7 } }]}>

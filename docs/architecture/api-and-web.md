@@ -132,9 +132,10 @@ Three pages:
    `DEGRADED_EVENT` frame rendered as a visible badge/alert tied to the offending power, an Abort
    button while a game is `RUNNING`. Completed-game board states render both a structured per-phase
    supply-center table and an SVG map of unit positions and supply-center ownership.
-   - **Turns navigator** (completed games): rendered in the collapsible left navigation menu
-     (published by the page through `SplitPanelProvider`'s `navigationContent` slot; the menu opens
-     automatically on screens at least 1120px wide). Turns are grouped into collapsible years in a
+   - **Turns navigator** (completed games): rendered in the collapsible right-hand tools (help)
+     panel (published by the page through `SplitPanelProvider`'s `toolsContent` slot; the panel
+     opens automatically on screens at least 1120px wide). The left "Menu" keeps only the site links.
+     Turns are grouped into collapsible years in a
      height-capped, scrolling list with previous/next buttons. The selected turn's year stays open
      and the selected turn is scrolled into view; degraded, elimination and game-end markers show
      per turn and are summarized on collapsed years. The map and details (and the live view's board

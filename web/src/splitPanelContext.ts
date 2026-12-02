@@ -5,14 +5,19 @@ export interface SplitPanelContent {
   body: ReactNode;
 }
 
+export interface ToolsContent {
+  header: string;
+  body: ReactNode;
+}
+
 export interface SplitPanelContextValue {
   panel: SplitPanelContent | null;
   isOpen: boolean;
   setPanel: (panel: SplitPanelContent | null) => void;
   setOpen: (open: boolean) => void;
-  /** Page-specific content rendered below the links in the left navigation. */
-  navigationContent: ReactNode | null;
-  setNavigationContent: (content: ReactNode | null) => void;
+  /** Page-specific content shown in the right-hand tools (help) panel. */
+  toolsContent: ToolsContent | null;
+  setToolsContent: (content: ToolsContent | null) => void;
 }
 
 export const SplitPanelContext = createContext<SplitPanelContextValue | undefined>(undefined);

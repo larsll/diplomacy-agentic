@@ -14,7 +14,7 @@ const auth = vi.hoisted(() => ({
   redirectToLogin: vi.fn(),
   signOut: vi.fn(),
   replayThrows: false,
-  replayNavigation: false,
+  replayTools: false,
 }));
 
 vi.mock("./auth", () => ({
@@ -34,12 +34,12 @@ vi.mock("./pages/Scoreboard", () => ({ default: () => <div>page:scoreboard</div>
 vi.mock("./pages/Showcase", () => ({ default: () => <div>page:showcase</div> }));
 vi.mock("./pages/Replay", () => ({
   default: function ReplayPage() {
-    const { setNavigationContent } = useSplitPanel();
+    const { setToolsContent } = useSplitPanel();
     useEffect(() => {
-      if (!auth.replayNavigation) return;
-      setNavigationContent(<div>nav:turn-list</div>);
-      return () => setNavigationContent(null);
-    }, [setNavigationContent]);
+      if (!auth.replayTools) return;
+      setToolsContent({ header: "Turns", body: <div>tools:turn-list</div> });
+      return () => setToolsContent(null);
+    }, [setToolsContent]);
     if (auth.replayThrows) throw new Error("replay exploded");
     return <div>page:replay</div>;
   },
@@ -59,7 +59,7 @@ describe("App", () => {
     auth.staticData = false;
     auth.role = "creator";
     auth.replayThrows = false;
-    auth.replayNavigation = false;
+    auth.replayTools = false;
     auth.signOut.mockReset();
     auth.renewSession.mockReset().mockReturnValue(new Promise(() => undefined));
     auth.redirectToLogin.mockReset();
@@ -186,7 +186,7 @@ describe("App", () => {
       expect(await screen.findByText(page)).toBeInTheDocument();
     });
 
-    describe("page navigation content", () => {
+    describe("page tools content", () => {
       afterEach(() => vi.unstubAllGlobals());
 
       function stubViewport(wide: boolean) {
@@ -200,24 +200,23 @@ describe("App", () => {
         }));
       }
 
-      it("shows content published by the page and opens the menu on wide screens", async () => {
+      it("shows content published by the page and opens the panel on wide screens", async () => {
         stubViewport(true);
-        auth.replayNavigation = true;
+        auth.replayTools = true;
         openAt("/games/g-1");
         await renderApp();
 
-        expect((await screen.findByText("nav:turn-list")).closest("nav")).toHaveAttribute("aria-hidden", "false");
-        expect(screen.getByRole("link", { name: "Games" })).toBeInTheDocument();
+        expect((await screen.findByText("tools:turn-list")).closest("aside")).toHaveAttribute("aria-hidden", "false");
       });
 
-      it("leaves the menu closed on narrow screens", async () => {
+      it("leaves the panel closed on narrow screens", async () => {
         stubViewport(false);
-        auth.replayNavigation = true;
+        auth.replayTools = true;
         openAt("/games/g-1");
         await renderApp();
 
         await screen.findByText("page:replay");
-        expect(screen.getByText("nav:turn-list").closest("nav")).toHaveAttribute("aria-hidden", "true");
+        expect(screen.getByText("tools:turn-list").closest("aside")).toHaveAttribute("aria-hidden", "true");
       });
     });
 
