@@ -23,8 +23,16 @@ function Markers({ degraded, eliminated, gameEnd }: Omit<NavigatorTurn, "phase" 
           <Badge color="red">{degraded}</Badge>
         </span>
       ) : null}
-      {eliminated ? <Badge color="grey">Elimination</Badge> : null}
-      {gameEnd ? <Badge color="blue">Game end</Badge> : null}
+      {eliminated ? (
+        <span title="Elimination" aria-label="Elimination" role="img">
+          <Badge color="grey">X</Badge>
+        </span>
+      ) : null}
+      {gameEnd ? (
+        <span title="Game end" aria-label="Game end" role="img">
+          <Badge color="blue">E</Badge>
+        </span>
+      ) : null}
     </SpaceBetween>
   );
 }

@@ -43,6 +43,18 @@ describe("TurnNavigator", () => {
     expect(screen.getByRole("img", { name: "2 degraded" })).toBeInTheDocument();
   });
 
+  it("shows elimination and game end as short badges with accessible names", () => {
+    render(
+      <TurnNavigator
+        turns={[turn("1901-SPRING-MOVEMENT", { eliminated: true, gameEnd: true })]}
+        selectedPhase="1901-SPRING-MOVEMENT"
+        onSelectPhase={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("img", { name: "Elimination" })).toHaveTextContent("X");
+    expect(screen.getByRole("img", { name: "Game end" })).toHaveTextContent("E");
+  });
+
   it("selects a turn and steps with the previous/next buttons", async () => {
     const user = userEvent.setup();
     const onSelectPhase = vi.fn();
