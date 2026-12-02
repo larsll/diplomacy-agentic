@@ -4,15 +4,16 @@ import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
 import Icon from "@cloudscape-design/components/icon";
 import SpaceBetween from "@cloudscape-design/components/space-between";
-import TreeView from "@cloudscape-design/components/tree-view";
 
 import {
   groupTurnsByYear,
   turnLabel,
   yearOf,
   type NavigatorTurn,
-  type TreeNode,
 } from "./turnNavigatorHelpers";
+
+const LIST_STYLE = { listStyle: "none", margin: 0, padding: 0 } as const;
+const ROW_STYLE = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 8px" } as const;
 
 function Markers({ degraded, eliminated, gameEnd }: Omit<NavigatorTurn, "phase" | "failed">) {
   if (degraded === 0 && !eliminated && !gameEnd) return null;
@@ -79,6 +80,12 @@ export default function TurnNavigator({
       ?.scrollIntoView?.({ block: "nearest" });
   }, [selectedPhase]);
 
+  function toggleYear(id: string) {
+    const next = new Set(expanded);
+    if (!next.delete(id)) next.add(id);
+    setExpanded(next);
+  }
+
   const lastTurn = turns[turns.length - 1];
   const index = turns.findIndex((turn) => turn.phase === selectedPhase);
 
@@ -113,65 +120,59 @@ export default function TurnNavigator({
         />
       </SpaceBetween>
       <div ref={scrollRef} style={{ maxHeight: "70vh", overflowY: "auto" }}>
-        <TreeView<TreeNode>
-          ariaLabel="Turns by year"
-          connectorLines="vertical"
-          items={groups}
-          expandedItems={[...expanded]}
-          onItemToggle={({ detail }) => {
-            const next = new Set(expanded);
-            if (detail.expanded) next.add(detail.id);
-            else next.delete(detail.id);
-            setExpanded(next);
-          }}
-          getItemId={(node) => node.id}
-          getItemChildren={(node) =>
-            node.kind === "year"
-              ? node.turns.map((turn) => ({ kind: "turn", id: turn.phase, turn }))
-              : undefined
-          }
-          renderItem={(node) => {
-            if (node.kind === "year") {
-              return {
-                content: (
-                  <SpaceBetween direction="horizontal" size="xs">
-                    <Button
-                      variant="inline-link"
-                      onClick={() => {
-                        setExpanded(new Set([...expanded, node.id]));
-                        onSelectPhase(node.turns[0].phase);
-                      }}
-                    >
-                      <Box fontWeight="bold" color="inherit">
-                        {node.label}
-                      </Box>
-                    </Button>
-                    {expanded.has(node.id) ? null : <Markers {...summarizeYear(node.turns)} />}
-                  </SpaceBetween>
-                ),
-              };
-            }
-            const selected = node.turn.phase === selectedPhase;
-            return {
-              icon: <TurnStatusIcon turn={node.turn} inProgress={loading && node.turn === lastTurn} />,
-              content: (
-                <span data-selected={selected} aria-current={selected ? "true" : undefined}>
-                  <SpaceBetween direction="horizontal" size="xs">
-                    <Button variant="inline-link" onClick={() => onSelectPhase(node.turn.phase)}>
-                      <Box
-                        fontWeight={selected ? "bold" : "normal"}
-                        color={selected ? "text-status-info" : "inherit"}
-                      >
-                        {turnLabel(node.turn.phase)}
-                      </Box>
-                    </Button>
-                    <Markers {...node.turn} />
-                  </SpaceBetween>
-                </span>
-              ),
-            };
-          }}
-        />
+        <ul aria-label="Turns by year" style={LIST_STYLE}>
+          {groups.map((group) => {
+            const open = expanded.has(group.id);
+            return (
+              <li key={group.id}>
+                <div style={ROW_STYLE}>
+                  <Button
+                    variant="icon"
+                    iconName={open ? "caret-down-filled" : "caret-right-filled"}
+                    ariaLabel={`${open ? "Collapse" : "Expand"} ${group.label}`}
+                    ariaExpanded={open}
+                    onClick={() => toggleYear(group.id)}
+                  />
+                  <Button
+                    variant="inline-link"
+                    onClick={() => {
+                      setExpanded(new Set([...expanded, group.id]));
+                      onSelectPhase(group.turns[0].phase);
+                    }}
+                  >
+                    <Box fontWeight="bold" color="inherit">
+                      {group.label}
+                    </Box>
+                  </Button>
+                  {open ? null : <Markers {...summarizeYear(group.turns)} />}
+                </div>
+                {open ? (
+                  <ul style={{ ...LIST_STYLE, paddingLeft: "28px" }}>
+                    {group.turns.map((turn) => {
+                      const selected = turn.phase === selectedPhase;
+                      return (
+                        <li key={turn.phase} style={ROW_STYLE}>
+                          <TurnStatusIcon turn={turn} inProgress={loading && turn === lastTurn} />
+                          <span data-selected={selected} aria-current={selected ? "true" : undefined}>
+                            <Button variant="inline-link" onClick={() => onSelectPhase(turn.phase)}>
+                              <Box
+                                fontWeight={selected ? "bold" : "normal"}
+                                color={selected ? "text-status-info" : "inherit"}
+                              >
+                                {turnLabel(turn.phase)}
+                              </Box>
+                            </Button>
+                          </span>
+                          <Markers {...turn} />
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
       </div>
     </SpaceBetween>
   );
