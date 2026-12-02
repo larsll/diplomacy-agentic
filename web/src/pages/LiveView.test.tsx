@@ -233,7 +233,7 @@ describe("live replay", () => {
     expect(container.textContent?.match(/Diary after recovery/g)).toHaveLength(1);
   });
 
-  it("puts a full-width map and activity in separate 4 + 8 cards", async () => {
+  it("puts a full-width map and activity in separate cards that stack on narrow screens", async () => {
     await renderView([frame(1, SPRING, "BOARD_STATE", BOARD)]);
     const wrapper = createWrapper(container);
     const cards = wrapper.findAllContainers();
@@ -244,8 +244,9 @@ describe("live replay", () => {
         "Activity",
       ]);
     const grid = wrapper.findGrid()!;
-    expect(grid.findColumn(1)!.getElement().parentElement?.className).toContain("colspan-4");
-    expect(grid.findColumn(2)!.getElement().parentElement?.className).toContain("colspan-8");
+    // jsdom has no width, so the grid renders its narrowest (stacked) layout.
+    expect(grid.findColumn(1)!.getElement().parentElement?.className).toContain("colspan-12");
+    expect(grid.findColumn(2)!.getElement().parentElement?.className).toContain("colspan-12");
     const map = cards[1].findContent().getElement().querySelector('[data-testid="map"]');
     expect(map).not.toBeNull();
     expect(cards[2].findContent().getElement().textContent).toContain("No frames.");

@@ -132,10 +132,22 @@ Three pages:
    `DEGRADED_EVENT` frame rendered as a visible badge/alert tied to the offending power, an Abort
    button while a game is `RUNNING`. Completed-game board states render both a structured per-phase
    supply-center table and an SVG map of unit positions and supply-center ownership.
-   - **Turns navigator** (completed games): turns are grouped into collapsible years in a
-     height-capped, scrolling list with previous/next buttons. The selected turn's year stays open
+   - **Turns navigator** (completed games): fills the collapsible left navigation panel (published
+     by the page through `SplitPanelProvider`'s `navigationContent` slot; the panel only exists
+     while a page publishes content and opens automatically on screens at least 1120px wide). The
+     "New game" (creators only) and "Games" links live in the top bar next to "Sign out".
+     Turns are grouped into collapsible years in a
+     height-capped, scrolling list with previous/next turn buttons (Spring — Movement → Fall —
+     Movement …) and previous/next tab buttons that step through the details tabs (Diaries,
+     Narrator, Negotiations, Orders, Adjudication), running from a phase's last tab into the next
+     phase's first. The arrow keys do the same (Up/Down turns, Left/Right tabs) unless focus is in a
+     text field, tree, tab list or dialog. The selected turn's year stays open
      and the selected turn is scrolled into view; degraded, elimination and game-end markers show
-     per turn and are summarized on collapsed years.
+     per turn and are summarized on collapsed years. The map and details (and the live view's board
+     and activity) sit side by side on wide screens and stack full-width below Cloudscape's `xl`
+     breakpoint, i.e. on tablets. The map is capped to the viewport height (`100dvh` less page chrome)
+     and letterboxed rather than scrolled; in completed games the Map box collapses to its header,
+     which gives the details the full width.
    - **Game configuration modal** (issue #119): a "Game configuration" button in the page header —
      available to both `GameCreators` and `GameViewers`, since it only reads the already-fetched
      `GET /games/{id}` detail (`resolvedConfig`) and never calls a creation endpoint — opens a

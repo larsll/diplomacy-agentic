@@ -5,7 +5,7 @@ import Button from "@cloudscape-design/components/button";
 import SplitPanel from "@cloudscape-design/components/split-panel";
 import Spinner from "@cloudscape-design/components/spinner";
 import TopNavigation from "@cloudscape-design/components/top-navigation";
-import SideNavigation from "@cloudscape-design/components/side-navigation";
+import SpaceBetween from "@cloudscape-design/components/space-between";
 import { Component, Suspense, lazy, type ReactNode, useEffect, useState } from "react";
 import { BrowserRouter, HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
@@ -74,10 +74,13 @@ function Home() {
   return <AccessDenied />;
 }
 
+// Cloudscape's `xl` breakpoint: below it (tablets and phones) there is no room for a side column next to the content.
+const DESKTOP_QUERY = "(min-width: 1120px)";
+
 function Shell() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { panel, isOpen, setOpen } = useSplitPanel();
+  const { panel, isOpen, setOpen, navigationContent } = useSplitPanel();
   // The role is stable for the lifetime of the cached token; read it once for nav gating.
   const role = getUserRole();
   const isCreator = role === "creator";
@@ -91,23 +94,22 @@ function Shell() {
     });
   }, [role]);
   // "New game" is creator-only (issue #118); "Games" is available to both roles.
-  const navItems = [
-    ...(isCreator ? [{ type: "link" as const, text: "New game", href: "/" }] : []),
-    { type: "link" as const, text: "Games", href: "/games" },
-  ];
+  const siteLinks = STATIC_DATA
+    ? []
+    : [
+        ...(isCreator ? [{ text: "New game", href: "/", iconName: "add-plus" as const }] : []),
+        { text: "Games", href: "/games", iconName: "folder" as const },
+      ];
   const routeKey = `${location.pathname}${location.search}${location.hash}`;
-  // Game views own the full page width, so the side menu collapses by default when a game is open.
-  const isGameView = /^\/games\/[^/]+(\/scoreboard)?$/.test(location.pathname);
-  // The menu's open state is user-controlled: it starts open on regular pages and collapsed on game
-  // pages, but can be toggled either way at any time. We only re-default it when the route changes.
-  const [navigationOpen, setNavigationOpen] = useState(!isGameView);
-  const [lastGameView, setLastGameView] = useState(isGameView);
-  if (isGameView !== lastGameView) {
-    // React's "adjust state on prop change" pattern (preferred over a useEffect): the route
-    // changed, so re-apply the default (open on regular pages, collapsed on game pages) without
-    // clobbering the user's in-route toggles.
-    setLastGameView(isGameView);
-    setNavigationOpen(!isGameView);
+  // The left navigation only exists while a page publishes content for it (the Replay turn list).
+  // Open it when it first appears — unless the screen is too narrow to share with the content —
+  // and leave it to the user afterwards.
+  const [navigationOpen, setNavigationOpen] = useState(false);
+  const hasNavigationContent = navigationContent !== null;
+  const [lastHasNavigationContent, setLastHasNavigationContent] = useState(false);
+  if (hasNavigationContent !== lastHasNavigationContent) {
+    setLastHasNavigationContent(hasNavigationContent);
+    setNavigationOpen(hasNavigationContent && !!window.matchMedia?.(DESKTOP_QUERY).matches);
   }
   return (
     <>
@@ -116,20 +118,33 @@ function Shell() {
           event.preventDefault();
           navigate("/");
         } }}
-        utilities={STATIC_DATA ? [] : [{ type: "button", text: "Sign out", onClick: signOut }]}
+        utilities={[
+          ...siteLinks.map(({ text, href, iconName }) => ({
+            type: "button" as const,
+            text,
+            href,
+            iconName,
+            onClick: (event: CustomEvent) => {
+              event.preventDefault();
+              navigate(href);
+            },
+          })),
+          ...(STATIC_DATA ? [] : [{ type: "button" as const, text: "Sign out", onClick: signOut }]),
+        ]}
       />
       <AppLayout
-        navigationHide={STATIC_DATA}
+        navigationHide={navigationContent === null}
         navigation={
-          <SideNavigation
-            activeHref={window.location.pathname}
-            items={navItems}
-            onFollow={(event) => {
-              event.preventDefault();
-              navigate(event.detail.href);
-            }}
-          />
+          navigationContent ? (
+            <Box padding={{ horizontal: "l", vertical: "m" }}>
+              <SpaceBetween size="s">
+                <Box variant="h2">{navigationContent.header}</Box>
+                {navigationContent.body}
+              </SpaceBetween>
+            </Box>
+          ) : undefined
         }
+        navigationWidth={300}
         navigationOpen={navigationOpen}
         onNavigationChange={({ detail }) => setNavigationOpen(detail.open)}
         toolsHide

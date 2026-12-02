@@ -4,6 +4,7 @@ import Badge from "@cloudscape-design/components/badge";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
 import Container from "@cloudscape-design/components/container";
+import ExpandableSection from "@cloudscape-design/components/expandable-section";
 import ContentLayout from "@cloudscape-design/components/content-layout";
 import Grid from "@cloudscape-design/components/grid";
 import Header from "@cloudscape-design/components/header";
@@ -30,9 +31,10 @@ import ScoreStatisticsPanel, {
   type NotableEvent,
 } from "../components/scoreStatisticsPanel";
 import { FrameTabs } from "../components/replayParts";
-import type { TurnTabId } from "../components/replayFrameHelpers";
+import { detailPositions, stepDetail, type TurnTabId } from "../components/replayFrameHelpers";
 import { usePhaseMap } from "../components/usePhaseMap";
 import TurnNavigator from "../components/turnNavigator";
+import { useTurnKeyboardShortcuts } from "../components/turnNavigatorHelpers";
 import GameConfigModal from "../components/gameConfigModal";
 import { PowerModelProvider } from "../components/powerBadge";
 import {
@@ -59,12 +61,16 @@ function PowerBadgeModel({
   modelCatalog,
   providers,
   onActiveTabChange,
+  selectedTab,
+  onSelectedTabChange,
 }: {
   frames: Frame[];
   powerModels: Record<string, ModelRef>;
   modelCatalog: ModelCatalogEntry[];
   providers?: ProviderStatus[];
   onActiveTabChange?: (tab: TurnTabId | null) => void;
+  selectedTab?: TurnTabId | null;
+  onSelectedTabChange?: (tab: TurnTabId) => void;
 }) {
   const resolve = (power: string) => {
     const model = powerModels[power];
@@ -72,7 +78,12 @@ function PowerBadgeModel({
   };
   return (
     <PowerModelProvider resolve={resolve}>
-      <FrameTabs frames={frames} onActiveTabChange={onActiveTabChange} />
+      <FrameTabs
+        frames={frames}
+        onActiveTabChange={onActiveTabChange}
+        selectedTab={selectedTab}
+        onSelectedTabChange={onSelectedTabChange}
+      />
     </PowerModelProvider>
   );
 }
@@ -494,7 +505,7 @@ function LiveView({
         )}
       </Container>
 
-      <Grid gridDefinition={[{ colspan: 4 }, { colspan: 8 }]}>
+      <Grid gridDefinition={[{ colspan: { default: 12, xl: 4 } }, { colspan: { default: 12, xl: 8 } }]}>
         <Container header={<Header variant="h3">Current board</Header>}>
           {phaseMap.board ? (
             <ReplayMap
@@ -653,6 +664,10 @@ function CompletedGameGrid({
   // so it persists across turn changes and we only update the content here — never the open state.
   const { setPanel } = useSplitPanel();
 
+  // The viewer's tab choice lives here so the navigator's tab buttons can drive it across phases.
+  const [selectedTab, setSelectedTab] = useState<TurnTabId | null>(null);
+  const [mapOpen, setMapOpen] = useState(true);
+
   // The Orders and Adjudication detail tabs draw their orders as arrows on the map.
   const phaseMap = usePhaseMap(selectedTurn?.board, selectedFrames, selectedTurn?.phase ?? null);
 
@@ -697,29 +712,69 @@ function CompletedGameGrid({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedTurn, notableEvents, frames, powers, powerModels, modelCatalog, providers]);
 
-  return (
-    <Grid gridDefinition={[{ colspan: 2 }, { colspan: 5 }, { colspan: 5 }]}>
-      <Container header={<Header variant="h2">Turns</Header>} fitHeight={true}>
-        {turns.length === 0 ? (
-          <Box textAlign="center">No frames yet.</Box>
-        ) : (
-          <TurnNavigator
-            turns={turns}
-            selectedPhase={effectivePhase}
-            onSelectPhase={onSelectPhase}
-            loading={loading}
-          />
-        )}
-      </Container>
+  // The turn list lives in the app's left navigation, so the page itself only holds map and details.
+  const { setNavigationContent } = useSplitPanel();
+  const positions = useMemo(() => detailPositions(frames), [frames]);
+  const stepTo = (direction: -1 | 1) => {
+    const target = stepDetail(
+      positions,
+      { phase: selectedTurn?.phase ?? null, tab: phaseMap.activeDetailTab },
+      direction,
+    );
+    if (!target) return null;
+    return () => {
+      onSelectPhase(target.phase);
+      setSelectedTab(target.tab);
+    };
+  };
+  const detailStep = { previous: stepTo(-1), next: stepTo(1) };
+  useTurnKeyboardShortcuts(turns, effectivePhase, onSelectPhase, detailStep);
+  useEffect(() => {
+    setNavigationContent(
+      turns.length === 0
+        ? null
+        : {
+            header: "Turns",
+            body: (
+              <TurnNavigator
+                turns={turns}
+                selectedPhase={effectivePhase}
+                onSelectPhase={onSelectPhase}
+                loading={loading}
+                detailStep={detailStep}
+              />
+            ),
+          },
+    );
+    return () => {
+      setNavigationContent(null);
+    };
+    // detailStep is rebuilt every render from the values below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [turns, effectivePhase, onSelectPhase, loading, setNavigationContent, positions, selectedTurn, phaseMap.activeDetailTab]);
 
-      <Container header={<Header variant="h2">Map</Header>} fitHeight={true}>
+  return (
+    // A collapsed map gives the details the full width.
+    <Grid
+      gridDefinition={
+        mapOpen
+          ? [{ colspan: { default: 12, xl: 5 } }, { colspan: { default: 12, xl: 7 } }]
+          : [{ colspan: 12 }, { colspan: 12 }]
+      }
+    >
+      <ExpandableSection
+        variant="container"
+        headerText="Map"
+        expanded={mapOpen}
+        onChange={({ detail }) => setMapOpen(detail.expanded)}
+      >
         <ReplayMap
           board={phaseMap.board}
           orders={phaseMap.orders}
           dislodged={phaseMap.dislodged}
           adjustments={phaseMap.adjustments}
         />
-      </Container>
+      </ExpandableSection>
 
       <Container header={<Header variant="h2">Details</Header>} fitHeight={true}>
         {/* Cap the height and scroll the content inside the box so the page
@@ -728,7 +783,15 @@ function CompletedGameGrid({
         {selectedFrames.length === 0 ? (
           <Box>Select a turn to see its frames.</Box>
         ) : (
-          <PowerBadgeModel frames={selectedFrames} powerModels={powerModels} modelCatalog={modelCatalog} providers={providers} onActiveTabChange={phaseMap.setActiveDetailTab} />
+          <PowerBadgeModel
+            frames={selectedFrames}
+            powerModels={powerModels}
+            modelCatalog={modelCatalog}
+            providers={providers}
+            onActiveTabChange={phaseMap.setActiveDetailTab}
+            selectedTab={selectedTab}
+            onSelectedTabChange={setSelectedTab}
+          />
         )}
         </div>
       </Container>

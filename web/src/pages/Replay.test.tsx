@@ -1,5 +1,6 @@
 import { isValidElement, useEffect, type ComponentProps } from "react";
 import { act, cleanup, render } from "@testing-library/react";
+import createWrapper from "@cloudscape-design/components/test-utils/dom";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -217,6 +218,12 @@ describe("Replay page", () => {
     return null;
   }
 
+  // Shell renders the turn list published by the page into the left navigation.
+  function NavigationProbe() {
+    const { navigationContent } = useSplitPanel();
+    return <nav>{navigationContent?.header}{navigationContent?.body}</nav>;
+  }
+
   beforeEach(() => {
     vi.stubGlobal("matchMedia", vi.fn().mockImplementation(() => ({
       matches: false,
@@ -251,6 +258,7 @@ describe("Replay page", () => {
               <Route path="/games/:gameId" element={<Replay />} />
             </Routes>
             <PanelProbe />
+            <NavigationProbe />
           </SplitPanelProvider>
         </MemoryRouter>,
       ),
@@ -303,6 +311,69 @@ describe("Replay page", () => {
       expect(scoreProps().selectedPhase).toBe(SPRING);
       // Statistics are bounded to the selected turn, not the whole game.
       expect(scoreProps().cumulativeFrames).toEqual([FRAMES[0]]);
+    });
+
+    it("steps through detail tabs across phases", async () => {
+      vi.mocked(getFrames).mockResolvedValue({
+        frames: [
+          seq(1, SPRING, "NARRATION", { overview: "Spring briefing" }),
+          seq(2, SPRING, "BOARD_STATE", board(SPRING)),
+          seq(3, FALL, "NARRATION", { overview: "Fall briefing" }),
+          seq(4, FALL, "BOARD_STATE", board(FALL)),
+        ],
+      });
+      await renderPage();
+      expect(heading()).toContain(FALL);
+      expect(button("Next tab")!.hasAttribute("disabled")).toBe(true);
+
+      await user.click(button("Previous tab")!);
+      expect(heading()).toContain(SPRING);
+      expect(button("Previous tab")!.hasAttribute("disabled")).toBe(true);
+
+      await user.click(button("Next tab")!);
+      expect(heading()).toContain(FALL);
+    });
+
+    it("steps with the arrow keys, except while a control owns them", async () => {
+      vi.mocked(getFrames).mockResolvedValue({
+        frames: [
+          seq(1, SPRING, "NARRATION", { overview: "Spring briefing" }),
+          seq(2, SPRING, "BOARD_STATE", board(SPRING)),
+          seq(3, FALL, "NARRATION", { overview: "Fall briefing" }),
+          seq(4, FALL, "BOARD_STATE", board(FALL)),
+        ],
+      });
+      await renderPage();
+      expect(heading()).toContain(FALL);
+
+      await user.keyboard("{ArrowUp}");
+      expect(heading()).toContain(SPRING);
+      await user.keyboard("{ArrowDown}");
+      expect(heading()).toContain(FALL);
+      await user.keyboard("{ArrowLeft}");
+      expect(heading()).toContain(SPRING);
+      await user.keyboard("{ArrowRight}");
+      expect(heading()).toContain(FALL);
+
+      const input = document.createElement("input");
+      document.body.appendChild(input);
+      input.focus();
+      await user.keyboard("{ArrowUp}");
+      input.remove();
+      expect(heading()).toContain(FALL);
+    });
+
+    it("lets the viewer collapse and reopen the map", async () => {
+      await renderPage();
+      const section = createWrapper(container).findExpandableSection()!;
+      expect(section.getElement().textContent).toContain("Map");
+      expect(section.findExpandedContent()).not.toBeNull();
+
+      await user.click(section.findHeader().getElement());
+      expect(section.findExpandedContent()).toBeNull();
+
+      await user.click(section.findHeader().getElement());
+      expect(section.findExpandedContent()).not.toBeNull();
     });
 
     it("does not poll and offers no abort for a finished game", async () => {
@@ -383,7 +454,7 @@ describe("Replay page", () => {
     it("switches to the finished-game view and stops polling when the game completes", async () => {
       await renderPage();
       expect(button("Abort game")).toBeDefined();
-      expect(container.textContent).not.toContain("Turns");
+      expect(container.querySelector("nav")?.textContent).not.toContain("Turns");
 
       const last = seq(2, FALL, "BOARD_STATE", board(FALL));
       vi.mocked(getFrames).mockResolvedValue({ frames: [last] });
@@ -391,7 +462,7 @@ describe("Replay page", () => {
       await advance(4000);
 
       expect(heading()).toContain("COMPLETED");
-      expect(container.textContent).toContain("Turns");
+      expect(container.querySelector("nav")?.textContent).toContain("Turns");
       expect(button("Abort game")).toBeUndefined();
       expect(mapText()).toBe(FALL);
 

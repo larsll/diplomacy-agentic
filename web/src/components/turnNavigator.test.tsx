@@ -43,6 +43,18 @@ describe("TurnNavigator", () => {
     expect(screen.getByRole("img", { name: "2 degraded" })).toBeInTheDocument();
   });
 
+  it("shows elimination and game end as short badges with accessible names", () => {
+    render(
+      <TurnNavigator
+        turns={[turn("1901-SPRING-MOVEMENT", { eliminated: true, gameEnd: true })]}
+        selectedPhase="1901-SPRING-MOVEMENT"
+        onSelectPhase={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("img", { name: "Elimination" })).toHaveTextContent("X");
+    expect(screen.getByRole("img", { name: "Game end" })).toHaveTextContent("E");
+  });
+
   it("selects a turn and steps with the previous/next buttons", async () => {
     const user = userEvent.setup();
     const onSelectPhase = vi.fn();
@@ -54,6 +66,27 @@ describe("TurnNavigator", () => {
     expect(onSelectPhase).toHaveBeenLastCalledWith("1901-WINTER-ADJUSTMENT");
     await user.click(screen.getByRole("button", { name: "Next turn" }));
     expect(onSelectPhase).toHaveBeenLastCalledWith("1902-FALL-RETREAT");
+  });
+
+  it("offers tab stepping only when asked, and disables a direction with nowhere to go", async () => {
+    const user = userEvent.setup();
+    const next = vi.fn();
+    const { rerender } = render(
+      <TurnNavigator turns={TURNS} selectedPhase="1901-SPRING-MOVEMENT" onSelectPhase={vi.fn()} />,
+    );
+    expect(screen.queryByRole("button", { name: "Next tab" })).not.toBeInTheDocument();
+
+    rerender(
+      <TurnNavigator
+        turns={TURNS}
+        selectedPhase="1901-SPRING-MOVEMENT"
+        onSelectPhase={vi.fn()}
+        detailStep={{ previous: null, next }}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Previous tab" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Next tab" }));
+    expect(next).toHaveBeenCalledTimes(1);
   });
 
   it("shows the degraded summary beside a collapsed year and can expand and collapse all years", async () => {
