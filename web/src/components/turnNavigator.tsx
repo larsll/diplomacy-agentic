@@ -13,7 +13,10 @@ import {
 } from "./turnNavigatorHelpers";
 
 const LIST_STYLE = { listStyle: "none", margin: 0, padding: 0 } as const;
-const ROW_STYLE = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 8px" } as const;
+const ROW_STYLE = { display: "flex", alignItems: "flex-start", gap: "8px", padding: "3px 0" } as const;
+// Label and markers share one wrapping block, so a badge that doesn't fit wraps under the label
+// text instead of under the row's icon.
+const ROW_TEXT_STYLE = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "2px 8px" } as const;
 
 function Markers({ degraded, eliminated, gameEnd }: Omit<NavigatorTurn, "phase" | "failed">) {
   if (degraded === 0 && !eliminated && !gameEnd) return null;
@@ -125,7 +128,7 @@ export default function TurnNavigator({
             const open = expanded.has(group.id);
             return (
               <li key={group.id}>
-                <div style={ROW_STYLE}>
+                <div style={{ ...ROW_STYLE, alignItems: "center" }}>
                   <Button
                     variant="icon"
                     iconName={open ? "caret-down-filled" : "caret-right-filled"}
@@ -133,18 +136,20 @@ export default function TurnNavigator({
                     ariaExpanded={open}
                     onClick={() => toggleYear(group.id)}
                   />
-                  <Button
-                    variant="inline-link"
-                    onClick={() => {
-                      setExpanded(new Set([...expanded, group.id]));
-                      onSelectPhase(group.turns[0].phase);
-                    }}
-                  >
-                    <Box fontWeight="bold" color="inherit">
-                      {group.label}
-                    </Box>
-                  </Button>
-                  {open ? null : <Markers {...summarizeYear(group.turns)} />}
+                  <span style={ROW_TEXT_STYLE}>
+                    <Button
+                      variant="inline-link"
+                      onClick={() => {
+                        setExpanded(new Set([...expanded, group.id]));
+                        onSelectPhase(group.turns[0].phase);
+                      }}
+                    >
+                      <Box fontWeight="bold" color="inherit">
+                        {group.label}
+                      </Box>
+                    </Button>
+                    {open ? null : <Markers {...summarizeYear(group.turns)} />}
+                  </span>
                 </div>
                 {open ? (
                   <ul style={{ ...LIST_STYLE, paddingLeft: "28px" }}>
@@ -153,7 +158,11 @@ export default function TurnNavigator({
                       return (
                         <li key={turn.phase} style={ROW_STYLE}>
                           <TurnStatusIcon turn={turn} inProgress={loading && turn === lastTurn} />
-                          <span data-selected={selected} aria-current={selected ? "true" : undefined}>
+                          <span
+                            style={ROW_TEXT_STYLE}
+                            data-selected={selected}
+                            aria-current={selected ? "true" : undefined}
+                          >
                             <Button variant="inline-link" onClick={() => onSelectPhase(turn.phase)}>
                               <Box
                                 fontWeight={selected ? "bold" : "normal"}
@@ -162,8 +171,8 @@ export default function TurnNavigator({
                                 {turnLabel(turn.phase)}
                               </Box>
                             </Button>
+                            <Markers {...turn} />
                           </span>
-                          <Markers {...turn} />
                         </li>
                       );
                     })}

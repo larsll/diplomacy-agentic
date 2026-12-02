@@ -98,7 +98,7 @@ function Shell() {
     ? []
     : [
         ...(isCreator ? [{ text: "New game", href: "/", iconName: "add-plus" as const }] : []),
-        { text: "Games", href: "/games", iconName: "view-vertical" as const },
+        { text: "Games", href: "/games", iconName: "folder" as const },
       ];
   const routeKey = `${location.pathname}${location.search}${location.hash}`;
   // The left navigation only exists while a page publishes content for it (the Replay turn list).
