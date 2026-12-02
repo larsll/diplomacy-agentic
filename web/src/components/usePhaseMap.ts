@@ -49,5 +49,5 @@ export function usePhaseMap(
     [activeDetailTab, phaseFrames, mapBoard],
   );
 
-  return { setActiveDetailTab, board: mapBoard?.board, orders, dislodged, adjustments };
+  return { activeDetailTab, setActiveDetailTab, board: mapBoard?.board, orders, dislodged, adjustments };
 }

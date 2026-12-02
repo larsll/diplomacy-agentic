@@ -61,12 +61,15 @@ export default function TurnNavigator({
   selectedPhase,
   onSelectPhase,
   loading = false,
+  detailStep,
 }: {
   turns: NavigatorTurn[];
   selectedPhase: string | null;
   onSelectPhase: (phase: string) => void;
   /** More frames are still arriving, so the last turn may not be complete yet. */
   loading?: boolean;
+  /** Steps through the detail tabs, running into the next phase's tabs; null = nothing that way. */
+  detailStep?: { previous: (() => void) | null; next: (() => void) | null };
 }) {
   const groups = useMemo(() => groupTurnsByYear(turns), [turns]);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -89,7 +92,6 @@ export default function TurnNavigator({
 
   const lastTurn = turns[turns.length - 1];
   const index = turns.findIndex((turn) => turn.phase === selectedPhase);
-  const yearIndex = groups.findIndex((group) => group.id === `year:${selectedYear}`);
 
   return (
     <SpaceBetween size="xs">
@@ -105,29 +107,33 @@ export default function TurnNavigator({
           onClick={() => setExpanded(new Set())}
         />
         <Button
-          iconName="arrow-up"
-          ariaLabel="Previous year"
-          disabled={yearIndex <= 0}
-          onClick={() => onSelectPhase(groups[yearIndex - 1].turns[0].phase)}
-        />
-        <Button
           iconName="angle-up"
-          ariaLabel="Previous phase"
+          ariaLabel="Previous turn"
           disabled={index <= 0}
           onClick={() => onSelectPhase(turns[index - 1].phase)}
         />
         <Button
           iconName="angle-down"
-          ariaLabel="Next phase"
+          ariaLabel="Next turn"
           disabled={index < 0 || index >= turns.length - 1}
           onClick={() => onSelectPhase(turns[index + 1].phase)}
         />
-        <Button
-          iconName="arrow-down"
-          ariaLabel="Next year"
-          disabled={yearIndex < 0 || yearIndex >= groups.length - 1}
-          onClick={() => onSelectPhase(groups[yearIndex + 1].turns[0].phase)}
-        />
+        {detailStep ? (
+          <>
+            <Button
+              iconName="angle-left"
+              ariaLabel="Previous tab"
+              disabled={!detailStep.previous}
+              onClick={() => detailStep.previous?.()}
+            />
+            <Button
+              iconName="angle-right"
+              ariaLabel="Next tab"
+              disabled={!detailStep.next}
+              onClick={() => detailStep.next?.()}
+            />
+          </>
+        ) : null}
       </SpaceBetween>
       <div ref={scrollRef} style={{ maxHeight: "70vh", overflowY: "auto" }}>
         <TreeView<TreeNode>

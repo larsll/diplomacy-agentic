@@ -8,7 +8,7 @@ import Divider from "@cloudscape-design/components/divider";
 import type { Frame } from "../api";
 import { PowerBadge } from "./powerBadge";
 import { degradeReasonLabel } from "../degradeReasons";
-import { formatOrder, str, strArray, tabForFrame, type TurnTabId } from "./replayFrameHelpers";
+import { formatOrder, groupFramesByTab, str, strArray, type TurnTabId } from "./replayFrameHelpers";
 
 export function NarrationCard({
   payload,
@@ -355,22 +355,19 @@ function NegotiationRounds({ frames }: { frames: Frame[] }) {
 export function FrameTabs({
   frames,
   onActiveTabChange,
+  selectedTab: controlledTab,
+  onSelectedTabChange,
 }: {
   frames: Frame[];
   onActiveTabChange?: (tab: TurnTabId | null) => void;
+  /** Lets the parent own the tab choice (e.g. to step through tabs from outside). */
+  selectedTab?: TurnTabId | null;
+  onSelectedTabChange?: (tab: TurnTabId) => void;
 }) {
-  const [selectedTab, setSelectedTab] = useState<TurnTabId | null>(null);
-  const byTab: Record<TurnTabId, Frame[]> = {
-    diaries: [],
-    narrator: [],
-    negotiations: [],
-    orders: [],
-    cleanup: [],
-  };
-  frames.forEach((frame) => {
-    const tab = tabForFrame(frame);
-    if (tab) byTab[tab].push(frame);
-  });
+  const [ownTab, setOwnTab] = useState<TurnTabId | null>(null);
+  const selectedTab = onSelectedTabChange ? (controlledTab ?? null) : ownTab;
+  const setSelectedTab = onSelectedTabChange ?? setOwnTab;
+  const byTab = groupFramesByTab(frames);
 
   const tabs = [
     {

@@ -303,13 +303,34 @@ describe("Replay page", () => {
       expect(scoreProps().selectedPhase).toBe(FALL);
       expect(scoreProps().cumulativeFrames).toEqual(FRAMES);
 
-      await user.click(button("Previous phase")!);
+      await user.click(button("Previous turn")!);
 
       expect(heading()).toContain(`Game game-1 — ${SPRING}`);
       expect(mapText()).toBe(SPRING);
       expect(scoreProps().selectedPhase).toBe(SPRING);
       // Statistics are bounded to the selected turn, not the whole game.
       expect(scoreProps().cumulativeFrames).toEqual([FRAMES[0]]);
+    });
+
+    it("steps through detail tabs across phases", async () => {
+      vi.mocked(getFrames).mockResolvedValue({
+        frames: [
+          seq(1, SPRING, "NARRATION", { overview: "Spring briefing" }),
+          seq(2, SPRING, "BOARD_STATE", board(SPRING)),
+          seq(3, FALL, "NARRATION", { overview: "Fall briefing" }),
+          seq(4, FALL, "BOARD_STATE", board(FALL)),
+        ],
+      });
+      await renderPage();
+      expect(heading()).toContain(FALL);
+      expect(button("Next tab")!.hasAttribute("disabled")).toBe(true);
+
+      await user.click(button("Previous tab")!);
+      expect(heading()).toContain(SPRING);
+      expect(button("Previous tab")!.hasAttribute("disabled")).toBe(true);
+
+      await user.click(button("Next tab")!);
+      expect(heading()).toContain(FALL);
     });
 
     it("does not poll and offers no abort for a finished game", async () => {

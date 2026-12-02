@@ -62,20 +62,31 @@ describe("TurnNavigator", () => {
 
     await user.click(screen.getByText("Fall — Retreat"));
     expect(onSelectPhase).toHaveBeenLastCalledWith("1902-FALL-RETREAT");
-    await user.click(screen.getByRole("button", { name: "Previous phase" }));
+    await user.click(screen.getByRole("button", { name: "Previous turn" }));
     expect(onSelectPhase).toHaveBeenLastCalledWith("1901-WINTER-ADJUSTMENT");
-    await user.click(screen.getByRole("button", { name: "Next phase" }));
+    await user.click(screen.getByRole("button", { name: "Next turn" }));
     expect(onSelectPhase).toHaveBeenLastCalledWith("1902-FALL-RETREAT");
   });
 
-  it("jumps to the first phase of the previous and next year", async () => {
+  it("offers tab stepping only when asked, and disables a direction with nowhere to go", async () => {
     const user = userEvent.setup();
-    const onSelectPhase = vi.fn();
-    render(<TurnNavigator turns={TURNS} selectedPhase="1901-FALL-MOVEMENT" onSelectPhase={onSelectPhase} />);
+    const next = vi.fn();
+    const { rerender } = render(
+      <TurnNavigator turns={TURNS} selectedPhase="1901-SPRING-MOVEMENT" onSelectPhase={vi.fn()} />,
+    );
+    expect(screen.queryByRole("button", { name: "Next tab" })).not.toBeInTheDocument();
 
-    expect(screen.getByRole("button", { name: "Previous year" })).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "Next year" }));
-    expect(onSelectPhase).toHaveBeenLastCalledWith("1902-SPRING-MOVEMENT");
+    rerender(
+      <TurnNavigator
+        turns={TURNS}
+        selectedPhase="1901-SPRING-MOVEMENT"
+        onSelectPhase={vi.fn()}
+        detailStep={{ previous: null, next }}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Previous tab" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Next tab" }));
+    expect(next).toHaveBeenCalledTimes(1);
   });
 
   it("shows the degraded summary beside a collapsed year and can expand and collapse all years", async () => {
@@ -109,10 +120,9 @@ describe("TurnNavigator", () => {
     const { rerender } = render(
       <TurnNavigator turns={TURNS} selectedPhase="1901-SPRING-MOVEMENT" onSelectPhase={vi.fn()} />,
     );
-    expect(screen.getByRole("button", { name: "Previous phase" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Previous turn" })).toBeDisabled();
     rerender(<TurnNavigator turns={TURNS} selectedPhase="1902-FALL-RETREAT" onSelectPhase={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "Next phase" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Next year" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Next turn" })).toBeDisabled();
   });
 
   it("marks turns as succeeded, warned when degraded, failed when aborted, and in progress while frames still load", () => {

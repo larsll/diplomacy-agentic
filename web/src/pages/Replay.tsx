@@ -30,7 +30,7 @@ import ScoreStatisticsPanel, {
   type NotableEvent,
 } from "../components/scoreStatisticsPanel";
 import { FrameTabs } from "../components/replayParts";
-import type { TurnTabId } from "../components/replayFrameHelpers";
+import { detailPositions, stepDetail, type TurnTabId } from "../components/replayFrameHelpers";
 import { usePhaseMap } from "../components/usePhaseMap";
 import TurnNavigator from "../components/turnNavigator";
 import GameConfigModal from "../components/gameConfigModal";
@@ -59,12 +59,16 @@ function PowerBadgeModel({
   modelCatalog,
   providers,
   onActiveTabChange,
+  selectedTab,
+  onSelectedTabChange,
 }: {
   frames: Frame[];
   powerModels: Record<string, ModelRef>;
   modelCatalog: ModelCatalogEntry[];
   providers?: ProviderStatus[];
   onActiveTabChange?: (tab: TurnTabId | null) => void;
+  selectedTab?: TurnTabId | null;
+  onSelectedTabChange?: (tab: TurnTabId) => void;
 }) {
   const resolve = (power: string) => {
     const model = powerModels[power];
@@ -72,7 +76,12 @@ function PowerBadgeModel({
   };
   return (
     <PowerModelProvider resolve={resolve}>
-      <FrameTabs frames={frames} onActiveTabChange={onActiveTabChange} />
+      <FrameTabs
+        frames={frames}
+        onActiveTabChange={onActiveTabChange}
+        selectedTab={selectedTab}
+        onSelectedTabChange={onSelectedTabChange}
+      />
     </PowerModelProvider>
   );
 }
@@ -653,6 +662,9 @@ function CompletedGameGrid({
   // so it persists across turn changes and we only update the content here — never the open state.
   const { setPanel } = useSplitPanel();
 
+  // The viewer's tab choice lives here so the navigator's tab buttons can drive it across phases.
+  const [selectedTab, setSelectedTab] = useState<TurnTabId | null>(null);
+
   // The Orders and Adjudication detail tabs draw their orders as arrows on the map.
   const phaseMap = usePhaseMap(selectedTurn?.board, selectedFrames, selectedTurn?.phase ?? null);
 
@@ -699,6 +711,20 @@ function CompletedGameGrid({
 
   // The turn list lives in the app's left navigation, so the page itself only holds map and details.
   const { setNavigationContent } = useSplitPanel();
+  const positions = useMemo(() => detailPositions(frames), [frames]);
+  const stepTo = (direction: -1 | 1) => {
+    const target = stepDetail(
+      positions,
+      { phase: selectedTurn?.phase ?? null, tab: phaseMap.activeDetailTab },
+      direction,
+    );
+    if (!target) return null;
+    return () => {
+      onSelectPhase(target.phase);
+      setSelectedTab(target.tab);
+    };
+  };
+  const detailStep = { previous: stepTo(-1), next: stepTo(1) };
   useEffect(() => {
     setNavigationContent(
       turns.length === 0
@@ -711,6 +737,7 @@ function CompletedGameGrid({
                 selectedPhase={effectivePhase}
                 onSelectPhase={onSelectPhase}
                 loading={loading}
+                detailStep={detailStep}
               />
             ),
           },
@@ -718,7 +745,9 @@ function CompletedGameGrid({
     return () => {
       setNavigationContent(null);
     };
-  }, [turns, effectivePhase, onSelectPhase, loading, setNavigationContent]);
+    // detailStep is rebuilt every render from the values below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [turns, effectivePhase, onSelectPhase, loading, setNavigationContent, positions, selectedTurn, phaseMap.activeDetailTab]);
 
   return (
     <Grid gridDefinition={[{ colspan: { default: 12, xl: 5 } }, { colspan: { default: 12, xl: 7 } }]}>
@@ -738,7 +767,15 @@ function CompletedGameGrid({
         {selectedFrames.length === 0 ? (
           <Box>Select a turn to see its frames.</Box>
         ) : (
-          <PowerBadgeModel frames={selectedFrames} powerModels={powerModels} modelCatalog={modelCatalog} providers={providers} onActiveTabChange={phaseMap.setActiveDetailTab} />
+          <PowerBadgeModel
+            frames={selectedFrames}
+            powerModels={powerModels}
+            modelCatalog={modelCatalog}
+            providers={providers}
+            onActiveTabChange={phaseMap.setActiveDetailTab}
+            selectedTab={selectedTab}
+            onSelectedTabChange={setSelectedTab}
+          />
         )}
         </div>
       </Container>

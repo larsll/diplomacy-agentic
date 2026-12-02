@@ -39,6 +39,62 @@ export function tabForFrame(frame: Frame): TurnTabId | null {
   }
 }
 
+/** Detail tabs in display order. */
+export const TAB_ORDER: readonly TurnTabId[] = ["diaries", "narrator", "negotiations", "orders", "cleanup"];
+
+export function groupFramesByTab(frames: Frame[]): Record<TurnTabId, Frame[]> {
+  const byTab: Record<TurnTabId, Frame[]> = {
+    diaries: [],
+    narrator: [],
+    negotiations: [],
+    orders: [],
+    cleanup: [],
+  };
+  frames.forEach((frame) => {
+    const tab = tabForFrame(frame);
+    if (tab) byTab[tab].push(frame);
+  });
+  return byTab;
+}
+
+export interface DetailPosition {
+  phase: string;
+  tab: TurnTabId;
+}
+
+/** Every (phase, tab) pair that has frames, in the order a viewer reads them. */
+export function detailPositions(frames: Frame[]): DetailPosition[] {
+  const phases: string[] = [];
+  const tabsByPhase = new Map<string, Set<TurnTabId>>();
+  for (const frame of frames) {
+    const tab = tabForFrame(frame);
+    if (!tab) continue;
+    let tabs = tabsByPhase.get(frame.phase);
+    if (!tabs) {
+      tabs = new Set();
+      tabsByPhase.set(frame.phase, tabs);
+      phases.push(frame.phase);
+    }
+    tabs.add(tab);
+  }
+  return phases.flatMap((phase) =>
+    TAB_ORDER.filter((tab) => tabsByPhase.get(phase)?.has(tab)).map((tab) => ({ phase, tab })),
+  );
+}
+
+/**
+ * The position `direction` steps away from `current`, running on into the neighbouring phase when
+ * the current one has no more tabs. Null at either end of the game or when `current` is unknown.
+ */
+export function stepDetail(
+  positions: DetailPosition[],
+  current: { phase: string | null; tab: TurnTabId | null },
+  direction: -1 | 1,
+): DetailPosition | null {
+  const index = positions.findIndex((p) => p.phase === current.phase && p.tab === current.tab);
+  return index < 0 ? null : (positions[index + direction] ?? null);
+}
+
 export function str(payload: Record<string, unknown>, key: string): string {
   return payload[key] == null ? "" : String(payload[key]);
 }
