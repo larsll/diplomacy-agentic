@@ -8,14 +8,17 @@ the pydip engine, IAM policies and the state machine definition) is what CDK syn
 from __future__ import annotations
 
 import json
+import uuid
 from collections import Counter
+from datetime import UTC, datetime
 from typing import Any
 
+import boto3
 import pytest
 
 from config.game_config import merge_game_config
 from engine.adjudicator import initialize_standard_game
-from tests.emulator.app import Deploy, GameRun, api_event
+from tests.emulator.app import Deploy, EmulatedApp, GameRun, api_event
 
 POWERS = {"AUSTRIA", "ENGLAND", "FRANCE", "GERMANY", "ITALY", "RUSSIA", "TURKEY"}
 # One game year (Spring, Fall, Winter) with a single negotiation round keeps each game short.
@@ -499,3 +502,158 @@ def test_the_last_power_with_supply_centers_wins_before_the_turn_limit(deploy: D
     assert "IncrementTurn" not in states
     assert run.frames[-1]["type"] == "GAME_END"
     assert run.frames[-1]["phase"] == "1902-SPRING-MOVEMENT"
+
+
+def _get_game(app: EmulatedApp, run: GameRun) -> dict[str, Any]:
+    response = app.call_api(
+        "api.get_game.lambda_handler",
+        api_event(groups="GameViewers", path_parameters={"gameId": run.game_id}),
+    )
+    assert response["statusCode"] == 200
+    game: dict[str, Any] = json.loads(response["body"])
+    return game
+
+
+def test_a_manual_abort_ends_the_transcript_and_sets_the_aborted_status(deploy: Deploy) -> None:
+    # The emulator hides an execution until it has finished, so a live one cannot be stopped:
+    # the game is seeded as RUNNING without an execution, as just after `create_game` writes it.
+    app = deploy()
+    game_id = str(uuid.uuid4())
+    boto3.resource("dynamodb").Table(app.tables["Games"]).put_item(
+        Item={
+            "PK": f"GAME#{game_id}",
+            "SK": "META",
+            "recordType": "GAME",
+            "resolvedConfig": {},
+            "status": "RUNNING",
+            "createdAt": datetime.now(UTC).isoformat(),
+            "createdBy": "emulator-test-user",
+            "totalSpendUsd": 0,
+        }
+    )
+    run = GameRun(game_id=game_id, create_response={})
+
+    def abort() -> dict[str, Any]:
+        return app.call_api(
+            "api.abort_game.lambda_handler",
+            api_event(groups="GameCreators", path_parameters={"gameId": game_id}),
+        )
+
+    response = abort()
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"]) == {"gameId": game_id, "status": "ABORTED"}
+
+    app.refresh(run)
+    (aborted,) = run.frames
+    assert aborted["type"] == "ABORTED"
+    assert aborted["payload"] == {"reason": "Manually aborted via API."}
+    assert run.meta["status"] == "ABORTED"
+    assert run.meta["stats"]["endReason"] == "ABORTED"
+    assert _get_game(app, run)["status"] == "ABORTED"
+    assert abort()["statusCode"] == 409
+
+
+def test_get_game_reconciles_an_execution_that_failed_to_the_failed_status(
+    deploy: Deploy,
+) -> None:
+    # A META item without a budget makes CheckSpend raise, and nothing catches that.
+    app = deploy({"corruptMeta": {"resolvedConfig": "corrupt"}})
+    run = app.play(SHORT_GAME)
+
+    assert run.status == "FAILED"
+    assert run.states_entered()[-1] == "CheckSpend"
+    assert not run.frames_of("GAME_END")
+    # The state machine never writes the status back; the stored one is stale until it is read.
+    assert run.meta["status"] == "RUNNING"
+    assert _get_game(app, run)["status"] == "FAILED"
+    app.refresh(run)
+    assert run.meta["status"] == "FAILED"
+
+
+def test_the_budget_stop_takes_precedence_over_a_solo_victory_at_year_end(
+    deploy: Deploy,
+) -> None:
+    board = _board(
+        {
+            "FRANCE": [
+                "Brest",
+                "Marseilles",
+                "Paris",
+                "London",
+                "Berlin",
+                "Rome",
+                *_NEUTRAL_CENTERS,
+            ],
+            "ENGLAND": ["Edinburgh", "Liverpool"],
+            "GERMANY": ["Kiel", "Munich"],
+            "ITALY": ["Naples", "Venice"],
+            "RUSSIA": ["Moscow", "Sevastopol", "St. Petersburg", "Warsaw"],
+            "AUSTRIA": ["Budapest", "Trieste", "Vienna"],
+            "TURKEY": ["Ankara", "Constantinople", "Smyrna"],
+        },
+        without_units=("London Coast", "Berlin", "Rome"),
+    )
+
+    # Orders turns cost nothing, so the Spring check passes; only the Winter builds turn (FRANCE
+    # owes builds with 18 centers) pushes the spend over the limit. Fall goes straight to the
+    # builds, so the next check is the year-end one.
+    run = deploy({"startingBoard": board, "spendUsdPerBuildsTurn": 6.0}).play(
+        {**SHORT_GAME, "budget": {"maxSpendUsd": 5.0}}
+    )
+
+    assert run.status == "SUCCEEDED", run.execution.get("cause")
+    states = run.states_entered()
+    assert states[-1] == "BudgetStopped"
+    assert states.count("CheckSpend") == 2
+    assert "CheckWinCondition" not in states
+    assert not run.frames_of("GAME_END")
+    (stopped,) = run.frames_of("BUDGET_STOPPED")
+    assert stopped["payload"]["totalSpendUsd"] > stopped["payload"]["maxSpendUsd"] == 5
+    assert run.meta["status"] == "BUDGET_STOPPED"
+
+
+def test_a_failing_immobility_check_fails_open_and_the_game_goes_on(deploy: Deploy) -> None:
+    every_stage = {stage: ["FRANCE"] for stage in ("NEGOTIATION", "ORDERS", "DIARY")}
+    # A malformed `immobility` item makes the check raise. FRANCE would otherwise be aborted.
+    run = deploy({"fail": every_stage, "corruptMeta": {"immobility": "corrupt"}}).play(
+        _config(maxImmobilizedSeasons=1)
+    )
+
+    _assert_ended_naturally(run)
+    assert "ContinueAfterImmobilizedCheckSeason" not in run.states_entered()
+    assert not run.frames_of("GAME_ABORTED")
+    assert any(
+        event["type"] == "LambdaFunctionFailed"
+        and "immobilized_check" in event["lambdaFunctionFailedEventDetails"]["cause"]
+        for event in run.history
+    )
+
+
+def test_immobility_check_is_disabled_by_a_limit_of_zero(deploy: Deploy) -> None:
+    every_stage = {stage: ["FRANCE"] for stage in ("NEGOTIATION", "ORDERS", "DIARY")}
+    run = deploy({"fail": every_stage}).play(_config(maxImmobilizedSeasons=0))
+
+    _assert_ended_naturally(run)
+    assert "ContinueAfterImmobilizedCheckSeason" in run.states_entered()
+    assert not run.frames_of("GAME_ABORTED")
+    assert "immobility" not in run.meta
+
+
+def test_a_higher_immobility_limit_aborts_after_that_many_consecutive_seasons(
+    deploy: Deploy,
+) -> None:
+    every_stage = {stage: ["FRANCE"] for stage in ("NEGOTIATION", "ORDERS", "DIARY")}
+    run = deploy({"fail": every_stage}).play(_config(maxGameTurns=2, maxImmobilizedSeasons=2))
+
+    assert run.status == "SUCCEEDED", run.execution.get("cause")
+    states = run.states_entered()
+    assert states[-1] == "GameAborted"
+    # Spring leaves FRANCE at one immobilized season (below the limit); Fall makes it two.
+    assert states.count("ContinueAfterImmobilizedCheckSeason") == 2
+    assert not run.frames_of("GAME_END")
+    (aborted,) = run.frames_of("GAME_ABORTED")
+    assert aborted["payload"]["reason"] == "IMMOBILIZED_POWER"
+    assert aborted["payload"]["power"] == "FRANCE"
+    assert aborted["payload"]["consecutiveSeasons"] == 2
+    assert aborted["payload"]["maxImmobilizedSeasons"] == 2
+    assert run.meta["status"] == "ABORTED"

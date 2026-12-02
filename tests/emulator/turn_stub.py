@@ -16,7 +16,11 @@ variable (JSON; every key is optional):
   is the power ``NARRATOR``.
 - ``orders``: ``{phase: {power: [order, ...]}}`` submitted by orders, retreats and builds turns;
   a power with no scripted orders submits none.
-- ``spendUsdPerOrdersTurn``: cost each orders turn adds to the game's ``totalSpendUsd``.
+- ``spendUsdPerOrdersTurn``, ``spendUsdPerBuildsTurn``: cost each orders (or builds) turn adds to
+  the game's ``totalSpendUsd``.
+- ``corruptMeta``: ``{attribute: value}`` set on the game's META item by every orders turn once
+  it succeeds. It makes the real Lambdas that read the attribute raise, to reach paths no turn
+  failure can (an uncaught error, a failing check).
 
 The scenario's ``startingBoard`` key is not read here: it is consumed by the Engine Lambda (see
 ``engine_seed.py``) and left out of this environment variable.
@@ -52,9 +56,9 @@ def negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, 
 
 def orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     result = _submit_orders("ORDERS", event)
-    spend = _scenario().get("spendUsdPerOrdersTurn")
-    if spend:
+    if spend := _scenario().get("spendUsdPerOrdersTurn"):
         _record_spend(event["gameId"], str(spend))
+    _corrupt_meta(event["gameId"])
     return result
 
 
@@ -63,7 +67,10 @@ def retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any
 
 
 def builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
-    return _submit_orders("BUILDS", event)
+    result = _submit_orders("BUILDS", event)
+    if spend := _scenario().get("spendUsdPerBuildsTurn"):
+        _record_spend(event["gameId"], str(spend))
+    return result
 
 
 def narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -109,6 +116,18 @@ def _write(event: dict[str, Any], frame_type: str, payload: dict[str, Any]) -> N
                 "payload": payload,
             }
         ],
+    )
+
+
+def _corrupt_meta(game_id: str) -> None:
+    changes: dict[str, Any] = _scenario().get("corruptMeta") or {}
+    if not changes:
+        return
+    boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"]).update_item(
+        Key={"PK": f"GAME#{game_id}", "SK": "META"},
+        UpdateExpression="SET " + ", ".join(f"#a{i} = :v{i}" for i in range(len(changes))),
+        ExpressionAttributeNames={f"#a{i}": name for i, name in enumerate(changes)},
+        ExpressionAttributeValues={f":v{i}": value for i, value in enumerate(changes.values())},
     )
 
 
