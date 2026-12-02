@@ -97,8 +97,8 @@ function Shell() {
   const siteLinks = STATIC_DATA
     ? []
     : [
-        ...(isCreator ? [{ text: "New game", href: "/" }] : []),
-        { text: "Games", href: "/games" },
+        ...(isCreator ? [{ text: "New game", href: "/", iconName: "add-plus" as const }] : []),
+        { text: "Games", href: "/games", iconName: "view-vertical" as const },
       ];
   const routeKey = `${location.pathname}${location.search}${location.hash}`;
   // The left navigation only exists while a page publishes content for it (the Replay turn list).
@@ -119,10 +119,11 @@ function Shell() {
           navigate("/");
         } }}
         utilities={[
-          ...siteLinks.map(({ text, href }) => ({
+          ...siteLinks.map(({ text, href, iconName }) => ({
             type: "button" as const,
             text,
             href,
+            iconName,
             onClick: (event: CustomEvent) => {
               event.preventDefault();
               navigate(href);
