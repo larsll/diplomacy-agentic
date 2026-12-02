@@ -8,9 +8,12 @@ the pydip engine, IAM policies and the state machine definition) is what CDK syn
 from __future__ import annotations
 
 import json
+import uuid
 from collections import Counter
+from datetime import UTC, datetime
 from typing import Any
 
+import boto3
 import pytest
 
 from config.game_config import merge_game_config
@@ -511,36 +514,50 @@ def _get_game(app: EmulatedApp, run: GameRun) -> dict[str, Any]:
     return game
 
 
-def test_a_manual_abort_stops_the_running_execution_and_ends_the_transcript(
-    deploy: Deploy,
-) -> None:
-    # Negotiation turns hold for 30 s, so the execution is still running when it is aborted.
-    app = deploy({"holdSeconds": 30})
-    run = app.start(_config())
-    app.wait_for_frame(run, "BOARD_STATE")
-
-    response = app.call_api(
-        "api.abort_game.lambda_handler",
-        api_event(groups="GameCreators", path_parameters={"gameId": run.game_id}),
+def test_a_manual_abort_ends_the_transcript_and_sets_the_aborted_status(deploy: Deploy) -> None:
+    # The emulator hides an execution until it has finished, so a live one cannot be stopped:
+    # the game is seeded as RUNNING without an execution, as just after `create_game` writes it.
+    app = deploy()
+    game_id = str(uuid.uuid4())
+    boto3.resource("dynamodb").Table(app.tables["Games"]).put_item(
+        Item={
+            "PK": f"GAME#{game_id}",
+            "SK": "META",
+            "recordType": "GAME",
+            "resolvedConfig": {},
+            "status": "RUNNING",
+            "createdAt": datetime.now(UTC).isoformat(),
+            "createdBy": "emulator-test-user",
+            "totalSpendUsd": 0,
+        }
     )
-    assert response["statusCode"] == 200
-    assert json.loads(response["body"]) == {"gameId": run.game_id, "status": "ABORTED"}
+    run = GameRun(game_id=game_id, create_response={})
 
-    app.finish(run)
-    assert run.status == "ABORTED"
-    assert run.frames[-1]["type"] == "ABORTED"
-    assert run.frames[-1]["payload"] == {"reason": "Manually aborted via API."}
-    assert len(run.frames_of("ABORTED")) == 1
-    assert not run.frames_of("GAME_END")
+    def abort() -> dict[str, Any]:
+        return app.call_api(
+            "api.abort_game.lambda_handler",
+            api_event(groups="GameCreators", path_parameters={"gameId": game_id}),
+        )
+
+    response = abort()
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"]) == {"gameId": game_id, "status": "ABORTED"}
+
+    app.refresh(run)
+    (aborted,) = run.frames
+    assert aborted["type"] == "ABORTED"
+    assert aborted["payload"] == {"reason": "Manually aborted via API."}
     assert run.meta["status"] == "ABORTED"
+    assert run.meta["stats"]["endReason"] == "ABORTED"
     assert _get_game(app, run)["status"] == "ABORTED"
+    assert abort()["statusCode"] == 409
 
 
 def test_get_game_reconciles_an_execution_that_failed_to_the_failed_status(
     deploy: Deploy,
 ) -> None:
-    # Without its total spend the META item makes CheckSpend raise, and nothing catches that.
-    app = deploy({"corruptMeta": {"totalSpendUsd": None}})
+    # A META item without a budget makes CheckSpend raise, and nothing catches that.
+    app = deploy({"corruptMeta": {"resolvedConfig": "corrupt"}})
     run = app.play(SHORT_GAME)
 
     assert run.status == "FAILED"
@@ -577,8 +594,9 @@ def test_the_budget_stop_takes_precedence_over_a_solo_victory_at_year_end(
         without_units=("London Coast", "Berlin", "Rome"),
     )
 
-    # Orders turns cost nothing, so Spring and Fall pass the gate; only the Winter builds turn
-    # (FRANCE owes builds with 18 centers) pushes the spend over the limit.
+    # Orders turns cost nothing, so the Spring check passes; only the Winter builds turn (FRANCE
+    # owes builds with 18 centers) pushes the spend over the limit. Fall goes straight to the
+    # builds, so the next check is the year-end one.
     run = deploy({"startingBoard": board, "spendUsdPerBuildsTurn": 6.0}).play(
         {**SHORT_GAME, "budget": {"maxSpendUsd": 5.0}}
     )
@@ -586,7 +604,7 @@ def test_the_budget_stop_takes_precedence_over_a_solo_victory_at_year_end(
     assert run.status == "SUCCEEDED", run.execution.get("cause")
     states = run.states_entered()
     assert states[-1] == "BudgetStopped"
-    assert states.count("CheckSpend") == 3
+    assert states.count("CheckSpend") == 2
     assert "CheckWinCondition" not in states
     assert not run.frames_of("GAME_END")
     (stopped,) = run.frames_of("BUDGET_STOPPED")
@@ -604,7 +622,11 @@ def test_a_failing_immobility_check_fails_open_and_the_game_goes_on(deploy: Depl
     _assert_ended_naturally(run)
     assert "ContinueAfterImmobilizedCheckSeason" not in run.states_entered()
     assert not run.frames_of("GAME_ABORTED")
-    assert any(event["type"] == "TaskFailed" for event in run.history)
+    assert any(
+        event["type"] == "LambdaFunctionFailed"
+        and "immobilized_check" in event["lambdaFunctionFailedEventDetails"]["cause"]
+        for event in run.history
+    )
 
 
 def test_immobility_check_is_disabled_by_a_limit_of_zero(deploy: Deploy) -> None:

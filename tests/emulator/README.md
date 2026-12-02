@@ -52,8 +52,8 @@ assert [f["payload"]["stage"] for f in run.frames_of("DEGRADED_EVENT")] == ["ORD
 ```
 
 Supported keys: `notReady`, `fail` (by DEGRADED_EVENT stage), `orders` (by phase and power),
-`spendUsdPerOrdersTurn`, `spendUsdPerBuildsTurn`, `holdSeconds` and `corruptMeta`; see the [turn_stub.py](turn_stub.py) docstring. Keep games short
-(`maxGameTurns: 1`): the emulator keeps all execution history in memory.
+`spendUsdPerOrdersTurn`, `spendUsdPerBuildsTurn` and `corruptMeta`; see the
+[turn_stub.py](turn_stub.py) docstring. Keep games short (`maxGameTurns: 1`): the emulator keeps all execution history in memory.
 
 One more key, `startingBoard`, is consumed by the Engine Lambda instead of the turn stub: its
 `initialize` action returns that board (`initialize_standard_game()` shape) instead of the 1901
@@ -62,6 +62,10 @@ opening, and every other action stays the real engine. Tests use it to reach gam
 
 ## Out of scope
 
+- **Stopping a live execution**: the emulator's `StartExecution` returns only once the execution
+  has finished, and the execution is not visible to `DescribeExecution` until then. A manual abort
+  therefore runs against a game seeded as `RUNNING` without an execution (the state just after
+  `create_game` writes it); that `StopExecution` ends a running execution is not asserted.
 - **Throttling retries and task timeouts**: the emulator cannot raise `BedrockThrottlingError`.
   The turn Lambdas retry throttling themselves, so the Retry/Timeout/Catch settings of every
   model-invoking Task are asserted in CDK jest (`cdk/test/application-stage.test.ts`).
