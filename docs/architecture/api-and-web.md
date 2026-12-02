@@ -145,7 +145,8 @@ Three pages:
      and the selected turn is scrolled into view; degraded, elimination and game-end markers show
      per turn and are summarized on collapsed years. The map and details (and the live view's board
      and activity) sit side by side on wide screens and stack full-width below Cloudscape's `xl`
-     breakpoint, i.e. on tablets.
+     breakpoint, i.e. on tablets. The map is capped to the viewport height (`100dvh` less page chrome)
+     and letterboxed rather than scrolled.
    - **Game configuration modal** (issue #119): a "Game configuration" button in the page header —
      available to both `GameCreators` and `GameViewers`, since it only reads the already-fetched
      `GET /games/{id}` detail (`resolvedConfig`) and never calls a creation endpoint — opens a

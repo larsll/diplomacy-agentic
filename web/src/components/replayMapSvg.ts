@@ -100,7 +100,8 @@ export function prepareReplayMapTemplate(svgTemplate: string): PreparedReplayMap
   const svg = document.documentElement;
   svg.setAttribute("viewBox", svg.getAttribute("viewBox") ?? MAP_VIEWBOX);
   svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
-  svg.setAttribute("style", "width: 100%; height: auto; display: block;");
+  // Capped to the viewport (less the page chrome); preserveAspectRatio letterboxes the board.
+  svg.setAttribute("style", "width: 100%; height: auto; max-height: calc(100dvh - 14rem); display: block;");
 
   return { svg: svg as unknown as SVGSVGElement, unitPositions, scFills };
 }
