@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Session-backed Strands Runtime for AI Diplomacy turns"
 requires-python = ">=3.12"
 dependencies = [
-    "aws-opentelemetry-distro~=0.18.0",
+    "aws-opentelemetry-distro~=0.23.0",
     "bedrock-agentcore>=1.9.1",
     "strands-agents[openai]>=1.15.0",
 ]
