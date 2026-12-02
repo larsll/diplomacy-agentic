@@ -21,9 +21,9 @@ Emulator flow tests benefits from a reproducible, sandboxed environment:
 restricting to what's actually needed — package registries (npm, PyPI), AWS endpoints, and
 Bedrock — rather than left wide open.
 
-**Git/GitHub identity does not survive container rebuilds.** `~/.gitconfig` and `gh`'s auth state
-live under `$HOME`, which isn't persistently mounted; a rebuild wipes `git config --global user.*`
-and `gh auth login` state. Known gap — re-run both after each rebuild.
+**Home directory persists across rebuilds.** `$HOME` is a named Docker volume
+(`ai-diplomacy-home`), so `~/.gitconfig`, `gh` auth state, `~/.aws` and shell history survive
+container rebuilds. Set them once per volume; they are lost only if the volume is deleted.
 
 ## Local vs. deploy
 
