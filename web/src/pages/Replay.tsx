@@ -702,9 +702,11 @@ function CompletedGameGrid({
   useEffect(() => {
     setNavigationContent(
       turns.length === 0 ? null : (
-        <Box padding={{ horizontal: "l", vertical: "s" }}>
+        // The horizontal padding lines the section up with the menu links above it.
+        <Box padding={{ horizontal: "xl", bottom: "s" }}>
           <SpaceBetween size="xs">
-            <Header variant="h3">Turns</Header>
+            <Divider />
+            <Box variant="h4">Turns</Box>
             <TurnNavigator
               turns={turns}
               selectedPhase={effectivePhase}
