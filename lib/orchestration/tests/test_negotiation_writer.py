@@ -1,170 +1,127 @@
 from typing import Any
 
-import boto3
 import pytest
-from moto import mock_aws
 
-from orchestration.negotiation_writer import (
-    build_pass_frame,
-    evaluate_negotiation_turn,
-    lambda_handler,
-)
+from orchestration.negotiation_writer import build_pass_frame, evaluate_negotiation_turn
+
+_PHASE = "1901-SPRING-NEGOTIATION-R1"
+_TS = "2026-08-27T00:00:00Z"
 
 
-def _create_table(dynamodb: Any, name: str) -> Any:
-    return dynamodb.create_table(
-        TableName=name,
-        KeySchema=[
-            {"AttributeName": "PK", "KeyType": "HASH"},
-            {"AttributeName": "SK", "KeyType": "RANGE"},
-        ],
-        AttributeDefinitions=[
-            {"AttributeName": "PK", "AttributeType": "S"},
-            {"AttributeName": "SK", "AttributeType": "S"},
-        ],
-        BillingMode="PAY_PER_REQUEST",
-    )
+def _evaluate(tool_calls: list[dict[str, Any]], max_messages: int = 8) -> Any:
+    return evaluate_negotiation_turn("FRANCE", _PHASE, 1, _TS, tool_calls, max_messages)
 
 
-@mock_aws
-def test_negotiation_writer_persists_ordered_message_frames(monkeypatch: Any) -> None:
-    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
-    frames_table = _create_table(dynamodb, "frames")
-    _create_table(dynamodb, "games")
-    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
-    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
-
-    result = lambda_handler(
-        {
-            "gameId": "game-123",
-            "power": "FRANCE",
-            "phase": "1901-SPRING-NEGOTIATION-R1",
-            "timestamp": "2026-08-27T00:00:00Z",
-            "maxMessages": 3,
-            "toolCalls": [
-                {
-                    "id": "tool-1",
-                    "name": "send_messages",
-                    "input": {
-                        "messages": [
-                            {"to": "ENGLAND", "body": "Let us cooperate."},
-                            {"to": "PUBLIC", "body": "France seeks peace."},
-                        ]
-                    },
+def test_a_turn_yields_ordered_message_frames_then_readiness() -> None:
+    result = _evaluate(
+        [
+            {
+                "id": "tool-1",
+                "name": "send_messages",
+                "input": {
+                    "messages": [
+                        {"to": "ENGLAND", "body": "Let us cooperate."},
+                        {"to": "PUBLIC", "body": "France seeks peace."},
+                    ]
                 },
-                {"id": "tool-2", "name": "submit_orders", "input": {"orders": ["A PAR - BUR"]}},
-            ],
-        },
-        None,
+            },
+            {"id": "tool-2", "name": "submit_orders", "input": {"orders": ["A PAR - BUR"]}},
+        ],
+        max_messages=3,
     )
 
-    items = frames_table.query(
-        KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("GAME#game-123")
-    )["Items"]
-    assert result == {"written": 2, "ready": True}
-    assert [item["SK"] for item in items] == ["FRAME#00001", "FRAME#00002", "FRAME#00003"]
-    assert items[0]["payload"] == {
+    assert result.all_valid and result.ready
+    assert [frame["type"] for frame in result.frames] == [
+        "MESSAGE",
+        "MESSAGE",
+        "NEGOTIATION_READY",
+    ]
+    assert result.frames[0]["payload"] == {
         "from": "FRANCE",
         "to": "ENGLAND",
         "body": "Let us cooperate.",
         "round": 1,
     }
-    assert items[2]["type"] == "NEGOTIATION_READY"
-    assert items[2]["payload"] == {"power": "FRANCE", "via": "submit_orders", "round": 1}
+    assert result.frames[2]["payload"] == {"power": "FRANCE", "via": "submit_orders", "round": 1}
 
 
-@mock_aws
-def test_negotiation_writer_normalizes_all_recipient_to_public(monkeypatch: Any) -> None:
-    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
-    frames_table = _create_table(dynamodb, "frames")
-    _create_table(dynamodb, "games")
-    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
-    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+def test_the_all_recipient_is_normalized_to_public() -> None:
+    result = _evaluate(
+        [
+            {
+                "id": "tool-1",
+                "name": "send_messages",
+                "input": {"messages": [{"to": "ALL", "body": "Peace for all."}]},
+            }
+        ],
+        max_messages=3,
+    )
 
-    result = lambda_handler(
-        {
-            "gameId": "game-123",
-            "power": "FRANCE",
-            "phase": "1901-SPRING-NEGOTIATION-R1",
-            "timestamp": "2026-08-27T00:00:00Z",
-            "maxMessages": 3,
-            "toolCalls": [
-                {
-                    "id": "tool-1",
-                    "name": "send_messages",
-                    "input": {"messages": [{"to": "ALL", "body": "Peace for all."}]},
+    assert not result.ready
+    assert [frame["payload"] for frame in result.frames] == [
+        {"from": "FRANCE", "to": "PUBLIC", "body": "Peace for all.", "round": 1}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("call", "via"),
+    [
+        (
+            {"id": "t", "name": "submit_orders", "input": {"orders": ["A PAR - BUR"]}},
+            "submit_orders",
+        ),
+        ({"id": "t", "name": "end_negotiation", "input": {}}, "end_negotiation"),
+    ],
+)
+def test_orders_or_end_negotiation_alone_signals_readiness(call: dict[str, Any], via: str) -> None:
+    result = _evaluate([call])
+
+    assert result.ready
+    [frame] = result.frames
+    assert frame["type"] == "NEGOTIATION_READY"
+    assert frame["payload"] == {"power": "FRANCE", "via": via, "round": 1}
+
+
+def test_diary_entry_calls_are_ignored() -> None:
+    result = _evaluate(
+        [
+            {"id": "tool-1", "name": "diary_entry", "input": {"summary": "s", "plan": "p"}},
+            {"id": "tool-2", "name": "submit_orders", "input": {"orders": []}},
+        ]
+    )
+
+    assert result.all_valid and result.ready
+    assert [frame["type"] for frame in result.frames] == ["NEGOTIATION_READY"]
+
+
+def test_an_invalid_recipient_blocks_the_whole_turn() -> None:
+    result = _evaluate(
+        [
+            {
+                "id": "tool-1",
+                "name": "send_messages",
+                "input": {
+                    "messages": [
+                        {"to": "ENGLAND", "body": "Let us cooperate."},
+                        {"to": "FRANCE", "body": "Hello"},
+                    ]
                 },
-            ],
-        },
-        None,
+            }
+        ],
+        max_messages=3,
     )
 
-    items = frames_table.query(
-        KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("GAME#game-123")
-    )["Items"]
-    assert result == {"written": 1, "ready": False}
-    assert items[0]["payload"] == {
-        "from": "FRANCE",
-        "to": "PUBLIC",
-        "body": "Peace for all.",
-        "round": 1,
-    }
+    assert not result.all_valid
+    [tool_result] = result.tool_results
+    assert tool_result.status == "error"
+    assert "invalid recipient" in tool_result.text
 
 
-@mock_aws
-def test_negotiation_writer_treats_orders_only_as_readiness(monkeypatch: Any) -> None:
-    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
-    frames_table = _create_table(dynamodb, "frames")
-    _create_table(dynamodb, "games")
-    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
-    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
+def test_an_unknown_tool_call_is_reported() -> None:
+    result = _evaluate([{"id": "tool-1", "name": "file_operations", "input": {}}], max_messages=3)
 
-    result = lambda_handler(
-        {
-            "gameId": "game-123",
-            "power": "FRANCE",
-            "phase": "1901-SPRING-NEGOTIATION-R1",
-            "timestamp": "2026-08-27T00:00:00Z",
-            "maxMessages": 8,
-            "toolCalls": [
-                {"id": "tool-1", "name": "submit_orders", "input": {"orders": ["A PAR - BUR"]}}
-            ],
-        },
-        None,
-    )
-
-    assert result == {"written": 0, "ready": True}
-    items = frames_table.scan()["Items"]
-    assert len(items) == 1
-    assert items[0]["type"] == "NEGOTIATION_READY"
-    assert items[0]["payload"] == {"power": "FRANCE", "via": "submit_orders", "round": 1}
-
-
-@mock_aws
-def test_negotiation_writer_treats_end_negotiation_as_readiness(monkeypatch: Any) -> None:
-    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
-    frames_table = _create_table(dynamodb, "frames")
-    _create_table(dynamodb, "games")
-    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
-    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
-
-    result = lambda_handler(
-        {
-            "gameId": "game-123",
-            "power": "FRANCE",
-            "phase": "1901-SPRING-NEGOTIATION-R1",
-            "timestamp": "2026-08-27T00:00:00Z",
-            "maxMessages": 8,
-            "toolCalls": [{"id": "tool-1", "name": "end_negotiation", "input": {}}],
-        },
-        None,
-    )
-
-    assert result == {"written": 0, "ready": True}
-    items = frames_table.scan()["Items"]
-    assert len(items) == 1
-    assert items[0]["type"] == "NEGOTIATION_READY"
-    assert items[0]["payload"] == {"power": "FRANCE", "via": "end_negotiation", "round": 1}
+    assert not result.all_valid
+    assert "Unknown tool" in result.tool_results[0].text
 
 
 def test_empty_send_messages_input_error_points_to_end_negotiation() -> None:
@@ -297,91 +254,3 @@ def test_build_pass_frame_records_the_ignored_tools() -> None:
         "timestamp": "2026-08-27T00:00:00Z",
         "payload": {"power": "FRANCE", "round": 2, "tools": ["diary_entry"]},
     }
-
-
-@mock_aws
-def test_negotiation_writer_ignores_diary_entry_calls(monkeypatch: Any) -> None:
-    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
-    frames_table = _create_table(dynamodb, "frames")
-    _create_table(dynamodb, "games")
-    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
-    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
-
-    result = lambda_handler(
-        {
-            "gameId": "game-123",
-            "power": "FRANCE",
-            "phase": "1901-SPRING-NEGOTIATION-R1",
-            "timestamp": "2026-08-27T00:00:00Z",
-            "maxMessages": 8,
-            "toolCalls": [
-                {"id": "tool-1", "name": "diary_entry", "input": {"summary": "s", "plan": "p"}},
-                {"id": "tool-2", "name": "submit_orders", "input": {"orders": []}},
-            ],
-        },
-        None,
-    )
-
-    assert result == {"written": 0, "ready": True}
-    items = frames_table.scan()["Items"]
-    assert len(items) == 1
-    assert items[0]["type"] == "NEGOTIATION_READY"
-
-
-@mock_aws
-def test_negotiation_writer_rejects_invalid_recipient(monkeypatch: Any) -> None:
-    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
-    frames_table = _create_table(dynamodb, "frames")
-    _create_table(dynamodb, "games")
-    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
-    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
-
-    with pytest.raises(
-        ValueError, match=r"invalid recipient.*Valid recipients|invalid recipient.*one of: .*PUBLIC"
-    ):
-        lambda_handler(
-            {
-                "gameId": "game-123",
-                "power": "FRANCE",
-                "phase": "1901-SPRING-NEGOTIATION-R1",
-                "timestamp": "2026-08-27T00:00:00Z",
-                "maxMessages": 3,
-                "toolCalls": [
-                    {
-                        "id": "tool-1",
-                        "name": "send_messages",
-                        "input": {
-                            "messages": [
-                                {"to": "ENGLAND", "body": "Let us cooperate."},
-                                {"to": "FRANCE", "body": "Hello"},
-                            ]
-                        },
-                    },
-                ],
-            },
-            None,
-        )
-
-    assert frames_table.scan()["Items"] == []
-
-
-@mock_aws
-def test_negotiation_writer_rejects_unknown_tool_call(monkeypatch: Any) -> None:
-    dynamodb = boto3.resource("dynamodb", region_name="eu-central-1")
-    _create_table(dynamodb, "frames")
-    _create_table(dynamodb, "games")
-    monkeypatch.setenv("FRAMES_TABLE_NAME", "frames")
-    monkeypatch.setenv("GAMES_TABLE_NAME", "games")
-
-    with pytest.raises(ValueError, match="Unknown tool"):
-        lambda_handler(
-            {
-                "gameId": "game-123",
-                "power": "FRANCE",
-                "phase": "1901-SPRING-NEGOTIATION-R1",
-                "timestamp": "2026-08-27T00:00:00Z",
-                "maxMessages": 3,
-                "toolCalls": [{"id": "tool-1", "name": "file_operations", "input": {}}],
-            },
-            None,
-        )

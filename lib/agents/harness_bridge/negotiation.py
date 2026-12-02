@@ -24,7 +24,7 @@ from .messages import (
     _send_confirmation,
     _tool_result_message,
 )
-from .token_usage import ModelInvocationLog, add_token_usage
+from .token_usage import add_token_usage, start_turn_log
 
 
 def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -59,7 +59,7 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
             ],
         }
     ]
-    model_invocations: list[RuntimeModelInvocation] = ModelInvocationLog()
+    model_invocations: list[RuntimeModelInvocation] = start_turn_log()
 
     for attempt in range(_MAX_TOOL_CORRECTION_ATTEMPTS + 1):
         try:

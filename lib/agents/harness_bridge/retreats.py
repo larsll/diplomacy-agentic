@@ -22,7 +22,7 @@ from .messages import (
 )
 from .order_shape import with_order_shape_hint
 from .recovery import _recover_orders_fixed
-from .token_usage import ModelInvocationLog, add_token_usage
+from .token_usage import add_token_usage, start_turn_log
 from .validation import _salvage_valid_orders, _validate_retreat_orders
 
 
@@ -49,7 +49,7 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
             "content": [{"text": _render_turn_context({**event, "phase": "retreats"})}],
         }
     ]
-    model_invocations: list[RuntimeModelInvocation] = ModelInvocationLog()
+    model_invocations: list[RuntimeModelInvocation] = start_turn_log()
 
     for attempt in range(retry_limit + 1):
         try:
@@ -96,7 +96,7 @@ def _retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, An
         if submit_orders_call is None or "orders" not in submit_orders_call["input"]:
             detail = (
                 "You did not call submit_orders this turn. Call submit_orders with exactly one "
-                "RETREAT or DISBAND order for every unit you control."
+                "RETREAT or DISBAND order for every dislodged unit you control."
             )
             if attempt == retry_limit:
                 return _write_retreats_degraded(

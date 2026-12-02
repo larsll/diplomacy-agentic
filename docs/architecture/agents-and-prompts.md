@@ -302,7 +302,7 @@ deploy-time error.
   specific rejection reasons, since there's no prior rejection to react to). Amazon Nova Pro
   reliably calls the tool but more often submits *factually wrong* arguments (stale board state,
   coast-suffix confusion, occupancy violations — *does* respond well to specific
-  `IllegalOrderError` messages fed back via `retryReason`).
+  `IllegalOrderError` messages fed back as tool results).
 - **Negotiation message recipients accept `"ALL"` as an alias for the canonical `"PUBLIC"`
   broadcast recipient.** Models (observed with Nova Pro) commonly address the whole table as
   `"ALL"`; `lib/orchestration/negotiation_writer.py` normalizes it before validating/persisting,

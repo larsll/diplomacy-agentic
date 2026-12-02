@@ -59,6 +59,11 @@ def _build_command(
     if order_type == "CONVOY_MOVE":
         return ConvoyMoveCommand(player, unit, order["destination"])
 
+    if order.get("source") is None:
+        raise IllegalOrderError(
+            f"Your {order_type} order for the unit at '{order['location']}' is missing 'source': "
+            "set it to the territory of the unit being supported or convoyed."
+        )
     supported_unit = _find_unit(game_map, players, order["source"])
     destination = order["destination"]
     if order_type == "SUPPORT":

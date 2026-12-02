@@ -48,8 +48,7 @@ _MIN_DIARY_SUMMARY_LENGTH = 10
 # _MIN_DIARY_SUMMARY_LENGTH because real narration text is legitimately allowed to be terse.
 _MIN_NARRATION_FIELD_LENGTH = 3
 # Falls back to this when a handler has no config.timing.modelCallTimeoutSeconds to thread
-# through (e.g. the generic lambda_handler path, only exercised directly by tests today) -
-# matches the config default.
+# through; matches the config default.
 _DEFAULT_MODEL_CALL_TIMEOUT_SECONDS = 90
 
 

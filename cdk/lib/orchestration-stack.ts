@@ -446,12 +446,18 @@ export class OrchestrationStack extends StageStack {
         resultPath: "$.result",
       },
     );
+    // Each item's state carries the whole game state, config and narration; the Map would otherwise
+    // return seven copies of it, and only the readiness flag is read.
+    const keepNegotiationReadiness = new sfn.Pass(this, "KeepNegotiationReadiness", {
+      parameters: { "ready.$": "$.result.ready" },
+    });
     writeNegotiationInfraFailure.next(markNegotiationInfraFailureNotReady);
+    markNegotiationInfraFailureNotReady.next(keepNegotiationReadiness);
     invokeNegotiationTurn.addCatch(writeNegotiationInfraFailure, {
       errors: ["States.ALL"],
       resultPath: "$.error",
     });
-    negotiationTurns.itemProcessor(invokeNegotiationTurn);
+    negotiationTurns.itemProcessor(invokeNegotiationTurn.next(keepNegotiationReadiness));
     const finishNegotiation = new sfn.Pass(this, "FinishNegotiation", {
       result: sfn.Result.fromObject({ complete: true }),
       resultPath: "$.negotiationComplete",
@@ -462,7 +468,7 @@ export class OrchestrationStack extends StageStack {
       ...Object.keys(props.runtimeArns).map((_, index) =>
         sfn.Condition.or(
           sfn.Condition.isNotPresent(`$.negotiationTurns[${index}]`),
-          sfn.Condition.booleanEquals(`$.negotiationTurns[${index}].result.ready`, true),
+          sfn.Condition.booleanEquals(`$.negotiationTurns[${index}].ready`, true),
         ),
       ),
     );

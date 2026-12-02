@@ -150,12 +150,6 @@ def _render_orders_context(event: Mapping[str, Any]) -> str:
         "you control - calling end_negotiation or submit_orders during negotiation did not "
         "submit anything, this is a new, required call."
     )
-    retry_reason = event.get("retryReason")
-    if retry_reason:
-        notice = (
-            f"Your previous submission was rejected: {retry_reason} Call submit_orders again "
-            "with a corrected, fully legal order set for every unit you control."
-        )
     inbox = event.get("inbox")
     inbox_context = ""
     if inbox is not None:
@@ -166,12 +160,7 @@ def _render_orders_context(event: Mapping[str, Any]) -> str:
             "\n\nMessages from the final negotiation round "
             "(private press addressed to you and public press):\n" + (messages or "(none)")
         )
-    state = (
-        "\n\nCurrent authoritative game state:\n" + _render_game_state(event["gameState"])
-        if retry_reason
-        else ""
-    )
-    return f"{header}{notice}{inbox_context}{state}"
+    return f"{header}{notice}{inbox_context}"
 
 
 def _render_retreats_context(event: Mapping[str, Any]) -> str:
@@ -180,12 +169,6 @@ def _render_retreats_context(event: Mapping[str, Any]) -> str:
         "One or more of your units was dislodged. Call submit_orders now with exactly one "
         "RETREAT (with 'destination') or DISBAND order for each dislodged unit."
     )
-    retry_reason = event.get("retryReason")
-    if retry_reason:
-        notice = (
-            f"Your previous submission was rejected: {retry_reason} Call submit_orders again "
-            "with a corrected, fully legal retreat order for every dislodged unit you control."
-        )
     outcomes = _describe_order_outcomes(event["gameState"].get("orderOutcomes"))
     return (
         f"{header}{notice}{outcomes}\n\nCurrent authoritative game state:\n"

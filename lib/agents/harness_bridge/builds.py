@@ -25,7 +25,7 @@ from .messages import (
 )
 from .order_shape import with_order_shape_hint
 from .recovery import _recover_build_unit_type, _recover_missing_build_type, _recover_orders_fixed
-from .token_usage import ModelInvocationLog, add_token_usage
+from .token_usage import add_token_usage, start_turn_log
 from .validation import _salvage_valid_orders, _validate_builds_orders
 
 
@@ -185,6 +185,8 @@ def _confirm_build_forfeiture(
     error_detail = _validate_builds_orders(event["gameState"], power, orders)
     if error_detail is None:
         payload: dict[str, Any] = {"power": power, "orders": orders}
+        if order_warnings:
+            payload["warnings"] = order_warnings
         _send_confirmation(
             harness_arn=event["harnessArn"],
             game_id=game_id,
@@ -305,7 +307,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
             ],
         }
     ]
-    model_invocations: list[RuntimeModelInvocation] = ModelInvocationLog()
+    model_invocations: list[RuntimeModelInvocation] = start_turn_log()
     write_degraded = functools.partial(_write_builds_degraded, required_count=required_count)
 
     for attempt in range(retry_limit + 1):

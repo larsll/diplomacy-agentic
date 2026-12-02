@@ -22,9 +22,36 @@ from agents.harness_bridge import (
     orders_turn_handler,
     retreats_turn_handler,
 )
-from agents.harness_bridge import lambda_handler as harness_lambda_handler
-from agents.harness_bridge.context import _describe_order_outcomes, _render_game_state
+from agents.harness_bridge._common import _additional_instructions, _memory_window_years
+from agents.harness_bridge.client import _invoke_once
+from agents.harness_bridge.context import (
+    _describe_order_outcomes,
+    _render_game_state,
+)
 from agents.runtime_bridge.client import RuntimeInvocation, RuntimeModelInvocation
+
+
+def _invoke_turn(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+    """One bare Harness invocation (no retries, validation or frames), surfacing its tool calls."""
+    tool_calls = _invoke_once(
+        harness_arn=event["harnessArn"],
+        game_id=event["gameId"],
+        power=event["power"],
+        model_id=event.get("modelId"),
+        provider=event.get("provider"),
+        memory_window_years=_memory_window_years(event),
+        additional_instructions=_additional_instructions(event),
+        messages=[{"role": "user", "content": [{"text": _render_turn_context(event)}]}],
+    )
+    result: dict[str, Any] = {"toolCalls": tool_calls}
+    for key, name in (
+        ("submitOrders", "submit_orders"),
+        ("diaryEntry", "diary_entry"),
+        ("narration", "narrate"),
+    ):
+        if call := next((c for c in tool_calls if c["name"] == name), None):
+            result[key] = call
+    return result
 
 
 @pytest.fixture(autouse=True)
@@ -58,7 +85,7 @@ def test_harness_bridge_uses_private_actor_and_session_identity(
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
 
-    response = harness_lambda_handler(
+    response = _invoke_turn(
         {
             "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
             "gameId": "game-123",
@@ -109,7 +136,7 @@ def test_harness_bridge_dispatches_runtime_arns_to_the_direct_runtime(
     monkeypatch.setattr("agents.harness_bridge.client.invoke_runtime_once", runtime_call)
     monkeypatch.setattr("agents.runtime_bridge.usage.account_invocation_costs", account_invocations)
 
-    response = harness_lambda_handler(
+    response = _invoke_turn(
         {
             "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:runtime/france",
             "gameId": "game-123",
@@ -147,7 +174,7 @@ def test_harness_bridge_passes_thinking_config_when_model_id_given(
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
 
-    harness_lambda_handler(
+    _invoke_turn(
         {
             "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
             "gameId": "game-123",
@@ -195,7 +222,7 @@ def test_harness_bridge_omits_additional_params_for_model_without_catalog_fields
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
 
-    harness_lambda_handler(
+    _invoke_turn(
         {
             "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/germany",
             "gameId": "game-123",
@@ -234,7 +261,7 @@ def test_harness_bridge_passes_flat_reasoning_for_responses_format_model(
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
 
-    harness_lambda_handler(
+    _invoke_turn(
         {
             "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
             "gameId": "game-123",
@@ -277,7 +304,7 @@ def test_harness_bridge_surfaces_submit_orders_call(monkeypatch: pytest.MonkeyPa
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
 
-    response = harness_lambda_handler(
+    response = _invoke_turn(
         {
             "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
             "gameId": "game-123",
@@ -314,7 +341,7 @@ def test_harness_bridge_treats_no_argument_tool_call_as_empty_object(
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
 
-    response = harness_lambda_handler(
+    response = _invoke_turn(
         {
             "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
             "gameId": "game-123",
@@ -327,45 +354,6 @@ def test_harness_bridge_treats_no_argument_tool_call_as_empty_object(
     )
 
     assert response["toolCalls"] == [{"id": "tool-1", "name": "end_negotiation", "input": {}}]
-
-
-def test_harness_bridge_orders_retry_prompt_states_the_rejection_reason(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    harness_client = Mock()
-    harness_client.invoke_harness.return_value = {
-        "stream": [
-            {
-                "contentBlockStart": {
-                    "contentBlockIndex": 0,
-                    "start": {"toolUse": {"toolUseId": "tool-1", "name": "submit_orders"}},
-                }
-            },
-            {
-                "contentBlockDelta": {
-                    "contentBlockIndex": 0,
-                    "delta": {"toolUse": {"input": '{"orders":[]}'}},
-                }
-            },
-        ]
-    }
-    monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
-
-    harness_lambda_handler(
-        {
-            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
-            "gameId": "game-123",
-            "power": "FRANCE",
-            "phase": "orders",
-            "retryReason": "Illegal order set for FRANCE",
-            "gameState": {"map": "standard", "phase": "1901-SPRING-MOVEMENT"},
-        },
-        None,
-    )
-
-    first_call = harness_client.invoke_harness.call_args_list[0]
-    prompt = first_call.kwargs["messages"][0]["content"][0]["text"]
-    assert "rejected: Illegal order set for FRANCE" in prompt
 
 
 _OUTCOMES = [
@@ -394,22 +382,6 @@ def test_orders_context_does_not_resend_state_or_outcomes() -> None:
     assert "game state" not in prompt
     assert "Burgundy" not in prompt
     assert "Results of the previous phase" not in prompt
-
-
-def test_orders_retry_context_resends_the_board_without_outcomes() -> None:
-    prompt = _render_turn_context(
-        {
-            "phase": "orders",
-            "retryReason": "Illegal order set for FRANCE",
-            "gameState": _RESOLVED_STATE,
-        }
-    )
-
-    assert prompt.startswith("1901-FALL-MOVEMENT Orders. ")
-    assert "rejected: Illegal order set for FRANCE" in prompt
-    assert "FRANCE: ARMY at Burgundy" in prompt
-    assert "orderOutcomes" not in prompt
-    assert "attributedTo" not in prompt
 
 
 @pytest.mark.parametrize("phase", ["negotiate", "diary", "retreats", "builds"])
@@ -589,18 +561,6 @@ def test_retreats_context_prompts_for_retreat_or_disband() -> None:
     assert "RETREAT" in prompt and "DISBAND" in prompt
 
 
-def test_retreats_context_retry_prompt_states_the_rejection_reason() -> None:
-    prompt = _render_turn_context(
-        {
-            "phase": "retreats",
-            "retryReason": "Illegal retreat destination for FRANCE",
-            "gameState": {"map": "standard", "phase": "1901-SPRING-RETREAT"},
-        }
-    )
-
-    assert "rejected: Illegal retreat destination for FRANCE" in prompt
-
-
 def test_builds_context_prompts_for_build_or_disband() -> None:
     prompt = _render_turn_context(
         {
@@ -765,7 +725,7 @@ def test_harness_bridge_surfaces_diary_entry_call(monkeypatch: pytest.MonkeyPatc
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
 
-    response = harness_lambda_handler(
+    response = _invoke_turn(
         {
             "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
             "gameId": "game-123",
@@ -968,7 +928,7 @@ def test_harness_bridge_surfaces_narrate_call(monkeypatch: pytest.MonkeyPatch) -
     }
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
 
-    response = harness_lambda_handler(
+    response = _invoke_turn(
         {
             "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/narrator",
             "gameId": "game-123",
@@ -1145,7 +1105,7 @@ def test_harness_bridge_translates_throttling(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
 
     with pytest.raises(BedrockThrottlingError):
-        harness_lambda_handler(
+        _invoke_turn(
             {
                 "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
                 "gameId": "game-123",
@@ -1162,7 +1122,7 @@ def test_harness_bridge_rejects_missing_tool_use(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr("agents.harness_bridge.boto3.client", Mock(return_value=harness_client))
 
     with pytest.raises(AgentMalformedOutputError):
-        harness_lambda_handler(
+        _invoke_turn(
             {
                 "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
                 "gameId": "game-123",
@@ -3769,6 +3729,61 @@ def test_builds_reask_confirmed_empty_forfeits(monkeypatch: pytest.MonkeyPatch) 
     frames = write_frames_mock.call_args.args[1]
     assert [f["type"] for f in frames] == ["ORDER_SUBMITTED"]
     assert frames[0]["payload"]["orders"] == []
+
+
+def test_builds_reask_frame_keeps_the_recovery_warnings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("agents.harness_bridge.validation._send_confirmation", Mock())
+    harness_client = Mock()
+    harness_client.invoke_harness.side_effect = [
+        {
+            "stream": _tool_use_stream(
+                "tool-1",
+                "submit_orders",
+                json.dumps({"orders": [{"type": "BUILD", "unitType": "ARMY", "location": "XXX"}]}),
+            )
+        },
+        {
+            "stream": _tool_use_stream(
+                "tool-2",
+                "submit_orders",
+                json.dumps({"orders": [{"unitType": "ARMY", "location": "PAR"}]}),
+            )
+        },
+        {"stream": _tool_use_stream("tool-3", "diary_entry", "{}")},
+    ]
+    _patch_boto3(
+        harness_client,
+        _lambda_partial_client([{"order": _BLD_XXX, "error": _ERR_TERR}]),
+        monkeypatch,
+    )
+    monkeypatch.setenv("ENGINE_FUNCTION_NAME", "engine")
+    monkeypatch.setattr(
+        "agents.harness_bridge.builds._validate_builds_orders",
+        Mock(side_effect=["…first sheet illegal…", None]),
+    )
+    write_frames_mock = Mock()
+    monkeypatch.setattr("agents.harness_bridge.builds.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.validation.write_frames", write_frames_mock)
+    monkeypatch.setattr("agents.harness_bridge.degrade.write_frames", write_frames_mock)
+
+    builds_turn_handler(
+        {
+            "harnessArn": "arn:aws:bedrock-agentcore:eu-central-1:111111111111:harness/france",
+            "gameId": "game-123",
+            "power": "FRANCE",
+            "requiredCount": 1,
+            "availableBuildLocations": [{"territory": "PAR", "army": "PAR"}],
+            "gameState": {"map": "standard", "phase": "1901-WINTER-ADJUSTMENT"},
+            "config": {"timing": {"orderRetryLimit": 0, "modelCallTimeoutSeconds": 90}},
+        },
+        None,
+    )
+
+    (frame,) = write_frames_mock.call_args.args[1]
+    assert frame["type"] == "ORDER_SUBMITTED"
+    assert frame["payload"]["warnings"] == [
+        "FRANCE's order for 'PAR' was missing 'type'; treated as BUILD."
+    ]
 
 
 def test_builds_reask_illegal_resubmission_degrades_with_its_own_detail(
