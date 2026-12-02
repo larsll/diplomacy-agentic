@@ -51,14 +51,24 @@ assert run.status == "SUCCEEDED"
 assert [f["payload"]["stage"] for f in run.frames_of("DEGRADED_EVENT")] == ["ORDERS", "ORDERS"]
 ```
 
-Supported keys: `notReady`, `fail` (by DEGRADED_EVENT stage), `orders` (by phase and power) and
-`spendUsdPerOrdersTurn`; see the [turn_stub.py](turn_stub.py) docstring. Keep games short
+Supported keys: `notReady`, `fail` (by DEGRADED_EVENT stage), `orders` (by phase and power),
+`spendUsdPerOrdersTurn`, `spendUsdPerBuildsTurn`, `holdSeconds` and `corruptMeta`; see the [turn_stub.py](turn_stub.py) docstring. Keep games short
 (`maxGameTurns: 1`): the emulator keeps all execution history in memory.
 
 One more key, `startingBoard`, is consumed by the Engine Lambda instead of the turn stub: its
 `initialize` action returns that board (`initialize_standard_game()` shape) instead of the 1901
 opening, and every other action stays the real engine. Tests use it to reach game-ending states
 (a solo victory, an elimination, a last power standing) without playing years of Diplomacy.
+
+## Out of scope
+
+- **Throttling retries and task timeouts**: the emulator cannot raise `BedrockThrottlingError`.
+  The turn Lambdas retry throttling themselves, so the Retry/Timeout/Catch settings of every
+  model-invoking Task are asserted in CDK jest (`cdk/test/application-stage.test.ts`).
+- **Handler-written degrades**: the turn stub can only raise, so only the state machine's
+  catch-form degrades are reachable. Running the real `agents.harness_bridge` handlers needs a fake
+  AgentCore Runtime; that is not worth the effort, and the handlers are covered by the Python
+  unit tests in `lib/agents/`.
 
 ## Safety and isolation
 

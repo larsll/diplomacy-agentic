@@ -508,6 +508,7 @@ describe.each(["dev", "prod"] as const)("%s game initialization workflow", (name
       Type?: string;
       TimeoutSeconds?: number;
       Retry?: { ErrorEquals: string[]; MaxAttempts: number }[];
+      Catch?: { ErrorEquals: string[]; Next: string }[];
       Parameters?: { infraFailure?: Record<string, unknown> };
       ItemProcessor?: { States: Record<string, TelemetryState> };
       Iterator?: { States: Record<string, TelemetryState> };
@@ -534,6 +535,27 @@ describe.each(["dev", "prod"] as const)("%s game initialization workflow", (name
     for (const [name, state] of turnTasks) {
       expect({ name, timeout: state.TimeoutSeconds }).toEqual({ name, timeout: 620 });
     }
+
+    // Every model-invoking Task catches whatever remains (including a task timeout) into a
+    // degraded-frame writer, and the Lambda's own timeout leaves the task timeout as margin.
+    const infraFailureNames = new Set(
+      tasks.map(([name]) => name).filter((name) => /^Write.*InfraFailure$/.test(name)),
+    );
+    for (const [name, state] of turnTasks) {
+      expect({ name, catches: state.Catch?.map((c) => c.ErrorEquals) }).toEqual({
+        name,
+        catches: [["States.ALL"]],
+      });
+      expect(infraFailureNames.has(state.Catch?.[0]?.Next ?? "")).toBe(true);
+    }
+    expect(new Set(turnTasks.map(([, state]) => state.Catch?.[0]?.Next)).size).toBe(7);
+    const turnLambdaTimeouts = Object.values(
+      orchestrationTemplate.findResources("AWS::Lambda::Function", {
+        Properties: { Handler: Match.stringLikeRegexp("^agents\\.harness_bridge\\.") },
+      }),
+    ).map((resource) => (resource.Properties as { Timeout: number }).Timeout);
+    expect(turnLambdaTimeouts).toHaveLength(6);
+    expect(turnLambdaTimeouts.every((timeout) => timeout === 600)).toBe(true);
 
     const infraFailures = tasks.filter(([name]) => /^Write.*InfraFailure$/.test(name));
     expect(infraFailures.map(([name]) => name)).toHaveLength(7);

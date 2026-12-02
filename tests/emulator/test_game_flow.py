@@ -15,7 +15,7 @@ import pytest
 
 from config.game_config import merge_game_config
 from engine.adjudicator import initialize_standard_game
-from tests.emulator.app import Deploy, GameRun, api_event
+from tests.emulator.app import Deploy, EmulatedApp, GameRun, api_event
 
 POWERS = {"AUSTRIA", "ENGLAND", "FRANCE", "GERMANY", "ITALY", "RUSSIA", "TURKEY"}
 # One game year (Spring, Fall, Winter) with a single negotiation round keeps each game short.
@@ -499,3 +499,139 @@ def test_the_last_power_with_supply_centers_wins_before_the_turn_limit(deploy: D
     assert "IncrementTurn" not in states
     assert run.frames[-1]["type"] == "GAME_END"
     assert run.frames[-1]["phase"] == "1902-SPRING-MOVEMENT"
+
+
+def _get_game(app: EmulatedApp, run: GameRun) -> dict[str, Any]:
+    response = app.call_api(
+        "api.get_game.lambda_handler",
+        api_event(groups="GameViewers", path_parameters={"gameId": run.game_id}),
+    )
+    assert response["statusCode"] == 200
+    game: dict[str, Any] = json.loads(response["body"])
+    return game
+
+
+def test_a_manual_abort_stops_the_running_execution_and_ends_the_transcript(
+    deploy: Deploy,
+) -> None:
+    # Negotiation turns hold for 30 s, so the execution is still running when it is aborted.
+    app = deploy({"holdSeconds": 30})
+    run = app.start(_config())
+    app.wait_for_frame(run, "BOARD_STATE")
+
+    response = app.call_api(
+        "api.abort_game.lambda_handler",
+        api_event(groups="GameCreators", path_parameters={"gameId": run.game_id}),
+    )
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"]) == {"gameId": run.game_id, "status": "ABORTED"}
+
+    app.finish(run)
+    assert run.status == "ABORTED"
+    assert run.frames[-1]["type"] == "ABORTED"
+    assert run.frames[-1]["payload"] == {"reason": "Manually aborted via API."}
+    assert len(run.frames_of("ABORTED")) == 1
+    assert not run.frames_of("GAME_END")
+    assert run.meta["status"] == "ABORTED"
+    assert _get_game(app, run)["status"] == "ABORTED"
+
+
+def test_get_game_reconciles_an_execution_that_failed_to_the_failed_status(
+    deploy: Deploy,
+) -> None:
+    # Without its total spend the META item makes CheckSpend raise, and nothing catches that.
+    app = deploy({"corruptMeta": {"totalSpendUsd": None}})
+    run = app.play(SHORT_GAME)
+
+    assert run.status == "FAILED"
+    assert run.states_entered()[-1] == "CheckSpend"
+    assert not run.frames_of("GAME_END")
+    # The state machine never writes the status back; the stored one is stale until it is read.
+    assert run.meta["status"] == "RUNNING"
+    assert _get_game(app, run)["status"] == "FAILED"
+    app.refresh(run)
+    assert run.meta["status"] == "FAILED"
+
+
+def test_the_budget_stop_takes_precedence_over_a_solo_victory_at_year_end(
+    deploy: Deploy,
+) -> None:
+    board = _board(
+        {
+            "FRANCE": [
+                "Brest",
+                "Marseilles",
+                "Paris",
+                "London",
+                "Berlin",
+                "Rome",
+                *_NEUTRAL_CENTERS,
+            ],
+            "ENGLAND": ["Edinburgh", "Liverpool"],
+            "GERMANY": ["Kiel", "Munich"],
+            "ITALY": ["Naples", "Venice"],
+            "RUSSIA": ["Moscow", "Sevastopol", "St. Petersburg", "Warsaw"],
+            "AUSTRIA": ["Budapest", "Trieste", "Vienna"],
+            "TURKEY": ["Ankara", "Constantinople", "Smyrna"],
+        },
+        without_units=("London Coast", "Berlin", "Rome"),
+    )
+
+    # Orders turns cost nothing, so Spring and Fall pass the gate; only the Winter builds turn
+    # (FRANCE owes builds with 18 centers) pushes the spend over the limit.
+    run = deploy({"startingBoard": board, "spendUsdPerBuildsTurn": 6.0}).play(
+        {**SHORT_GAME, "budget": {"maxSpendUsd": 5.0}}
+    )
+
+    assert run.status == "SUCCEEDED", run.execution.get("cause")
+    states = run.states_entered()
+    assert states[-1] == "BudgetStopped"
+    assert states.count("CheckSpend") == 3
+    assert "CheckWinCondition" not in states
+    assert not run.frames_of("GAME_END")
+    (stopped,) = run.frames_of("BUDGET_STOPPED")
+    assert stopped["payload"]["totalSpendUsd"] > stopped["payload"]["maxSpendUsd"] == 5
+    assert run.meta["status"] == "BUDGET_STOPPED"
+
+
+def test_a_failing_immobility_check_fails_open_and_the_game_goes_on(deploy: Deploy) -> None:
+    every_stage = {stage: ["FRANCE"] for stage in ("NEGOTIATION", "ORDERS", "DIARY")}
+    # A malformed `immobility` item makes the check raise. FRANCE would otherwise be aborted.
+    run = deploy({"fail": every_stage, "corruptMeta": {"immobility": "corrupt"}}).play(
+        _config(maxImmobilizedSeasons=1)
+    )
+
+    _assert_ended_naturally(run)
+    assert "ContinueAfterImmobilizedCheckSeason" not in run.states_entered()
+    assert not run.frames_of("GAME_ABORTED")
+    assert any(event["type"] == "TaskFailed" for event in run.history)
+
+
+def test_immobility_check_is_disabled_by_a_limit_of_zero(deploy: Deploy) -> None:
+    every_stage = {stage: ["FRANCE"] for stage in ("NEGOTIATION", "ORDERS", "DIARY")}
+    run = deploy({"fail": every_stage}).play(_config(maxImmobilizedSeasons=0))
+
+    _assert_ended_naturally(run)
+    assert "ContinueAfterImmobilizedCheckSeason" in run.states_entered()
+    assert not run.frames_of("GAME_ABORTED")
+    assert "immobility" not in run.meta
+
+
+def test_a_higher_immobility_limit_aborts_after_that_many_consecutive_seasons(
+    deploy: Deploy,
+) -> None:
+    every_stage = {stage: ["FRANCE"] for stage in ("NEGOTIATION", "ORDERS", "DIARY")}
+    run = deploy({"fail": every_stage}).play(_config(maxGameTurns=2, maxImmobilizedSeasons=2))
+
+    assert run.status == "SUCCEEDED", run.execution.get("cause")
+    states = run.states_entered()
+    assert states[-1] == "GameAborted"
+    # Spring leaves FRANCE at one immobilized season (below the limit); Fall makes it two.
+    assert states.count("ContinueAfterImmobilizedCheckSeason") == 2
+    assert not run.frames_of("GAME_END")
+    (aborted,) = run.frames_of("GAME_ABORTED")
+    assert aborted["payload"]["reason"] == "IMMOBILIZED_POWER"
+    assert aborted["payload"]["power"] == "FRANCE"
+    assert aborted["payload"]["consecutiveSeasons"] == 2
+    assert aborted["payload"]["maxImmobilizedSeasons"] == 2
+    assert run.meta["status"] == "ABORTED"

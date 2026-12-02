@@ -266,6 +266,10 @@ class EmulatedApp:
 
     def play(self, config: Mapping[str, Any] | None = None) -> GameRun:
         """Create a game through ``POST /games`` and wait for its execution to stop."""
+        return self.finish(self.start(config))
+
+    def start(self, config: Mapping[str, Any] | None = None) -> GameRun:
+        """Create a game through ``POST /games`` and return while its execution runs."""
         response = self.call_api(
             "api.create_game.lambda_handler",
             api_event(body=dict(config or {}), groups="GameCreators"),
@@ -273,7 +277,16 @@ class EmulatedApp:
         if response["statusCode"] != 201:
             raise AssertionError(f"create_game failed: {response}")
         game_id = json.loads(response["body"])["gameId"]
-        return self._await(GameRun(game_id=game_id, create_response=response))
+        return GameRun(game_id=game_id, create_response=response)
+
+    def wait_for_frame(self, run: GameRun, frame_type: str) -> None:
+        """Block until the running game has written a frame of this type."""
+
+        def written() -> bool:
+            self.refresh(run)
+            return bool(run.frames_of(frame_type))
+
+        _wait_until(written, f"a {frame_type} frame of game {run.game_id}")
 
     def play_without_api(self, resolved_config: Mapping[str, Any]) -> GameRun:
         """Start a game the way ``scripts/run_smoke_game.py`` does (no HTTP API) and wait for it."""
@@ -286,9 +299,10 @@ class EmulatedApp:
             resolved_config=resolved_config,
             created_by="smoke-script",
         )
-        return self._await(GameRun(game_id=game_id, create_response={}))
+        return self.finish(GameRun(game_id=game_id, create_response={}))
 
-    def _await(self, run: GameRun) -> GameRun:
+    def finish(self, run: GameRun) -> GameRun:
+        """Wait for the game's execution to stop and load its history, frames and META item."""
         execution_arn = self.state_machine_arn.replace(":stateMachine:", ":execution:")
         execution_arn = f"{execution_arn}:{run.game_id}"
         client = boto3.client("stepfunctions")

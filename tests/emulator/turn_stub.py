@@ -16,7 +16,13 @@ variable (JSON; every key is optional):
   is the power ``NARRATOR``.
 - ``orders``: ``{phase: {power: [order, ...]}}`` submitted by orders, retreats and builds turns;
   a power with no scripted orders submits none.
-- ``spendUsdPerOrdersTurn``: cost each orders turn adds to the game's ``totalSpendUsd``.
+- ``spendUsdPerOrdersTurn``, ``spendUsdPerBuildsTurn``: cost each orders (or builds) turn adds to
+  the game's ``totalSpendUsd``.
+- ``holdSeconds``: negotiation turns sleep this long first, keeping the execution running so a
+  test can act on it (for example abort it).
+- ``corruptMeta``: ``{attribute: value}`` applied to the game's META item by every orders turn
+  once it succeeds; a ``null`` value removes the attribute. It makes the real Lambdas that read
+  the attribute raise, to reach paths no turn failure can (an uncaught error, a failing check).
 
 The scenario's ``startingBoard`` key is not read here: it is consumed by the Engine Lambda (see
 ``engine_seed.py``) and left out of this environment variable.
@@ -26,6 +32,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -41,6 +48,8 @@ class EmulatedInfraFailure(RuntimeError):
 
 def negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     _raise_if_scripted("NEGOTIATION", event["power"])
+    if hold := _scenario().get("holdSeconds"):
+        time.sleep(float(hold))
     ready = not _scenario().get("notReady", False)
     _write(
         event,
@@ -52,9 +61,9 @@ def negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, 
 
 def orders_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     result = _submit_orders("ORDERS", event)
-    spend = _scenario().get("spendUsdPerOrdersTurn")
-    if spend:
+    if spend := _scenario().get("spendUsdPerOrdersTurn"):
         _record_spend(event["gameId"], str(spend))
+    _corrupt_meta(event["gameId"])
     return result
 
 
@@ -63,7 +72,10 @@ def retreats_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any
 
 
 def builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
-    return _submit_orders("BUILDS", event)
+    result = _submit_orders("BUILDS", event)
+    if spend := _scenario().get("spendUsdPerBuildsTurn"):
+        _record_spend(event["gameId"], str(spend))
+    return result
 
 
 def narrator_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -109,6 +121,32 @@ def _write(event: dict[str, Any], frame_type: str, payload: dict[str, Any]) -> N
                 "payload": payload,
             }
         ],
+    )
+
+
+def _corrupt_meta(game_id: str) -> None:
+    changes: dict[str, Any] = _scenario().get("corruptMeta") or {}
+    if not changes:
+        return
+    names = {f"#a{index}": attribute for index, attribute in enumerate(changes)}
+    values = {
+        f":v{index}": value for index, value in enumerate(changes.values()) if value is not None
+    }
+    sets = [f"#a{i} = :v{i}" for i, value in enumerate(changes.values()) if value is not None]
+    removes = [f"#a{i}" for i, value in enumerate(changes.values()) if value is None]
+    expression = ""
+    if sets:
+        expression += "SET " + ", ".join(sets) + " "
+    if removes:
+        expression += "REMOVE " + ", ".join(removes)
+    arguments: dict[str, Any] = {}
+    if values:
+        arguments["ExpressionAttributeValues"] = values
+    boto3.resource("dynamodb").Table(os.environ["GAMES_TABLE_NAME"]).update_item(
+        Key={"PK": f"GAME#{game_id}", "SK": "META"},
+        UpdateExpression=expression.strip(),
+        ExpressionAttributeNames=names,
+        **arguments,
     )
 
 
