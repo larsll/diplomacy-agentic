@@ -94,26 +94,22 @@ export default function TurnNavigator({
     <SpaceBetween size="xs">
       <SpaceBetween direction="horizontal" size="xs">
         <Button
-          variant="icon"
           iconName="treeview-expand"
           ariaLabel="Expand all years"
           onClick={() => setExpanded(new Set(groups.map((group) => group.id)))}
         />
         <Button
-          variant="icon"
           iconName="treeview-collapse"
           ariaLabel="Collapse all years"
           onClick={() => setExpanded(new Set())}
         />
         <Button
-          variant="icon"
           iconName="angle-up"
           ariaLabel="Previous turn"
           disabled={index <= 0}
           onClick={() => onSelectPhase(turns[index - 1].phase)}
         />
         <Button
-          variant="icon"
           iconName="angle-down"
           ariaLabel="Next turn"
           disabled={index < 0 || index >= turns.length - 1}
