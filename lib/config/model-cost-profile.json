@@ -1,0 +1,791 @@
+{
+ "activity": {
+  "diaryPerAdjustmentPhase": 0.965,
+  "diaryPerMovementPhase": 0.99,
+  "narrationsPerMovementPhase": 1.027,
+  "negotiationRoundFraction": 1.01,
+  "ordersPerAdjustmentPhase": 0.57,
+  "retreatOrdersPerMovementPhase": 0.072
+ },
+ "default": {
+  "DIARY": {
+   "cacheReadIntercept": 8632,
+   "cacheReadSlope": 3188,
+   "cacheWriteIntercept": 502,
+   "cacheWriteSlope": 16,
+   "calls": 1.06,
+   "inputIntercept": 17507,
+   "inputMax": 118880,
+   "inputMin": 9914,
+   "inputSlope": 3093,
+   "output": 1317,
+   "turns": 1126
+  },
+  "NARRATION": {
+   "cacheReadIntercept": -4860,
+   "cacheReadSlope": 3630,
+   "cacheWriteIntercept": 3731,
+   "cacheWriteSlope": 123,
+   "calls": 1.02,
+   "inputIntercept": -1126,
+   "inputMax": 107049,
+   "inputMin": 2078,
+   "inputSlope": 3753,
+   "output": 2930,
+   "turns": 114
+  },
+  "NEGOTIATION": {
+   "cacheReadIntercept": 12770,
+   "cacheReadSlope": 2573,
+   "cacheWriteIntercept": 373,
+   "cacheWriteSlope": 170,
+   "calls": 1.04,
+   "inputIntercept": 19768,
+   "inputMax": 114823,
+   "inputMin": 7853,
+   "inputSlope": 2851,
+   "output": 1022,
+   "turns": 1911
+  },
+  "ORDERS": {
+   "cacheReadIntercept": 13197,
+   "cacheReadSlope": 3117,
+   "cacheWriteIntercept": 297,
+   "cacheWriteSlope": -3,
+   "calls": 1.19,
+   "inputIntercept": 22651,
+   "inputMax": 119135,
+   "inputMin": 9405,
+   "inputSlope": 2931,
+   "output": 410,
+   "turns": 1038
+  }
+ },
+ "models": {
+  "deepseek-v4.1-flash": {
+   "DIARY": {
+    "cacheReadIntercept": 55698,
+    "cacheReadSlope": 2910,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.25,
+    "inputIntercept": 56919,
+    "inputMax": 231810,
+    "inputMin": 19099,
+    "inputSlope": 3239,
+    "output": 9233,
+    "turns": 36
+   },
+   "NEGOTIATION": {
+    "cacheReadIntercept": 32760,
+    "cacheReadSlope": 2921,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.0,
+    "inputIntercept": 33198,
+    "inputMax": 139138,
+    "inputMin": 14752,
+    "inputSlope": 3464,
+    "output": 4443,
+    "turns": 75
+   },
+   "ORDERS": {
+    "cacheReadIntercept": 33223,
+    "cacheReadSlope": 3529,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.0,
+    "inputIntercept": 33920,
+    "inputMax": 144040,
+    "inputMin": 18195,
+    "inputSlope": 3531,
+    "output": 1091,
+    "turns": 32
+   }
+  },
+  "eu.amazon.nova-pro-v1:0": {
+   "DIARY": {
+    "cacheReadIntercept": 5002,
+    "cacheReadSlope": 199,
+    "cacheWriteIntercept": 1527,
+    "cacheWriteSlope": -247,
+    "calls": 1.0,
+    "inputIntercept": 8376,
+    "inputMax": 24239,
+    "inputMin": 8904,
+    "inputSlope": 1933,
+    "output": 344,
+    "turns": 16
+   },
+   "NEGOTIATION": {
+    "cacheReadIntercept": 2846,
+    "cacheReadSlope": 539,
+    "cacheWriteIntercept": 3597,
+    "cacheWriteSlope": -586,
+    "calls": 1.0,
+    "inputIntercept": 8626,
+    "inputMax": 20944,
+    "inputMin": 7598,
+    "inputSlope": 1892,
+    "output": 288,
+    "turns": 11
+   },
+   "ORDERS": {
+    "cacheReadIntercept": 7858,
+    "cacheReadSlope": 98,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.31,
+    "inputIntercept": 12725,
+    "inputMax": 43250,
+    "inputMin": 8089,
+    "inputSlope": 2414,
+    "output": 270,
+    "turns": 13
+   }
+  },
+  "glm-5.3": {
+   "DIARY": {
+    "cacheReadIntercept": 24328,
+    "cacheReadSlope": 2803,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.0,
+    "inputIntercept": 25398,
+    "inputMax": 112078,
+    "inputMin": 15217,
+    "inputSlope": 2804,
+    "output": 2724,
+    "turns": 37
+   },
+   "NEGOTIATION": {
+    "cacheReadIntercept": 24941,
+    "cacheReadSlope": 2242,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.0,
+    "inputIntercept": 25263,
+    "inputMax": 108028,
+    "inputMin": 12587,
+    "inputSlope": 2752,
+    "output": 1639,
+    "turns": 75
+   },
+   "ORDERS": {
+    "cacheReadIntercept": 26791,
+    "cacheReadSlope": 2989,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.06,
+    "inputIntercept": 27532,
+    "inputMax": 113520,
+    "inputMin": 15969,
+    "inputSlope": 2985,
+    "output": 424,
+    "turns": 35
+   }
+  },
+  "global.amazon.ergo-1.0": {
+   "DIARY": {
+    "cacheReadIntercept": 5485,
+    "cacheReadSlope": 5330,
+    "cacheWriteIntercept": 827,
+    "cacheWriteSlope": 33,
+    "calls": 1.09,
+    "inputIntercept": 6316,
+    "inputMax": 68566,
+    "inputMin": 11980,
+    "inputSlope": 5363,
+    "output": 3944,
+    "turns": 32
+   },
+   "NEGOTIATION": {
+    "cacheReadIntercept": 6402,
+    "cacheReadSlope": 4917,
+    "cacheWriteIntercept": 2433,
+    "cacheWriteSlope": -158,
+    "calls": 1.0,
+    "inputIntercept": 8839,
+    "inputMax": 52282,
+    "inputMin": 7568,
+    "inputSlope": 4759,
+    "output": 4241,
+    "turns": 62
+   },
+   "ORDERS": {
+    "cacheReadIntercept": 10370,
+    "cacheReadSlope": 5012,
+    "cacheWriteIntercept": 822,
+    "cacheWriteSlope": -1,
+    "calls": 1.07,
+    "inputIntercept": 11196,
+    "inputMax": 56365,
+    "inputMin": 11196,
+    "inputSlope": 5011,
+    "output": 744,
+    "turns": 30
+   }
+  },
+  "global.anthropic.claude-haiku-4-5-20251001-v1:0": {
+   "DIARY": {
+    "cacheReadIntercept": 7116,
+    "cacheReadSlope": 3810,
+    "cacheWriteIntercept": 770,
+    "cacheWriteSlope": 240,
+    "calls": 1.0,
+    "inputIntercept": 7889,
+    "inputMax": 42797,
+    "inputMin": 11034,
+    "inputSlope": 4049,
+    "output": 2073,
+    "turns": 25
+   },
+   "NEGOTIATION": {
+    "cacheReadIntercept": 5324,
+    "cacheReadSlope": 3256,
+    "cacheWriteIntercept": 4102,
+    "cacheWriteSlope": 640,
+    "calls": 1.0,
+    "inputIntercept": 9429,
+    "inputMax": 36359,
+    "inputMin": 8531,
+    "inputSlope": 3896,
+    "output": 776,
+    "turns": 17
+   },
+   "ORDERS": {
+    "cacheReadIntercept": 16540,
+    "cacheReadSlope": 2750,
+    "cacheWriteIntercept": 1427,
+    "cacheWriteSlope": -19,
+    "calls": 1.25,
+    "inputIntercept": 17973,
+    "inputMax": 45437,
+    "inputMin": 9487,
+    "inputSlope": 2731,
+    "output": 914,
+    "turns": 20
+   }
+  },
+  "global.anthropic.claude-haiku-5-5": {
+   "DIARY": {
+    "cacheReadIntercept": 8818,
+    "cacheReadSlope": 4505,
+    "cacheWriteIntercept": 1792,
+    "cacheWriteSlope": 6,
+    "calls": 1.0,
+    "inputIntercept": 10613,
+    "inputMax": 70448,
+    "inputMin": 16658,
+    "inputSlope": 4512,
+    "output": 712,
+    "turns": 28
+   },
+   "NARRATION": {
+    "cacheReadIntercept": -4860,
+    "cacheReadSlope": 3630,
+    "cacheWriteIntercept": 3731,
+    "cacheWriteSlope": 123,
+    "calls": 1.02,
+    "inputIntercept": -1126,
+    "inputMax": 107049,
+    "inputMin": 2078,
+    "inputSlope": 3753,
+    "output": 2930,
+    "turns": 114
+   },
+   "NEGOTIATION": {
+    "cacheReadIntercept": 8134,
+    "cacheReadSlope": 5516,
+    "cacheWriteIntercept": 4735,
+    "cacheWriteSlope": -423,
+    "calls": 1.0,
+    "inputIntercept": 12873,
+    "inputMax": 67296,
+    "inputMin": 12798,
+    "inputSlope": 5092,
+    "output": 401,
+    "turns": 35
+   },
+   "ORDERS": {
+    "cacheReadIntercept": 13367,
+    "cacheReadSlope": 4215,
+    "cacheWriteIntercept": 1217,
+    "cacheWriteSlope": -65,
+    "calls": 1.0,
+    "inputIntercept": 14588,
+    "inputMax": 62324,
+    "inputMin": 14727,
+    "inputSlope": 4150,
+    "output": 333,
+    "turns": 24
+   }
+  },
+  "global.anthropic.claude-sonnet-5": {
+   "DIARY": {
+    "cacheReadIntercept": 8193,
+    "cacheReadSlope": 8184,
+    "cacheWriteIntercept": -1530,
+    "cacheWriteSlope": 882,
+    "calls": 1.01,
+    "inputIntercept": 6665,
+    "inputMax": 110935,
+    "inputMin": 18064,
+    "inputSlope": 9066,
+    "output": 2180,
+    "turns": 87
+   },
+   "NEGOTIATION": {
+    "cacheReadIntercept": 13744,
+    "cacheReadSlope": 8127,
+    "cacheWriteIntercept": 4453,
+    "cacheWriteSlope": -260,
+    "calls": 1.08,
+    "inputIntercept": 18199,
+    "inputMax": 104660,
+    "inputMin": 14983,
+    "inputSlope": 7867,
+    "output": 874,
+    "turns": 156
+   },
+   "ORDERS": {
+    "cacheReadIntercept": 17087,
+    "cacheReadSlope": 8160,
+    "cacheWriteIntercept": 1149,
+    "cacheWriteSlope": -2,
+    "calls": 1.02,
+    "inputIntercept": 18239,
+    "inputMax": 108822,
+    "inputMin": 16225,
+    "inputSlope": 8158,
+    "output": 364,
+    "turns": 82
+   }
+  },
+  "global.anthropic.claude-sonnet-5-5": {
+   "DIARY": {
+    "cacheReadIntercept": 15007,
+    "cacheReadSlope": 4782,
+    "cacheWriteIntercept": 1746,
+    "cacheWriteSlope": 9,
+    "calls": 1.07,
+    "inputIntercept": 16757,
+    "inputMax": 78831,
+    "inputMin": 17484,
+    "inputSlope": 4791,
+    "output": 238,
+    "turns": 29
+   },
+   "NEGOTIATION": {
+    "cacheReadIntercept": 12599,
+    "cacheReadSlope": 5214,
+    "cacheWriteIntercept": 2826,
+    "cacheWriteSlope": -226,
+    "calls": 1.03,
+    "inputIntercept": 15429,
+    "inputMax": 74609,
+    "inputMin": 14359,
+    "inputSlope": 4988,
+    "output": 170,
+    "turns": 60
+   },
+   "ORDERS": {
+    "cacheReadIntercept": 14251,
+    "cacheReadSlope": 5399,
+    "cacheWriteIntercept": 864,
+    "cacheWriteSlope": -7,
+    "calls": 1.0,
+    "inputIntercept": 15119,
+    "inputMax": 76756,
+    "inputMin": 15669,
+    "inputSlope": 5392,
+    "output": 208,
+    "turns": 32
+   }
+  },
+  "global.openai.gpt-5.6-terra": {
+   "DIARY": {
+    "cacheReadIntercept": 11677,
+    "cacheReadSlope": 1980,
+    "cacheWriteIntercept": 958,
+    "cacheWriteSlope": 31,
+    "calls": 1.01,
+    "inputIntercept": 12637,
+    "inputMax": 67571,
+    "inputMin": 9857,
+    "inputSlope": 2011,
+    "output": 267,
+    "turns": 134
+   },
+   "NEGOTIATION": {
+    "cacheReadIntercept": 13184,
+    "cacheReadSlope": 1537,
+    "cacheWriteIntercept": 342,
+    "cacheWriteSlope": 353,
+    "calls": 1.0,
+    "inputIntercept": 13527,
+    "inputMax": 63170,
+    "inputMin": 7415,
+    "inputSlope": 1889,
+    "output": 383,
+    "turns": 252
+   },
+   "ORDERS": {
+    "cacheReadIntercept": 16261,
+    "cacheReadSlope": 1886,
+    "cacheWriteIntercept": 377,
+    "cacheWriteSlope": -4,
+    "calls": 1.11,
+    "inputIntercept": 16640,
+    "inputMax": 67466,
+    "inputMin": 8855,
+    "inputSlope": 1881,
+    "output": 197,
+    "turns": 119
+   }
+  },
+  "global.openai.gpt-6-luna": {
+   "DIARY": {
+    "cacheReadIntercept": 5984,
+    "cacheReadSlope": 3314,
+    "cacheWriteIntercept": 913,
+    "cacheWriteSlope": 8,
+    "calls": 1.0,
+    "inputIntercept": 6899,
+    "inputMax": 45453,
+    "inputMin": 10214,
+    "inputSlope": 3323,
+    "output": 228,
+    "turns": 12
+   },
+   "NEGOTIATION": {
+    "cacheReadIntercept": 6548,
+    "cacheReadSlope": 3481,
+    "cacheWriteIntercept": 1705,
+    "cacheWriteSlope": -107,
+    "calls": 1.0,
+    "inputIntercept": 8255,
+    "inputMax": 42484,
+    "inputMin": 8032,
+    "inputSlope": 3374,
+    "output": 563,
+    "turns": 24
+   },
+   "ORDERS": {
+    "cacheReadIntercept": 8525,
+    "cacheReadSlope": 3384,
+    "cacheWriteIntercept": 579,
+    "cacheWriteSlope": -11,
+    "calls": 1.0,
+    "inputIntercept": 9106,
+    "inputMax": 43515,
+    "inputMin": 9367,
+    "inputSlope": 3373,
+    "output": 406,
+    "turns": 11
+   }
+  },
+  "global.openai.gpt-6-sol": {
+   "DIARY": {
+    "cacheReadIntercept": 28461,
+    "cacheReadSlope": 1426,
+    "cacheWriteIntercept": 970,
+    "cacheWriteSlope": 2,
+    "calls": 1.0,
+    "inputIntercept": 29434,
+    "inputMax": 72176,
+    "inputMin": 15104,
+    "inputSlope": 1428,
+    "output": 473,
+    "turns": 36
+   },
+   "NEGOTIATION": {
+    "cacheReadIntercept": 27853,
+    "cacheReadSlope": 986,
+    "cacheWriteIntercept": 390,
+    "cacheWriteSlope": 410,
+    "calls": 1.0,
+    "inputIntercept": 28246,
+    "inputMax": 69421,
+    "inputMin": 12037,
+    "inputSlope": 1397,
+    "output": 463,
+    "turns": 75
+   },
+   "ORDERS": {
+    "cacheReadIntercept": 31082,
+    "cacheReadSlope": 1326,
+    "cacheWriteIntercept": 635,
+    "cacheWriteSlope": -7,
+    "calls": 1.0,
+    "inputIntercept": 31719,
+    "inputMax": 70969,
+    "inputMin": 14270,
+    "inputSlope": 1319,
+    "output": 232,
+    "turns": 39
+   }
+  },
+  "global.openai.gpt-6.1-terra": {
+   "DIARY": {
+    "cacheReadIntercept": 20371,
+    "cacheReadSlope": 1638,
+    "cacheWriteIntercept": 957,
+    "cacheWriteSlope": 2,
+    "calls": 1.0,
+    "inputIntercept": 21330,
+    "inputMax": 69151,
+    "inputMin": 11254,
+    "inputSlope": 1640,
+    "output": 227,
+    "turns": 55
+   },
+   "NEGOTIATION": {
+    "cacheReadIntercept": 20109,
+    "cacheReadSlope": 1205,
+    "cacheWriteIntercept": 127,
+    "cacheWriteSlope": 392,
+    "calls": 1.0,
+    "inputIntercept": 20238,
+    "inputMax": 65078,
+    "inputMin": 8406,
+    "inputSlope": 1597,
+    "output": 388,
+    "turns": 111
+   },
+   "ORDERS": {
+    "cacheReadIntercept": 20547,
+    "cacheReadSlope": 1668,
+    "cacheWriteIntercept": 647,
+    "cacheWriteSlope": -2,
+    "calls": 1.02,
+    "inputIntercept": 21195,
+    "inputMax": 68026,
+    "inputMin": 10287,
+    "inputSlope": 1666,
+    "output": 210,
+    "turns": 47
+   }
+  },
+  "global.xai.grok-4.7": {
+   "DIARY": {
+    "cacheReadIntercept": 49247,
+    "cacheReadSlope": 3377,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.01,
+    "inputIntercept": 52486,
+    "inputMax": 151511,
+    "inputMin": 18692,
+    "inputSlope": 3383,
+    "output": 2713,
+    "turns": 128
+   },
+   "NEGOTIATION": {
+    "cacheReadIntercept": 45224,
+    "cacheReadSlope": 2772,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.0,
+    "inputIntercept": 48263,
+    "inputMax": 143251,
+    "inputMin": 7674,
+    "inputSlope": 3289,
+    "output": 2427,
+    "turns": 244
+   },
+   "ORDERS": {
+    "cacheReadIntercept": 51962,
+    "cacheReadSlope": 3260,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.02,
+    "inputIntercept": 55159,
+    "inputMax": 149274,
+    "inputMin": 17657,
+    "inputSlope": 3185,
+    "output": 1097,
+    "turns": 123
+   }
+  },
+  "google.gemma-4-26b-a4b": {
+   "DIARY": {
+    "cacheReadIntercept": 1363,
+    "cacheReadSlope": 1359,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.04,
+    "inputIntercept": 3008,
+    "inputMax": 49029,
+    "inputMin": 8707,
+    "inputSlope": 3892,
+    "output": 459,
+    "turns": 125
+   },
+   "NEGOTIATION": {
+    "cacheReadIntercept": -3606,
+    "cacheReadSlope": 4077,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.15,
+    "inputIntercept": 5951,
+    "inputMax": 67873,
+    "inputMin": 7276,
+    "inputSlope": 4924,
+    "output": 195,
+    "turns": 183
+   },
+   "ORDERS": {
+    "cacheReadIntercept": 1243,
+    "cacheReadSlope": 2762,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.44,
+    "inputIntercept": 7159,
+    "inputMax": 76644,
+    "inputMin": 8001,
+    "inputSlope": 5867,
+    "output": 84,
+    "turns": 116
+   }
+  },
+  "google.gemma-4-31b": {
+   "DIARY": {
+    "cacheReadIntercept": -788,
+    "cacheReadSlope": 504,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.01,
+    "inputIntercept": 4653,
+    "inputMax": 38309,
+    "inputMin": 9095,
+    "inputSlope": 3116,
+    "output": 292,
+    "turns": 125
+   },
+   "NEGOTIATION": {
+    "cacheReadIntercept": -387,
+    "cacheReadSlope": 304,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.02,
+    "inputIntercept": 7979,
+    "inputMax": 37398,
+    "inputMin": 7279,
+    "inputSlope": 2969,
+    "output": 163,
+    "turns": 188
+   },
+   "ORDERS": {
+    "cacheReadIntercept": 813,
+    "cacheReadSlope": 382,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.4,
+    "inputIntercept": 10617,
+    "inputMax": 63777,
+    "inputMin": 9132,
+    "inputSlope": 3965,
+    "output": 96,
+    "turns": 111
+   }
+  },
+  "openai.gpt-oss-120b": {
+   "DIARY": {
+    "cacheReadIntercept": -3507,
+    "cacheReadSlope": 2600,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.46,
+    "inputIntercept": 7935,
+    "inputMax": 74789,
+    "inputMin": 8828,
+    "inputSlope": 5389,
+    "output": 1063,
+    "turns": 105
+   },
+   "NEGOTIATION": {
+    "cacheReadIntercept": -2566,
+    "cacheReadSlope": 2489,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.18,
+    "inputIntercept": 4122,
+    "inputMax": 91670,
+    "inputMin": 7482,
+    "inputSlope": 6886,
+    "output": 1123,
+    "turns": 161
+   },
+   "ORDERS": {
+    "cacheReadIntercept": -4184,
+    "cacheReadSlope": 3302,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.22,
+    "inputIntercept": 3350,
+    "inputMax": 98586,
+    "inputMin": 8009,
+    "inputSlope": 6970,
+    "output": 699,
+    "turns": 104
+   }
+  },
+  "qwen.qwen3-32b": {
+   "DIARY": {
+    "cacheReadIntercept": 4471,
+    "cacheReadSlope": 1268,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.02,
+    "inputIntercept": 9801,
+    "inputMax": 31707,
+    "inputMin": 9388,
+    "inputSlope": 2078,
+    "output": 249,
+    "turns": 116
+   },
+   "NEGOTIATION": {
+    "cacheReadIntercept": 5218,
+    "cacheReadSlope": 1131,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.04,
+    "inputIntercept": 10704,
+    "inputMax": 30905,
+    "inputMin": 7869,
+    "inputSlope": 2252,
+    "output": 162,
+    "turns": 182
+   },
+   "ORDERS": {
+    "cacheReadIntercept": 8095,
+    "cacheReadSlope": 1780,
+    "cacheWriteIntercept": 0,
+    "cacheWriteSlope": 0,
+    "calls": 1.44,
+    "inputIntercept": 18033,
+    "inputMax": 52319,
+    "inputMin": 9429,
+    "inputSlope": 1977,
+    "output": 127,
+    "turns": 100
+   }
+  }
+ },
+ "narratorModelId": "global.anthropic.claude-haiku-5-5",
+ "range": {
+  "high": 1.12,
+  "low": 0.82
+ },
+ "source": {
+  "backtestGames": 13,
+  "games": 19,
+  "logicalTurns": 4189,
+  "promptVersion": "v2",
+  "stages": [
+   "prod",
+   "dev"
+  ]
+ }
+}

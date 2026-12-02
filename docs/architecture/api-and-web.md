@@ -35,12 +35,25 @@
 - CORS: the allowed origin is the CloudFront domain serving the Cloudscape SPA, with the Cognito
   auth header allowed.
 
-**Pre-flight cost estimate** (in `create_game`, before `StartExecution`): using the resolved
-`GameConfig`'s power roster and timing settings (`maxGameTurns` scales the number of movement and
-adjustment phases; `maxNegotiationRounds`, `maxMessagesPerAgentPerRound`, and `orderRetryLimit`
-scale the calls per phase), plus rough token estimates per call and the static pricing table, compute an estimated cost range. If `budget.maxSpendUsd` is unrealistically
-low (would almost certainly hit `BUDGET_STOPPED` immediately) or suspiciously high relative to
-expected cost, the response includes a warning rather than silently proceeding.
+**Pre-flight cost estimate** (in `create_game`, before `StartExecution`; `lib/api/cost_estimate.py`):
+priced from measured tokens per model per logical turn, not guesses. For every power the
+estimator walks `maxGameTurns` years (spring and fall movement plus winter adjustment) and adds the
+turns a power takes in each: `maxNegotiationRounds` negotiation turns per movement phase, a diary
+entry, and an order turn (plus rare retreats), with one Narrator turn per movement phase. Each turn's
+tokens come from `lib/config/model-cost-profile.json`: per model and turn kind, the prompt (and the
+cache-read/write part of it) grows linearly with the season index because the agent's session history
+accumulates, capped at the largest size observed, plus the mean output. Prices still come from
+`model-catalog.json`; powers on subscription billing are left out of the USD estimate. Models without
+measurements use a pooled default profile. The reported
+min/max is the expected cost scaled by the p10/p90 of actual/estimated cost over completed games.
+If `budget.maxSpendUsd` is below the minimum or more than 5x the maximum, the response includes a
+warning rather than silently proceeding.
+
+Regenerate the profile after changing prompts, models or defaults that move token usage:
+`PYTHONPATH=lib python -m scripts.build_cost_profile --stage prod --stage dev --prompt-version v2`
+(reads each stage's Games and Frames tables; games recorded before token telemetry are skipped, and
+`--prompt-version` keeps only games run with the current prompts so the profile reflects the current
+context growth).
 
 ## Cognito
 

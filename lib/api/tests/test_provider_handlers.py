@@ -7,6 +7,7 @@ import pytest
 from moto import mock_aws
 
 from api import create_game, get_config
+from api.cost_estimate import estimate_cost
 from config import game_config
 from config.catalog import load_catalog
 from config.game_config import merge_game_config
@@ -127,10 +128,12 @@ def test_subscription_models_are_excluded_from_the_estimate_with_a_warning(
         },
     }
     event = {**_EVENT, "body": json.dumps(only_subscription)}
+    event_config = merge_game_config(only_subscription)
     response = _create(monkeypatch, event)
 
     body = json.loads(response["body"])
-    assert body["costEstimateUsd"] == {"minimum": 0.0, "maximum": 0.0}
+    # Only the (metered) narrator remains in the estimate.
+    assert body["costEstimateUsd"] == estimate_cost({**event_config, "powers": {}})
     assert sorted(body["unmeteredPowers"]) == sorted(merge_game_config()["powers"])
     assert "subscription billing" in body["warning"]
 
