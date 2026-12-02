@@ -112,9 +112,9 @@ see [../development.md](../development.md#external-model-providers).
 
 `setup-agentic-developer.sh` writes the profile to `~/.aws-ai-diplomacy` (not your real `~/.aws`)
 on the **host**. The devcontainer does not bind-mount that directory (or any other host `~/.aws`)
-into the container: `~/.aws` inside the container starts empty and is not persisted across
-rebuilds (see [devcontainer.json](../../.devcontainer/devcontainer.json), which has no `~/.aws`
-mount). If it mounted your real `~/.aws`, the container — and anything running in it, including
+into the container: `~/.aws` inside the container starts empty. The container's home directory is
+a named Docker volume (see [devcontainer.json](../../.devcontainer/devcontainer.json)), so whatever
+you copy in survives restarts and rebuilds, but it is never shared with the host. If it mounted your real `~/.aws`, the container — and anything running in it, including
 an agent — would see every profile on your host: personal admin credentials, other projects, all
 of it. That defeats the point of scoping `AiDiplomacy-AgenticDeveloper` down to this app's
 resources. Keeping the profile in a dedicated host directory means only the one scoped profile
@@ -122,9 +122,9 @@ ever needs to be copied in, and never anything else from your real `~/.aws`.
 
 ## Using it
 
-`devcontainer.json` sets `AWS_PROFILE=ai-diplomacy` for you, but since the container's `~/.aws` is
-empty on every fresh build, each new/rebuilt **local devcontainer** needs a one-time `aws configure`
-to copy in the credentials `setup-agentic-developer.sh` already created on the host:
+`devcontainer.json` sets `AWS_PROFILE=ai-diplomacy` for you, but the container's `~/.aws` starts
+empty, so a **local devcontainer** needs a one-time `aws configure` to copy in the credentials
+`setup-agentic-developer.sh` already created on the host:
 
 ```bash
 aws configure --profile ai-diplomacy
@@ -135,8 +135,8 @@ aws configure --profile ai-diplomacy
 # Default region name: eu-central-1
 ```
 
-This only has to be repeated when the container is rebuilt (not on every restart, since `~/.aws`
-survives a plain restart of the same container). Once done:
+`~/.aws` lives in the persistent home volume, so this survives restarts and rebuilds; repeat it only
+if you delete the `ai-diplomacy-home` volume (or rotate the access key). Once done:
 
 ```bash
 aws sts get-caller-identity   # should show the AiDiplomacy-AgenticDeveloper user's ARN

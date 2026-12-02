@@ -26,6 +26,9 @@ See [docs/architecture/README.md](docs/architecture/README.md) for the component
 
 ## Getting started
 
+New machine or new AWS account? Follow [docs/installation.md](docs/installation.md) for the
+step-by-step setup (tooling, arm64 binfmt, Bedrock access, CDK bootstrap, deploy).
+
 See [AGENTS.md](AGENTS.md) for the full build, test, and workflow guide, including devcontainer
 setup, running the Python/CDK test suites, and the branch + pull request workflow. The `Makefile`
 at the repo root documents the common commands (`make help`).
