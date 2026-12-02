@@ -42,7 +42,7 @@ def main() -> None:
     frames_table_name = _physical_resource_id(
         f"AiDiplomacy-Data-{args.stage}", "Frames", "AWS::DynamoDB::Table", args.region
     )
-    frames = fetch_frames(frames_table_name, args.game_id)
+    frames = fetch_frames(frames_table_name, args.game_id, args.region)
     write_frames(frames, args.output)
     print(f"wrote {len(frames)} frames to {args.output}")
 

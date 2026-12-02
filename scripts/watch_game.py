@@ -21,8 +21,8 @@ _UNIT_LABEL = {"ARMY": "A", "FLEET": "F"}
 
 
 def _format_order(order: dict[str, Any]) -> str:
-    order_type = order["type"]
-    location = order["location"]
+    order_type = order.get("type", "?")
+    location = order.get("location", "?")
     if order_type == "BUILD":
         unit_value = order.get("unitType")
         unit_type = (
@@ -34,9 +34,9 @@ def _format_order(order: dict[str, Any]) -> str:
     if order_type == "HOLD":
         return f"HOLD {location}"
     if order_type == "MOVE":
-        return f"MOVE {location} -> {order['destination']}"
+        return f"MOVE {location} -> {order.get('destination')}"
     if order_type == "SUPPORT":
-        return f"SUPPORT {location} -> {order['destination']}"
+        return f"SUPPORT {location} -> {order.get('destination')}"
     return f"{order_type} {location}"
 
 
@@ -89,28 +89,44 @@ def _describe_line(frame: dict[str, Any]) -> str:
     return f"  [{frame_type}] {payload_map}"
 
 
+def _query_after(table: Any, game_id: str, last_sk: str) -> list[dict[str, Any]]:
+    """Every frame after ``last_sk`` in sort-key order, following DynamoDB's pagination."""
+    query: dict[str, Any] = {
+        "KeyConditionExpression": "PK = :pk AND SK > :sk",
+        "ExpressionAttributeValues": {":pk": f"GAME#{game_id}", ":sk": last_sk},
+    }
+    items: list[dict[str, Any]] = []
+    while True:
+        response = table.query(**query)
+        items.extend(response.get("Items", []))
+        if "LastEvaluatedKey" not in response:
+            return sorted(items, key=lambda item: item["SK"])
+        query["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+
+
 def watch(
     frames_table_name: str,
     game_id: str,
     stepfunctions: Any,
     execution_arn: str | None,
     poll_interval: int,
+    region: str | None = None,
 ) -> None:
-    table = boto3.resource("dynamodb").Table(frames_table_name)
+    table = boto3.resource("dynamodb", region_name=region).Table(frames_table_name)
     last_sk = "#"
-    last_status = None
-    while True:
-        response = table.query(
-            KeyConditionExpression="PK = :pk AND SK > :sk",
-            ExpressionAttributeValues={":pk": f"GAME#{game_id}", ":sk": last_sk},
-        )
-        items = sorted(response.get("Items", []), key=lambda item: item["SK"])
+
+    def print_new_frames() -> None:
+        nonlocal last_sk
+        items = _query_after(table, game_id, last_sk)
         for item in items:
             timestamp = datetime.now(UTC).strftime("%H:%M:%S")
             print(f"[{timestamp}] {_describe_line(item)}")
         if items:
             last_sk = items[-1]["SK"]
 
+    last_status = None
+    while True:
+        print_new_frames()
         status = None
         if execution_arn is not None:
             status = stepfunctions.describe_execution(executionArn=execution_arn)["status"]
@@ -118,6 +134,8 @@ def watch(
                 print(f"[{datetime.now(UTC).strftime('%H:%M:%S')}] execution status={status}")
                 last_status = status
         if status in _TERMINAL_STATUSES:
+            # Frames written after the last query but before the execution ended (GAME_END).
+            print_new_frames()
             return
         time.sleep(poll_interval)
 
@@ -144,7 +162,14 @@ def main() -> None:
 
     print(f"watching gameId={args.game_id} (frames table={frames_table_name})")
     try:
-        watch(frames_table_name, args.game_id, stepfunctions, execution_arn, args.poll_interval)
+        watch(
+            frames_table_name,
+            args.game_id,
+            stepfunctions,
+            execution_arn,
+            args.poll_interval,
+            args.region,
+        )
     except KeyboardInterrupt:
         print("stopped watching (game may still be running)")
 

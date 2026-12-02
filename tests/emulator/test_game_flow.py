@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from config.game_config import merge_game_config
 from engine.adjudicator import initialize_standard_game
 from tests.emulator.app import Deploy, GameRun, api_event
 
@@ -83,6 +84,15 @@ def test_two_year_game_completes_and_api_reports_completed(deploy: Deploy) -> No
     assert run.meta["stats"]["endReason"] == "TURN_LIMIT"
     assert run.meta["stats"]["frameCount"] == len(run.frames)
     assert run.meta["stats"]["turnCount"] == 4
+
+
+def test_a_game_started_without_the_api_still_passes_the_budget_gate(deploy: Deploy) -> None:
+    # `scripts/run_smoke_game.py` starts executions directly; CheckSpend needs the META item.
+    app = deploy()
+    run = app.play_without_api(merge_game_config(SHORT_GAME))
+
+    _assert_ended_naturally(run)
+    assert run.meta["resolvedConfig"]["budget"]["maxSpendUsd"] > 0
 
 
 @pytest.mark.parametrize(("not_ready", "expected_rounds"), [(False, [1]), (True, [1, 2, 3])])
