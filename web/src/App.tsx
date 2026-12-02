@@ -134,6 +134,7 @@ function Shell() {
         navigation={
           <>
             <SideNavigation
+              header={{ text: "Menu", href: "/" }}
               activeHref={window.location.pathname}
               items={navItems}
               onFollow={(event) => {
