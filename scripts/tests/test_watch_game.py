@@ -79,15 +79,18 @@ def test_watch_resumes_after_the_last_seen_frame_and_prints_each_frame_once(
 ) -> None:
     first = {"SK": "FRAME#00001", "type": "BOARD_STATE", "payload": {"phase": "1901-SPRING"}}
     second = {"SK": "FRAME#00002", "type": "RESOLUTION", "payload": {}}
-    pages = [[second, first], [], [{"SK": "FRAME#00003", "type": "ELIMINATION", "payload": {"powers": ["GERMANY"]}}]]
+    third = {"SK": "FRAME#00003", "type": "ELIMINATION", "payload": {"powers": ["GERMANY"]}}
+    pages = [[second, first], [], [third], []]
 
     queries, sleeps = _watch_with_pages(monkeypatch, pages, ["RUNNING", "RUNNING", "SUCCEEDED"])
 
     # Each poll asks only for frames after the newest one already printed.
+    # The last query is the final drain once the execution has ended.
     assert [q["ExpressionAttributeValues"][":sk"] for q in queries] == [
         "#",
         "FRAME#00002",
         "FRAME#00002",
+        "FRAME#00003",
     ]
     assert {q["ExpressionAttributeValues"][":pk"] for q in queries} == {"GAME#game-123"}
     assert sleeps == [7, 7]
@@ -103,7 +106,53 @@ def test_watch_resumes_after_the_last_seen_frame_and_prints_each_frame_once(
 def test_watch_stops_at_every_terminal_status(
     monkeypatch: pytest.MonkeyPatch, terminal: str
 ) -> None:
-    queries, sleeps = _watch_with_pages(monkeypatch, [[]], [terminal])
+    queries, sleeps = _watch_with_pages(monkeypatch, [[], []], [terminal])
 
-    assert len(queries) == 1
+    assert len(queries) == 2  # one poll and the final drain
     assert sleeps == []
+
+
+def test_watch_prints_frames_written_between_the_last_poll_and_the_terminal_status(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    game_end = {"SK": "FRAME#00002", "type": "GAME_END", "payload": {"reason": "TURN_LIMIT"}}
+    first = {"SK": "FRAME#00001", "type": "BOARD_STATE", "payload": {"phase": "1901-SPRING"}}
+
+    _watch_with_pages(monkeypatch, [[first], [game_end]], ["SUCCEEDED"])
+
+    assert "GAME END" in capsys.readouterr().out
+
+
+def test_watch_follows_query_pagination(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    frames = [
+        {"SK": f"FRAME#{n:05d}", "type": "NARRATION", "payload": {"overview": f"o{n}"}}
+        for n in (1, 2, 3)
+    ]
+    responses = iter(
+        [
+            {"Items": frames[:2], "LastEvaluatedKey": {"SK": "FRAME#00002"}},
+            {"Items": frames[2:]},
+            {"Items": []},
+        ]
+    )
+    queries: list[dict[str, Any]] = []
+
+    def query(**kwargs: Any) -> dict[str, Any]:
+        queries.append(dict(kwargs))
+        return next(responses)
+
+    table = Mock()
+    table.query.side_effect = query
+    resource = Mock()
+    resource.Table.return_value = table
+    monkeypatch.setattr("scripts.watch_game.boto3.resource", Mock(return_value=resource))
+    stepfunctions = Mock()
+    stepfunctions.describe_execution.return_value = {"status": "SUCCEEDED"}
+
+    watch("FramesTableName", "game-123", stepfunctions, "arn:execution", poll_interval=1)
+
+    out = capsys.readouterr().out
+    assert all(f"o{n}" in out for n in (1, 2, 3))
+    assert queries[1]["ExclusiveStartKey"] == {"SK": "FRAME#00002"}

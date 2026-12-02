@@ -5,8 +5,9 @@ Usage: PYTHONPATH=lib python -m scripts.run_smoke_game --stage dev --max-game-tu
 (`PYTHONPATH=lib` is needed because agents/api/config live under `lib/` — see pyproject.toml;
 running without it fails with ``ModuleNotFoundError: No module named 'config'``.)
 
-Bypasses the API (no Cognito token needed) by starting the Step Functions execution directly,
-using the deployed default game config with negotiation shortened for speed and cost. This makes
+Bypasses the HTTP API (no Cognito token needed) but starts the game the way `POST /games` does
+(`api.create_game.start_game`: the game's META item, then the Step Functions execution), using the
+stage's default game config from SSM with negotiation shortened for speed and cost. This makes
 real Bedrock/AgentCore calls and incurs real spend; keep --max-negotiation-rounds and
 --max-messages-per-round low unless a fuller run is intended.
 """
@@ -16,11 +17,13 @@ from __future__ import annotations
 import argparse
 import json
 import time
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
 import boto3
 
+from api.create_game import start_game
 from config.game_config import merge_game_config
 
 _TERMINAL_STATUSES = {"SUCCEEDED", "FAILED", "TIMED_OUT", "ABORTED"}
@@ -47,9 +50,24 @@ def _physical_resource_id(
     return str(matches[0]["PhysicalResourceId"])
 
 
+def _stage_default_config(stage: str, region: str) -> dict[str, Any]:
+    """The default game config deployed for the stage (the one `POST /games` merges onto)."""
+    parameter = boto3.client("ssm", region_name=region).get_parameter(
+        Name=f"/ai-diplomacy/{stage}/default-game-config"
+    )
+    config = json.loads(parameter["Parameter"]["Value"])
+    if not isinstance(config, dict):
+        raise ValueError(f"Default game config for stage {stage} is not a JSON object")
+    return config
+
+
 def _resolve_config(
-    max_negotiation_rounds: int, max_messages_per_round: int, max_game_turns: int
+    max_negotiation_rounds: int,
+    max_messages_per_round: int,
+    max_game_turns: int,
+    defaults: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Merge the shortened timing onto the stage defaults (the bundled ones when not given)."""
     return merge_game_config(
         {
             "timing": {
@@ -57,8 +75,30 @@ def _resolve_config(
                 "maxMessagesPerAgentPerRound": max_messages_per_round,
                 "maxGameTurns": max_game_turns,
             }
-        }
+        },
+        defaults=defaults,
     )
+
+
+def _start_game(
+    *,
+    games_table_name: str,
+    state_machine_arn: str,
+    game_id: str,
+    config: Mapping[str, Any],
+    region: str,
+) -> str:
+    """Create the game and start its execution exactly as the API does; return the execution ARN."""
+    start_game(
+        games_table=boto3.resource("dynamodb", region_name=region).Table(games_table_name),
+        stepfunctions=boto3.client("stepfunctions", region_name=region),
+        state_machine_arn=state_machine_arn,
+        game_id=game_id,
+        resolved_config=config,
+        created_by="run_smoke_game",
+    )
+    # Execution names are game ids, so the ARN follows from the state machine's.
+    return f"{state_machine_arn.replace(':stateMachine:', ':execution:')}:{game_id}"
 
 
 def _wait_for_execution(
@@ -79,8 +119,8 @@ def _wait_for_execution(
         time.sleep(poll_interval)
 
 
-def _frame_summary(frames_table_name: str, game_id: str) -> dict[str, Any]:
-    table = boto3.resource("dynamodb").Table(frames_table_name)
+def _frame_summary(frames_table_name: str, game_id: str, region: str) -> dict[str, Any]:
+    table = boto3.resource("dynamodb", region_name=region).Table(frames_table_name)
     items: list[dict[str, Any]] = []
     query: dict[str, Any] = {
         "KeyConditionExpression": "PK = :pk",
@@ -130,7 +170,10 @@ def main() -> None:
 
     game_id = args.game_id or f"smoke-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}"
     config = _resolve_config(
-        args.max_negotiation_rounds, args.max_messages_per_round, args.max_game_turns
+        args.max_negotiation_rounds,
+        args.max_messages_per_round,
+        args.max_game_turns,
+        defaults=_stage_default_config(args.stage, args.region),
     )
     state_machine_arn = _physical_resource_id(
         f"AiDiplomacy-Orchestration-{args.stage}",
@@ -138,29 +181,35 @@ def main() -> None:
         "AWS::StepFunctions::StateMachine",
         args.region,
     )
+    games_table_name = _physical_resource_id(
+        f"AiDiplomacy-Data-{args.stage}", "Games", "AWS::DynamoDB::Table", args.region
+    )
     frames_table_name = _physical_resource_id(
         f"AiDiplomacy-Data-{args.stage}", "Frames", "AWS::DynamoDB::Table", args.region
     )
 
     print(f"gameId: {game_id}")
     print(f"stateMachineArn: {state_machine_arn}")
+    print(f"gamesTable: {games_table_name}")
     print(f"framesTable: {frames_table_name}")
     print(f"config: {json.dumps(config, sort_keys=True)}")
     if args.dry_run:
         return
 
-    stepfunctions = boto3.client("stepfunctions", region_name=args.region)
-    execution = stepfunctions.start_execution(
-        stateMachineArn=state_machine_arn,
-        name=game_id,
-        input=json.dumps({"gameId": game_id, "config": config}),
+    execution_arn = _start_game(
+        games_table_name=games_table_name,
+        state_machine_arn=state_machine_arn,
+        game_id=game_id,
+        config=config,
+        region=args.region,
     )
-    print(f"executionArn: {execution['executionArn']}")
+    print(f"executionArn: {execution_arn}")
 
+    stepfunctions = boto3.client("stepfunctions", region_name=args.region)
     description = _wait_for_execution(
-        stepfunctions, execution["executionArn"], args.poll_interval, args.timeout
+        stepfunctions, execution_arn, args.poll_interval, args.timeout
     )
-    summary = _frame_summary(frames_table_name, game_id)
+    summary = _frame_summary(frames_table_name, game_id, args.region)
     print(json.dumps({"status": description["status"], **summary}, indent=2, sort_keys=True))
     if description["status"] != "SUCCEEDED":
         raise SystemExit(1)

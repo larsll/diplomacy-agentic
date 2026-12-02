@@ -54,8 +54,9 @@ credentials needed for the base checks.
 `scripts/` contains tools that talk to a **deployed stage** (real Step Functions execution, real
 Bedrock/AgentCore calls — they incur real spend):
 
-- `run_smoke_game.py` — starts a state-machine execution directly (bypasses the API/Cognito),
-  waits for a terminal status, and prints a frame-count summary. `--max-game-turns 1` runs a single
+- `run_smoke_game.py` — starts a game directly (bypasses the API/Cognito) the way `POST /games`
+  does: the stage's default config from SSM, the game's META item (the budget gate needs it), then
+  the state-machine execution. It waits for a terminal status and prints a frame-count summary. `--max-game-turns 1` runs a single
   year (3 seasons). Keep `--max-negotiation-rounds` / `--max-messages-per-round` low unless a fuller
   run is intended.
 - `watch_game.py` — polls a game's frames and prints them as they land (handy while a run is in

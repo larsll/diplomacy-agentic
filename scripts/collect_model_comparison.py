@@ -36,6 +36,8 @@ from api.get_game import _add_usage, _empty_spend, _frame_actor, _logical_turn_k
 from scripts.report_game import fetch_frames
 from scripts.run_smoke_game import _physical_resource_id
 
+# The tree export_showcase_data reads its raw games from (its DEFAULT_RAW_DIR is `<this>/raw`).
+DEFAULT_OUT_DIR = Path("docs/evaluation/data")
 TERMINAL_STATUSES = frozenset({"COMPLETED", "FAILED", "ABORTED", "BUDGET_STOPPED"})
 DEFAULT_UNSCORED_MODELS = ("qwen.qwen3-32b",)
 
@@ -136,7 +138,11 @@ def fetch_game(stage: str, region: str, game_id: str) -> dict[str, Any]:
         raise LookupError(f"Game {game_id} not found in stage {stage}")
     # The creator's Cognito subject is an account identifier the analysis does not need.
     meta.pop("createdBy", None)
-    return {"gameId": game_id, "meta": meta, "frames": fetch_frames(frames_table_name, game_id)}
+    return {
+        "gameId": game_id,
+        "meta": meta,
+        "frames": fetch_frames(frames_table_name, game_id, region),
+    }
 
 
 def _json_default(value: Any) -> Any:
@@ -468,7 +474,7 @@ def main() -> None:
         dest="game_ids",
         help="Repeat once per game, in experiment game order (game 1 first).",
     )
-    parser.add_argument("--out-dir", type=Path, default=Path("docs/experiment/data"))
+    parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     parser.add_argument(
         "--unscored-model",
         action="append",

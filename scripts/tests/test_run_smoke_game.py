@@ -8,6 +8,8 @@ from scripts.run_smoke_game import (
     _frame_summary,
     _physical_resource_id,
     _resolve_config,
+    _stage_default_config,
+    _start_game,
     _wait_for_execution,
 )
 
@@ -20,6 +22,63 @@ def test_resolve_config_overrides_only_timing_fields() -> None:
     assert config["timing"]["maxGameTurns"] == 3
     assert config["timing"]["orderRetryLimit"] == 2
     assert config["map"] == "standard"
+
+
+def test_resolve_config_merges_onto_the_given_stage_defaults() -> None:
+    defaults = _resolve_config(1, 1, 1)
+    defaults["budget"] = {"maxSpendUsd": 42.0}
+    defaults["promptVersion"] = "stage-v9"
+
+    config = _resolve_config(2, 3, 4, defaults=defaults)
+
+    assert config["budget"] == {"maxSpendUsd": 42.0}
+    assert config["promptVersion"] == "stage-v9"
+    assert config["timing"]["maxGameTurns"] == 4
+
+
+def test_stage_default_config_is_read_from_the_stage_parameter_in_the_region(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ssm = Mock()
+    ssm.get_parameter.return_value = {"Parameter": {"Value": '{"promptVersion": "v7"}'}}
+    client = Mock(return_value=ssm)
+    monkeypatch.setattr("scripts.run_smoke_game.boto3.client", client)
+
+    assert _stage_default_config("dev", "eu-west-1") == {"promptVersion": "v7"}
+    client.assert_called_once_with("ssm", region_name="eu-west-1")
+    ssm.get_parameter.assert_called_once_with(Name="/ai-diplomacy/dev/default-game-config")
+
+
+def test_start_game_writes_the_meta_item_before_starting_in_the_given_region(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    table = Mock()
+    table.put_item.side_effect = lambda **_: calls.append("put_item")
+    resource = Mock()
+    resource.Table.return_value = table
+    stepfunctions = Mock()
+    stepfunctions.start_execution.side_effect = lambda **_: calls.append("start_execution")
+    resource_factory = Mock(return_value=resource)
+    client_factory = Mock(return_value=stepfunctions)
+    monkeypatch.setattr("scripts.run_smoke_game.boto3.resource", resource_factory)
+    monkeypatch.setattr("scripts.run_smoke_game.boto3.client", client_factory)
+
+    arn = _start_game(
+        games_table_name="GamesTable",
+        state_machine_arn="arn:aws:states:eu-west-1:1:stateMachine:Game",
+        game_id="smoke-1",
+        config=_resolve_config(1, 1, 1),
+        region="eu-west-1",
+    )
+
+    assert arn == "arn:aws:states:eu-west-1:1:execution:Game:smoke-1"
+    assert calls == ["put_item", "start_execution"]
+    resource_factory.assert_called_once_with("dynamodb", region_name="eu-west-1")
+    client_factory.assert_called_once_with("stepfunctions", region_name="eu-west-1")
+    item = table.put_item.call_args.kwargs["Item"]
+    assert item["PK"] == "GAME#smoke-1"
+    assert item["resolvedConfig"]["budget"]["maxSpendUsd"] is not None
 
 
 def test_wait_for_execution_polls_until_terminal_status(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -138,7 +197,7 @@ def test_frame_summary_counts_types_and_collects_degraded_events(
     resource.Table.return_value = table
     monkeypatch.setattr("scripts.run_smoke_game.boto3.resource", Mock(return_value=resource))
 
-    summary = _frame_summary("FramesTableName", "game-123")
+    summary = _frame_summary("FramesTableName", "game-123", "eu-west-1")
 
     assert summary["totalFrames"] == 3
     assert summary["countsByType"] == {"BOARD_STATE": 1, "DEGRADED_EVENT": 2}
@@ -166,7 +225,7 @@ def test_frame_summary_combines_every_page_of_frames(monkeypatch: pytest.MonkeyP
     resource.Table.return_value = table
     monkeypatch.setattr("scripts.run_smoke_game.boto3.resource", Mock(return_value=resource))
 
-    summary = _frame_summary("FramesTableName", "game-123")
+    summary = _frame_summary("FramesTableName", "game-123", "eu-west-1")
 
     assert summary["totalFrames"] == 4
     assert summary["countsByType"] == {"BOARD_STATE": 1, "MESSAGE": 2, "DEGRADED_EVENT": 1}
