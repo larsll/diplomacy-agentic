@@ -144,6 +144,7 @@ function Shell() {
             </Box>
           ) : undefined
         }
+        navigationWidth={340}
         navigationOpen={navigationOpen}
         onNavigationChange={({ detail }) => setNavigationOpen(detail.open)}
         toolsHide
