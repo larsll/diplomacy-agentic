@@ -133,6 +133,41 @@ catalog's prices, and runs about 1% above the `totalSpendUsd` counter.
 - Costs cover the power seats only. The Narrator's cost ($0.10–$0.21 per game) isn't included, so
   the games' `totalSpendUsd` figures above are higher than the sum of their seats.
 
+### Retries and failures
+
+Per model over its seats, sorted by retry rate, lowest first. A *retry call* is a model call
+beyond the first within one request. A *content* retry is a completed call the harness re-asked
+because its output was invalid or missing; a *technical* retry follows a call that never completed
+(timeout, throttling, provider error). A *degraded turn* is one that fell back to HOLD, DISBAND or
+SKIP.
+
+| Model | Requests | Retry rate | Retry calls | Content | Technical | Calls per request | Degraded turns | Degraded rate |
+|---|---|---|---|---|---|---|---|---|
+| Claude Haiku 5.5 | 583 | 6.2% | 55 | 55 | 0 | 1.09 | 0 | 0.0% |
+| Claude Sonnet 5.5 | 553 | 6.5% | 42 | 42 | 0 | 1.08 | 0 | 0.0% |
+| GPT-6.1 Terra | 704 | 7.2% | 53 | 53 | 0 | 1.08 | 0 | 0.0% |
+| GPT-6 Sol | 683 | 7.2% | 49 | 49 | 0 | 1.07 | 6 | 0.9% |
+| Claude Opus 5.5 | 647 | 8.0% | 53 | 53 | 0 | 1.08 | 0 | 0.0% |
+| GLM-5.3 | 699 | 10.7% | 79 | 79 | 0 | 1.11 | 1 | 0.1% |
+| Mistral Large 4 | 524 | 10.9% | 78 | 78 | 0 | 1.15 | 1 | 0.2% |
+| Gemma 4 31B | 463 | 12.5% | 61 | 61 | 0 | 1.13 | 0 | 0.0% |
+| Kimi K2.6 | 557 | 12.7% | 82 | 82 | 0 | 1.15 | 1 | 0.2% |
+| Qwen3 32B (unscored) | 225 | 12.9% | 54 | 34 | 20 | 1.24 | 18 | 8.0% |
+| Gemma 4 26B | 619 | 20.5% | 150 | 150 | 0 | 1.24 | 3 | 0.5% |
+| **All models** | **6,257** | **10.2%** | **756** | **736** | **20** | **1.12** | **30** | **0.5%** |
+
+- Retry rate is the share of requests that needed at least one retry. Retry figures are computed
+  from the `tokenUsage` on each outcome frame in [`data/raw/`](data/raw), with the same logic as
+  the Retries tab on the Scoreboard page (`web/src/retryStatistics.ts`). Degraded turns come from
+  [`data/seats.csv`](data/seats.csv), and can include turns whose frame carries no token usage.
+- Almost all retries are content retries. The only technical retries (20 failed model calls) are
+  Qwen3 32B's.
+- Gemma 4 26B retries about twice as often as the other models that finished all their games.
+- Of the 30 degraded turns, 19 are `UNEXPECTED_ERROR`, 10 `ILLEGAL_ORDER` and 1
+  `PROVIDER_POLICY_VIOLATION`. By stage: 15 diary, 12 orders, 2 retreats and 1 builds. Qwen3 32B
+  accounts for 18 of them, and GPT-6 Sol's 6 are all diary turns.
+- Differences of a few points between the mid-table retry rates are within the noise of six games.
+
 ### Order complexity mix
 
 Share of each model's movement-phase orders by complexity, over its seats (see
