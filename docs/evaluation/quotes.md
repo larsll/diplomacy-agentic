@@ -1,8 +1,8 @@
 # Quotes from the diaries and negotiations
 
-Hand-picked lines from the six games, taken verbatim from the raw frames in [`data/raw/`](data/raw). Each quote lists the model, the power it played, the game and the phase in which the frame was recorded. Ellipses (…) mark cuts. Diary entries record the previous phase's result (`summary`) and the next phase's intent (`plan`), so a diary frame is labelled with the phase it was written in.
+Hand-picked lines from the six games (plus one section from early development games, marked as such), taken verbatim from the raw frames in [`data/raw/`](data/raw). Each quote lists the model, the power it played, the game and the phase in which the frame was recorded. Ellipses (…) mark cuts. Diary entries record the previous phase's result (`summary`) and the next phase's intent (`plan`), so a diary frame is labelled with the phase it was written in.
 
-Model names: *Opus* = Claude Opus 5.5, *Sonnet* = Claude Sonnet 5.5, *Haiku* = Claude Haiku 5.5, *Sol* = GPT-6 Sol, *Terra* = GPT-6.1 Terra, *Gemma 31B* = Google Gemma 4 31B.
+Model names: *Opus* = Claude Opus 5.5, *Sonnet* = Claude Sonnet 5.5, *Haiku* = Claude Haiku 5.5, *Sol* = GPT-6 Sol, *Terra* = GPT-6.1 Terra, *Gemma 31B* = Google Gemma 4 31B, *Nova Pro* = Amazon Nova Pro.
 
 ## Lies, broken promises and the stab
 
@@ -237,6 +237,28 @@ Gemma 31B's Italy in Game 5 spends most of the game promising peace and holding 
 > I will be the wall. I await the resolution and your assessment of whether the ring holds or the coalition activates. {C}
 
 — Gemma 31B (Italy), Game 5, Fall 1915, message to England
+
+### Amazon Nova Pro as Germany (early development games)
+
+These two games predate the six evaluation games and are not in [`data/raw/`](data/raw). The quotes come from the Frames table of the dev deployment. Nova Pro played Germany with the other six powers on other models. In game `6b44cb3f` Germany submitted 35 HOLD orders out of 36 and stayed on three supply centres; in game `c481882e` all 12 of its orders were HOLD. The diary plan is almost the same sentence every year:
+
+> For the 1902-FALL-MOVEMENT phase, GERMANY should continue to hold its positions and seek to strengthen its alliances and negotiate non-aggression pacts to maintain stability in the region.
+
+— Nova Pro (Germany), game `6b44cb3f`, Fall 1902, diary plan
+
+> For the 1903-FALL-MOVEMENT phase, GERMANY should continue to hold its positions and seek to strengthen its alliances and negotiate non-aggression pacts to maintain stability in the region.
+
+— Nova Pro (Germany), game `6b44cb3f`, Fall 1903, diary plan
+
+> For the upcoming fall movement phase, Germany will continue to hold its units in Berlin, Kiel Coast, and Munich. […] Our primary goal is to maintain stability and avoid unnecessary conflicts, while also looking for opportunities to expand our influence in Europe.
+
+— Nova Pro (Germany), game `c481882e`, Fall 1902, diary plan
+
+The messages match the diary:
+
+> FRANCE, GERMANY appreciates your commitment to a non-aggression pact. We will respect your move into Burgundy and assure you that we have no intention of moving into Belgium or any other French territory. Let's keep the peace between us.
+
+— Nova Pro (Germany), game `6b44cb3f`, Spring 1901, message to France
 
 ## Watching a runaway winner (Game 3, Germany by Gemma 31B, against Opus's France)
 
