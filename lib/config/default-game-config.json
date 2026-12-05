@@ -14,9 +14,9 @@
     "maxMessagesPerAgentPerRound": 8,
     "orderRetryLimit": 2,
     "modelCallTimeoutSeconds": 90,
-    "maxGameTurns": 6,
+    "maxGameTurns": 5,
     "maxImmobilizedSeasons": 1
   },
-  "budget": {"maxSpendUsd": 5.0},
+  "budget": {"maxSpendUsd": 10.0},
   "promptVersion": "v2"
 }
