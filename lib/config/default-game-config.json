@@ -1,12 +1,12 @@
 {
   "map": "standard",
   "powers": {
-    "AUSTRIA": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-sonnet-5", "additionalInstructions": null, "memoryWindowYears": 5},
-    "ENGLAND": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-26b-a4b", "additionalInstructions": null, "memoryWindowYears": 5},
-    "RUSSIA": {"provider": "bedrock-mantle", "modelId": "qwen.qwen3-32b", "additionalInstructions": null, "memoryWindowYears": 5},
-    "GERMANY": {"provider": "bedrock-runtime", "modelId": "global.openai.gpt-5.6-terra", "additionalInstructions": null, "memoryWindowYears": 5},
-    "ITALY": {"provider": "bedrock-runtime", "modelId": "global.xai.grok-4.7", "additionalInstructions": null, "memoryWindowYears": 5},
-    "FRANCE": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-31b", "additionalInstructions": null, "memoryWindowYears": 5},
+    "AUSTRIA": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-sonnet-5-5", "additionalInstructions": null, "memoryWindowYears": 5},
+    "ENGLAND": {"provider": "bedrock-runtime", "modelId": "global.amazon.ergo-1.0", "additionalInstructions": null, "memoryWindowYears": 5},
+    "RUSSIA": {"provider": "bedrock-mantle", "modelId": "google.gemma-4-31b", "additionalInstructions": null, "memoryWindowYears": 5},
+    "GERMANY": {"provider": "bedrock-runtime", "modelId": "global.openai.gpt-6.1-terra", "additionalInstructions": null, "memoryWindowYears": 5},
+    "ITALY": {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-haiku-5-5", "additionalInstructions": null, "memoryWindowYears": 5},
+    "FRANCE": {"provider": "bedrock-runtime", "modelId": "global.moonshotai.kimi-k3", "additionalInstructions": null, "memoryWindowYears": 5},
     "TURKEY": {"provider": "bedrock-mantle", "modelId": "openai.gpt-oss-120b", "additionalInstructions": null, "memoryWindowYears": 5}
   },
   "timing": {
@@ -14,9 +14,9 @@
     "maxMessagesPerAgentPerRound": 8,
     "orderRetryLimit": 2,
     "modelCallTimeoutSeconds": 90,
-    "maxGameTurns": 6,
+    "maxGameTurns": 5,
     "maxImmobilizedSeasons": 1
   },
-  "budget": {"maxSpendUsd": 5.0},
+  "budget": {"maxSpendUsd": 10.0},
   "promptVersion": "v2"
 }

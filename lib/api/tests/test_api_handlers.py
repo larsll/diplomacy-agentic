@@ -71,7 +71,7 @@ def test_create_game_persists_resolved_config_then_starts_execution(monkeypatch:
     assert stored_game["resolvedConfig"]["timing"]["maxNegotiationRounds"] == 1
     assert stored_game["resolvedConfig"]["timing"]["orderRetryLimit"] == 2
     assert stored_game["resolvedConfig"]["promptVersion"] == "ssm-v1"
-    assert stored_game["resolvedConfig"]["budget"]["maxSpendUsd"] == Decimal("5.0")
+    assert stored_game["resolvedConfig"]["budget"]["maxSpendUsd"] == Decimal("10.0")
     execution_client.start_execution.assert_called_once()
     start = execution_client.start_execution.call_args.kwargs
     assert start["stateMachineArn"] == "arn:aws:states:eu-central-1:111111111111:stateMachine:stub"
@@ -86,8 +86,8 @@ def test_create_game_persists_resolved_config_then_starts_execution(monkeypatch:
     assert response_body["status"] == "RUNNING"
     assert response_body["costEstimateUsd"]["minimum"] > 0
     assert response_body["costEstimateUsd"]["maximum"] > response_body["costEstimateUsd"]["minimum"]
-    # The measured estimate for the default six-turn roster exceeds the default $5 budget.
-    assert response_body["warning"] == "The configured budget is below the estimated game cost."
+    # The measured estimate for the default five-turn roster stays under the default $10 budget.
+    assert "warning" not in response_body
 
 
 def _creator_event(body: object) -> dict[str, Any]:
