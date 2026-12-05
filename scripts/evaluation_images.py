@@ -1,11 +1,12 @@
-"""Generate the blog images for docs/evaluation/summary.md as SVG files.
+"""Generate the blog images for the evaluation summary Markdown as SVG files.
 
-Every table in the summary is parsed from the Markdown so the images cannot drift from the text.
+Every table in the summary (the blog post, kept outside this repo) is parsed from the Markdown so
+the images cannot drift from the text.
 All images are laid out for a 1200 px wide canvas with text measured from the real font, then
 rasterised by `npm run export:evaluation-images` in web/ (SVG is not accepted by the blog engine).
 
 Usage:
-    python -m scripts.evaluation_images --output-dir /tmp/evaluation-svg
+    python -m scripts.evaluation_images --summary PATH/TO/summary.md --output-dir DIR
 
 The contender cards need the vendor logos, which are not vendored (they are trademarks of their
 owners). Install them once with `cd web && npm install --no-save @lobehub/icons-static-svg`.
@@ -21,7 +22,6 @@ from xml.sax.saxutils import escape
 from PIL import ImageFont
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_SUMMARY = REPO_ROOT / "docs/evaluation/summary.md"
 DEFAULT_ICONS = REPO_ROOT / "web/node_modules/@lobehub/icons-static-svg/icons"
 DEFAULT_FONT_DIR = Path("/usr/share/fonts/truetype/dejavu")
 
@@ -524,7 +524,9 @@ def main() -> None:
     parser.add_argument(
         "--output-dir", type=Path, required=True, help="Directory for the SVG files"
     )
-    parser.add_argument("--summary", type=Path, default=DEFAULT_SUMMARY)
+    parser.add_argument(
+        "--summary", type=Path, required=True, help="Markdown file holding the tables"
+    )
     parser.add_argument("--icons-dir", type=Path, default=DEFAULT_ICONS)
     parser.add_argument("--font-dir", type=Path, default=DEFAULT_FONT_DIR)
     args = parser.parse_args()
