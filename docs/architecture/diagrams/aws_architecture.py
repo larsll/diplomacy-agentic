@@ -62,7 +62,11 @@ def load_icon(pattern: str, size: int) -> Image.Image:
     if matches[0].suffix == ".svg":
         png = cairosvg.svg2png(url=str(matches[0]), output_width=size * S, output_height=size * S)
         return Image.open(io.BytesIO(png)).convert("RGBA")
-    return Image.open(matches[0]).convert("RGBA").resize((size * S, size * S), Image.LANCZOS)
+    return (
+        Image.open(matches[0])
+        .convert("RGBA")
+        .resize((size * S, size * S), Image.Resampling.LANCZOS)
+    )
 
 
 def service(name: str) -> str:
