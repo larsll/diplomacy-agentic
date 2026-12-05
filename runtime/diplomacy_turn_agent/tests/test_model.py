@@ -160,7 +160,7 @@ def test_bedrock_claude_models_inject_prompt_cache_points() -> None:
 
 
 def test_bedrock_non_claude_models_skip_prompt_cache_points() -> None:
-    request = _converse_request("global.xai.grok-4.7")
+    request = _converse_request("zai.glm-4.7-flash")
 
     assert json.dumps(request).count("cachePoint") == 0
 
