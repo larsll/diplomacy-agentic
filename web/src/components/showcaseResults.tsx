@@ -9,7 +9,8 @@ import type { ShowcaseModelStats, ShowcaseStats } from "../api";
 const pct = (share: number) => `${Math.round(share * 100)}%`;
 const signed = (value: number, digits: number) => `${value >= 0 ? "+" : ""}${value.toFixed(digits)}`;
 const usd = (value: number) => `$${value.toFixed(2)}`;
-const power3 = (power: string) => power.slice(0, 3);
+// Austria is AUT (its ISO 3166 code), not AUS (Australia).
+const power3 = (power: string) => (power === "AUSTRIA" ? "AUT" : power.slice(0, 3));
 const capitalise = (power: string) => power.charAt(0) + power.slice(1).toLowerCase();
 
 function moveRate([succeeded, total]: [number, number]): string {

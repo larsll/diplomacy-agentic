@@ -56,7 +56,7 @@ results, so report it alongside the rankings.
 ### Powers played by each model
 
 Strong powers are France, Russia, and Turkey (FRA, RUS, TUR), mid powers are England and
-Germany (ENG, GER), and weak powers are Austria and Italy (AUS, ITA). This split follows how
+Germany (ENG, GER), and weak powers are Austria and Italy (AUT, ITA). This split follows how
 these powers have historically fared in Diplomacy. It only balances the seat assignment; the
 primary metric doesn't use it, because HTS derives each power's baseline from the games played
 here. In the six games the observed averages differ from this split (Italy averaged the second
@@ -65,15 +65,15 @@ most supply centers, Turkey the fewest), which is expected with so few games.
 | Model | Powers | Strong / Mid / Weak |
 |---|---|---|
 | Claude Opus 5.5 | RUS, FRA, ITA, GER | 2 / 1 / 1 |
-| Claude Sonnet 5.5 | GER, RUS, FRA, AUS | 2 / 1 / 1 |
+| Claude Sonnet 5.5 | GER, RUS, FRA, AUT | 2 / 1 / 1 |
 | OpenAI GPT-6 Sol | TUR, ITA, ENG, GER | 1 / 2 / 1 |
 | Mistral Large 4 | ITA, TUR, RUS, ENG | 2 / 1 / 1 |
-| Claude Haiku 5.5 | AUS, ENG, TUR, FRA | 2 / 1 / 1 |
-| Moonshot Kimi K2.6 | GER, TUR, AUS, FRA | 2 / 1 / 1 |
+| Claude Haiku 5.5 | AUT, ENG, TUR, FRA | 2 / 1 / 1 |
+| Moonshot Kimi K2.6 | GER, TUR, AUT, FRA | 2 / 1 / 1 |
 | Z.AI GLM-5.3 | FRA, RUS, ENG, ITA | 2 / 1 / 1 |
-| OpenAI GPT-6.1 Terra | ENG, FRA, GER, AUS | 1 / 2 / 1 |
+| OpenAI GPT-6.1 Terra | ENG, FRA, GER, AUT | 1 / 2 / 1 |
 | Google Gemma 4 31B | GER, TUR, ITA, RUS | 2 / 1 / 1 |
-| Google Gemma 4 26B | RUS, ITA, AUS, TUR | 2 / 0 / 2 |
+| Google Gemma 4 26B | RUS, ITA, AUT, TUR | 2 / 0 / 2 |
 
 ### Balance rules
 

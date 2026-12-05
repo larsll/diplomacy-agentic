@@ -39,17 +39,17 @@ game.
 
 | Model | G1 | G2 | G3 | G4 | G5 | G6 | Total SC | Total +/- | Seats | Total cost |
 |---|---|---|---|---|---|---|---|---|---|---|
-| GPT-6.1 Terra | 10 (+7, ENG) | 11 (+8, FRA) | – | 7 (+4, GER) | 13 (+10, AUS) | – | 41 | +29 | 4 | $11.35 |
+| GPT-6.1 Terra | 10 (+7, ENG) | 11 (+8, FRA) | – | 7 (+4, GER) | 13 (+10, AUT) | – | 41 | +29 | 4 | $11.35 |
 | Claude Opus 5.5 | 9 (+5, RUS) | – | 18 (+15, FRA) | 12 (+9, ITA) | 2 (-1, GER) | – | 41 | +28 | 4 | $62.44 |
 | GPT-6 Sol | 5 (+2, TUR) | 9 (+6, ITA) | – | 8 (+5, ENG) | – | 8 (+5, GER) | 30 | +18 | 4 | $23.21 |
 | GLM-5.3 | 5 (+2, FRA) | – | – | 7 (+3, RUS) | 8 (+5, ENG) | 10 (+7, ITA) | 30 | +17 | 4 | $33.06 |
 | Gemma 4 31B | – | – | 2 (-1, GER) | – | 4 (+1, ITA) | 8 (+4, RUS) | 14 | +4 | 3 | $7.52 |
-| Kimi K2.6 | 0 (-3, GER) | 5 (+2, TUR) | 1 (-2, AUS) | – | 7 (+4, FRA) | – | 13 | +1 | 4 | $17.99 |
-| Claude Haiku 5.5 | – | 4 (+1, AUS) | 4 (+1, ENG) | – | 0 (-3, TUR) | 5 (+2, FRA) | 13 | +1 | 4 | $1.64 |
+| Kimi K2.6 | 0 (-3, GER) | 5 (+2, TUR) | 1 (-2, AUT) | – | 7 (+4, FRA) | – | 13 | +1 | 4 | $17.99 |
+| Claude Haiku 5.5 | – | 4 (+1, AUT) | 4 (+1, ENG) | – | 0 (-3, TUR) | 5 (+2, FRA) | 13 | +1 | 4 | $1.64 |
 | Mistral Large 4 | 5 (+2, ITA) | – | 4 (+1, TUR) | – | 0 (-4, RUS) | 2 (-1, ENG) | 11 | -2 | 4 | $8.98 |
-| Qwen3 32B (unscored) | 0 (-3, AUS) | 4 (+1, ENG) | – | – | – | – | 4 | -2 | 2 | $1.14 |
-| Claude Sonnet 5.5 | – | 0 (-3, GER) | 5 (+1, RUS) | 0 (-3, FRA) | – | 0 (-3, AUS) | 5 | -8 | 4 | $21.25 |
-| Gemma 4 26B | – | 1 (-3, RUS) | 0 (-3, ITA) | 0 (-3, AUS), 0 (-3, TUR) | – | 1 (-2, TUR) | 2 | -14 | 5 | $10.58 |
+| Qwen3 32B (unscored) | 0 (-3, AUT) | 4 (+1, ENG) | – | – | – | – | 4 | -2 | 2 | $1.14 |
+| Claude Sonnet 5.5 | – | 0 (-3, GER) | 5 (+1, RUS) | 0 (-3, FRA) | – | 0 (-3, AUT) | 5 | -8 | 4 | $21.25 |
+| Gemma 4 26B | – | 1 (-3, RUS) | 0 (-3, ITA) | 0 (-3, AUT), 0 (-3, TUR) | – | 1 (-2, TUR) | 2 | -14 | 5 | $10.58 |
 | **All models** | | | | | | | | | 42 | **$199.16** |
 
 The totals are raw, so they depend on which powers a model drew and on how many seats it had.
@@ -77,17 +77,17 @@ Per-seat HTS scores by game and power, next to each power's baseline (mean final
 
 | Model | HTS score (mean) | Min | Max | Seats | Cost per seat | Scores per seat |
 |---|---|---|---|---|---|---|
-| GPT-6.1 Terra | +5.29 | +3.3 | +10.0 | 4 | $2.84 | G1 ENG +4.0, G2 FRA +3.3, G4 GER +3.8, G5 AUS +10.0 |
+| GPT-6.1 Terra | +5.29 | +3.3 | +10.0 | 4 | $2.84 | G1 ENG +4.0, G2 FRA +3.3, G4 GER +3.8, G5 AUT +10.0 |
 | Claude Opus 5.5 | +4.62 | -1.2 | +10.3 | 4 | $15.61 | G1 RUS +4.0, G3 FRA +10.3, G4 ITA +5.3, G5 GER -1.2 |
 | GPT-6 Sol | +2.92 | +2.0 | +4.8 | 4 | $5.80 | G1 TUR +2.5, G2 ITA +2.3, G4 ENG +2.0, G6 GER +4.8 |
 | GLM-5.3 | +1.17 | -2.7 | +3.3 | 4 | $8.27 | G1 FRA -2.7, G4 RUS +2.0, G5 ENG +2.0, G6 ITA +3.3 |
 | Gemma 4 31B | -0.28 | -2.7 | +3.0 | 3 | $2.51 | G3 GER -1.2, G5 ITA -2.7, G6 RUS +3.0 |
-| Kimi K2.6 | -0.83 | -3.2 | +2.5 | 4 | $4.50 | G1 GER -3.2, G2 TUR +2.5, G3 AUS -2.0, G5 FRA -0.7 |
-| Claude Haiku 5.5 | -1.54 | -2.7 | +1.0 | 4 | $0.41 | G2 AUS +1.0, G3 ENG -2.0, G5 TUR -2.5, G6 FRA -2.7 |
+| Kimi K2.6 | -0.83 | -3.2 | +2.5 | 4 | $4.50 | G1 GER -3.2, G2 TUR +2.5, G3 AUT -2.0, G5 FRA -0.7 |
+| Claude Haiku 5.5 | -1.54 | -2.7 | +1.0 | 4 | $0.41 | G2 AUT +1.0, G3 ENG -2.0, G5 TUR -2.5, G6 FRA -2.7 |
 | Mistral Large 4 | -2.29 | -5.0 | +1.5 | 4 | $2.25 | G1 ITA -1.7, G3 TUR +1.5, G5 RUS -5.0, G6 ENG -4.0 |
-| Qwen3 32B (unscored) | -2.50 | -3.0 | -2.0 | 2 | $0.57 | G1 AUS -3.0, G2 ENG -2.0 |
-| Claude Sonnet 5.5 | -3.46 | -7.7 | +0.0 | 4 | $5.31 | G2 GER -3.2, G3 RUS +0.0, G4 FRA -7.7, G6 AUS -3.0 |
-| Gemma 4 26B | -3.53 | -6.7 | -1.5 | 5 | $2.12 | G2 RUS -4.0, G3 ITA -6.7, G4 AUS -3.0, G4 TUR -2.5, G6 TUR -1.5 |
+| Qwen3 32B (unscored) | -2.50 | -3.0 | -2.0 | 2 | $0.57 | G1 AUT -3.0, G2 ENG -2.0 |
+| Claude Sonnet 5.5 | -3.46 | -7.7 | +0.0 | 4 | $5.31 | G2 GER -3.2, G3 RUS +0.0, G4 FRA -7.7, G6 AUT -3.0 |
+| Gemma 4 26B | -3.53 | -6.7 | -1.5 | 5 | $2.12 | G2 RUS -4.0, G3 ITA -6.7, G4 AUT -3.0, G4 TUR -2.5, G6 TUR -1.5 |
 
 - GPT-6.1 Terra and Claude Opus 5.5 lead, and their scores differ by less than the 2 SC noise
   threshold. Opus's score rests on one 18-SC solo win (+10.3), and its Germany seat finished
