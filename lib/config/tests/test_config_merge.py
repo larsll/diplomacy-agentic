@@ -20,7 +20,7 @@ def test_partial_override_is_deeply_merged_with_defaults() -> None:
     assert config["timing"]["maxMessagesPerAgentPerRound"] == 8
     assert config["timing"]["orderRetryLimit"] == 2
     assert config["timing"]["maxImmobilizedSeasons"] == 1
-    default_model_id = "google.gemma-4-31b"
+    default_model_id = "global.moonshotai.kimi-k3"
     assert config["powers"]["FRANCE"]["modelId"] == default_model_id
     assert config["powers"]["FRANCE"]["additionalInstructions"] == "Be direct."
 
@@ -36,8 +36,9 @@ def test_partial_override_is_deeply_merged_with_defaults() -> None:
         # Rejected by the schema's provider enum, not by the catalog lookup.
         ({"powers": {"ENGLAND": {"provider": "bedrock"}}}, "'bedrock' is not one of"),
         # A valid provider paired with another provider's model fails the catalog lookup.
+        # ENGLAND's default model is on bedrock-runtime, so pair it with bedrock-mantle.
         (
-            {"powers": {"ENGLAND": {"provider": "bedrock-runtime"}}},
+            {"powers": {"ENGLAND": {"provider": "bedrock-mantle"}}},
             "Unknown provider/model.*ENGLAND",
         ),
         (
