@@ -7,6 +7,7 @@ from config.catalog import (
     AmbiguousModelError,
     InvalidCatalogError,
     UnknownModelError,
+    effective_params,
     enabled_external_providers,
     find_entry,
     is_external_provider,
@@ -65,6 +66,84 @@ def test_lookup_requires_the_pair_and_legacy_ids_must_be_unambiguous() -> None:
         find_entry(catalog, "huggingface", "shared")
 
 
+def test_deprecated_entry_remains_resolvable() -> None:
+    entry = _entry(deprecated=True)
+    validate_catalog([entry])
+    assert find_entry([entry], entry["provider"], entry["modelId"]) == entry
+    assert resolve_provider([entry], entry["modelId"]) == entry["provider"]
+
+
+def test_reasoning_presets_deep_merge_and_remove_inherited_fields() -> None:
+    entry = next(
+        entry for entry in load_catalog() if entry["modelId"] == "global.anthropic.claude-sonnet-5"
+    )
+    default = effective_params(entry, "adaptive-medium")
+    disabled = effective_params(entry, "off")
+    high = effective_params(entry, "adaptive-high")
+    assert default == entry["additionalParams"]
+    assert disabled["additionalModelRequestFields"] == {"thinking": {"type": "disabled"}}
+    assert high["additionalModelRequestFields"] == {
+        "thinking": {"type": "adaptive"},
+        "output_config": {"effort": "high"},
+    }
+    high["additionalModelRequestFields"]["thinking"]["type"] = "disabled"
+    assert entry["additionalParams"]["additionalModelRequestFields"]["thinking"] == {
+        "type": "adaptive"
+    }
+    entry["additionalParams"] = {}
+    assert effective_params(entry, "off") == {
+        "additionalModelRequestFields": {"thinking": {"type": "disabled"}}
+    }
+
+
+def test_claude_5_presets_do_not_offer_unsupported_manual_thinking() -> None:
+    entries = [
+        entry
+        for entry in load_catalog()
+        if entry["modelId"].startswith(
+            (
+                "global.anthropic.claude-sonnet-5",
+                "global.anthropic.claude-opus-5",
+                "global.anthropic.claude-haiku-5",
+            )
+        )
+    ]
+    assert entries
+    for entry in entries:
+        for level in entry["reasoning"]["levels"]:
+            params = effective_params(entry, level["id"])
+            assert params["additionalModelRequestFields"]["thinking"]["type"] != "enabled"
+
+
+@pytest.mark.parametrize("bad", ["duplicate", "default", "patch", "budget", "nonobject"])
+def test_reasoning_catalog_rejects_invalid_presets(bad: str) -> None:
+    entry = next(
+        entry for entry in load_catalog() if entry["modelId"] == "global.anthropic.claude-sonnet-5"
+    )
+    levels = entry["reasoning"]["levels"]
+    if bad == "duplicate":
+        levels[1]["id"] = levels[0]["id"]
+    elif bad == "default":
+        entry["reasoning"]["default"] = "missing"
+    elif bad == "patch":
+        levels[0]["additionalParams"] = {"reasoning": {"effort": "high"}}
+    elif bad == "budget":
+        levels[-1]["additionalParams"]["additionalModelRequestFields"]["thinking"][
+            "budget_tokens"
+        ] = entry["maxTokens"]
+    else:
+        levels[0]["additionalParams"] = []
+    with pytest.raises(InvalidCatalogError):
+        validate_catalog([entry])
+
+
+def test_openai_reasoning_patches_cannot_use_converse_fields() -> None:
+    entry = next(entry for entry in load_catalog() if entry["modelId"] == "global.openai.gpt-6-sol")
+    entry["reasoning"]["levels"][0]["additionalParams"] = {"additionalModelRequestFields": {}}
+    with pytest.raises(InvalidCatalogError, match="top-level params"):
+        validate_catalog([entry])
+
+
 @pytest.mark.parametrize(
     ("entry", "message"),
     [
@@ -79,6 +158,7 @@ def test_lookup_requires_the_pair_and_legacy_ids_must_be_unambiguous() -> None:
         ({k: v for k, v in _entry().items() if k != "inputPricePer1k"}, "inputPricePer1k"),
         (_entry(billing="subscription"), "must not declare token prices"),
         (_entry(billing="free"), "unsupported billing"),
+        (_entry(deprecated="true"), "deprecated must be a boolean"),
     ],
 )
 def test_invalid_external_entries_are_rejected(entry: dict[str, Any], message: str) -> None:

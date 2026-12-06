@@ -34,6 +34,8 @@ CATALOG_FIELDS = (
     "provider",
     "modelId",
     "displayName",
+    "deprecated",
+    "reasoning",
     "billing",
     "inputPricePer1k",
     "outputPricePer1k",

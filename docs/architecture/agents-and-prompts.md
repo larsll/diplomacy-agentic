@@ -148,6 +148,16 @@ Runtime model construction, IAM, and spend tracking. No live `ListFoundationMode
 avoid mid-demo surprises from an unavailable model. `lib/config/providers.json` is the provider
 registry (label, `external` flag, and the fixed `baseUrl` of each external provider);
 `lib/config/catalog.py` is the one module that validates the catalog and resolves entries.
+Set `deprecated: true` to retain an entry for historical games and in-flight turns while hiding it
+from new-game choices and rejecting new games that select it. Replace it in the default roster
+before deployment; otherwise creators must choose a replacement for each affected power.
+
+Optional `reasoning` presets provide an ordered per-power thinking selector. Each level's
+`additionalParams` is recursively merged over the entry's static base; `null` removes an inherited
+key. The default must reproduce the static base. At game creation the API validates the chosen ID
+and snapshots the effective parameters in `reasoningParams`; Runtime and legacy Harness calls use
+that snapshot, including confirmations and retries. Old games without a snapshot keep using the
+catalog's static parameters.
 
 **A model is identified by the `(provider, modelId)` pair.** `modelId` alone may repeat across
 providers, so the pair is the key everywhere: config validation, Runtime requests

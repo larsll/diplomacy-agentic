@@ -81,6 +81,94 @@ describe("NewGame", () => {
 
   const startButton = () => screen.getByRole("button", { name: "Start game" });
 
+  it("blocks deprecated default models and explains how to replace them", async () => {
+    vi.mocked(getConfig).mockResolvedValue({
+      ...CONFIG,
+      modelCatalog: [{ ...CONFIG.modelCatalog[0], deprecated: true }, CONFIG.modelCatalog[1]],
+    });
+    await renderForm();
+    expect(screen.getByText(/Deprecated model selected for:/)).toHaveTextContent("AUSTRIA");
+    await user.click(startButton());
+    expect(createGame).not.toHaveBeenCalled();
+  });
+
+  it("groups models by provider and filters them before selecting a model", async () => {
+    vi.mocked(getConfig).mockResolvedValue({
+      ...CONFIG,
+      modelCatalog: [
+        ...CONFIG.modelCatalog,
+        { provider: "ollama-cloud", modelId: "model-b", displayName: "Model B" },
+        { provider: "huggingface", modelId: "retired", displayName: "Retired", deprecated: true },
+      ],
+      providers: [
+        { provider: "bedrock-runtime", label: "Bedrock Runtime", external: false, enabled: true },
+        { provider: "ollama-cloud", label: "Ollama Cloud", external: true, enabled: true },
+        { provider: "huggingface", label: "Hugging Face", external: true, enabled: true },
+      ],
+    });
+    vi.mocked(createGame).mockResolvedValue(CREATED);
+    await renderForm();
+    await user.click(screen.getByLabelText("Model for AUSTRIA"));
+    expect(screen.getByText("Bedrock Runtime")).toBeInTheDocument();
+    expect(screen.getByText("Ollama Cloud")).toBeInTheDocument();
+    expect(screen.queryByText("Hugging Face")).not.toBeInTheDocument();
+
+    const filter = screen.getByLabelText("Filter models for AUSTRIA");
+    await user.type(filter, "model-a");
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    expect(screen.queryByText("Ollama Cloud")).not.toBeInTheDocument();
+    await user.clear(filter);
+    await user.type(filter, "ollama");
+    expect(screen.queryByText("Bedrock Runtime")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("option"));
+    await user.click(startButton());
+    expect(createGame).toHaveBeenLastCalledWith(
+      expect.objectContaining({ powers: { AUSTRIA: { provider: "ollama-cloud", modelId: "model-b" } } }),
+      { debugTrace: false },
+    );
+
+    await user.click(screen.getByLabelText("Model for AUSTRIA"));
+    await user.type(screen.getByLabelText("Filter models for AUSTRIA"), "no-such-model");
+    expect(screen.getByText("No matching models")).toBeInTheDocument();
+  });
+
+  it("offers per-power thinking and resets it when the model changes", async () => {
+    vi.mocked(getConfig).mockResolvedValue({
+      ...CONFIG,
+      modelCatalog: [
+        {
+          ...CONFIG.modelCatalog[0],
+          reasoning: {
+            label: "Thinking", default: "medium",
+            levels: [
+              { id: "medium", label: "Medium", additionalParams: {} },
+              { id: "high", label: "High", additionalParams: {} },
+            ],
+          },
+        },
+        CONFIG.modelCatalog[1],
+      ],
+    });
+    vi.mocked(createGame).mockResolvedValue(CREATED);
+    await renderForm();
+    expect(screen.queryByText(/New thinking presets have not yet been live-validated/)).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText("Thinking for AUSTRIA"));
+    await user.click(await screen.findByText("High"));
+    await user.click(startButton());
+    expect(createGame).toHaveBeenLastCalledWith(
+      expect.objectContaining({ powers: { AUSTRIA: { reasoningLevel: "high" } } }),
+      { debugTrace: false },
+    );
+    await user.click(screen.getByLabelText("Model for AUSTRIA"));
+    await user.click(await screen.findByText("Model B - Bedrock Runtime"));
+    expect(screen.queryByLabelText("Thinking for AUSTRIA")).not.toBeInTheDocument();
+    await user.click(startButton());
+    expect(createGame).toHaveBeenLastCalledWith(
+      expect.objectContaining({ powers: { AUSTRIA: { provider: "bedrock-runtime", modelId: "model-b" } } }),
+      { debugTrace: false },
+    );
+  });
+
   it("submits the loaded defaults without any per-power overrides", async () => {
     vi.mocked(createGame).mockResolvedValue(CREATED);
     await renderForm();

@@ -67,6 +67,51 @@ def test_disabled_provider_is_rejected_before_persistence_or_execution(
     boto.client.assert_not_called()
 
 
+def test_deprecated_model_is_rejected_before_persistence_or_execution(
+    monkeypatch: pytest.MonkeyPatch, catalog: list[dict[str, Any]]
+) -> None:
+    monkeypatch.setenv("ENABLED_EXTERNAL_PROVIDERS", "ollama-cloud")
+    index = next(i for i, entry in enumerate(catalog) if entry["modelId"] == "gpt-oss:120b")
+    catalog[index] = {**catalog[index], "deprecated": True}
+    boto = Mock()
+    with (
+        patch("api.create_game._load_default_config", return_value=merge_game_config()),
+        patch("api.create_game.boto3", boto),
+    ):
+        response = create_game.lambda_handler(_EVENT, None)
+
+    assert response["statusCode"] == 400
+    assert "Deprecated" in json.loads(response["body"])["message"]
+    boto.resource.assert_not_called()
+    boto.client.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        {"reasoningLevel": "invented"},
+        {
+            "provider": "bedrock-runtime",
+            "modelId": "eu.amazon.nova-pro-v1:0",
+            "reasoningLevel": "off",
+        },
+    ],
+)
+def test_invalid_reasoning_is_rejected_before_persistence(
+    selection: dict[str, str],
+) -> None:
+    event = {**_EVENT, "body": json.dumps({"powers": {"AUSTRIA": selection}})}
+    boto = Mock()
+    with (
+        patch("api.create_game._load_default_config", return_value=merge_game_config()),
+        patch("api.create_game.boto3", boto),
+    ):
+        response = create_game.lambda_handler(event, None)
+    assert response["statusCode"] == 400
+    boto.resource.assert_not_called()
+    boto.client.assert_not_called()
+
+
 def _create(monkeypatch: pytest.MonkeyPatch, event: dict[str, Any]) -> dict[str, Any]:
     monkeypatch.setenv("ENABLED_EXTERNAL_PROVIDERS", "ollama-cloud")
     monkeypatch.setenv("GAMES_TABLE_NAME", "games")

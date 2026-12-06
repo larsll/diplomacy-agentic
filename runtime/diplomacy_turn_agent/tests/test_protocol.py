@@ -552,6 +552,8 @@ def test_request_model_selects_the_agent_model(
         model_id: str,
         _provider: str | None = None,
         _additional_instructions: str | None = None,
+        _reasoning_level: str | None = None,
+        _reasoning_params: dict[str, Any] | None = None,
     ) -> Mock:
         selected.append(model_id)
         return agent
@@ -781,6 +783,53 @@ def test_parse_request_rejects_invalid_timeout_seconds(value: object) -> None:
 
 def test_parse_request_accepts_timeout_seconds() -> None:
     assert parse_request(_turn_payload(timeoutSeconds=90)).timeout_seconds == 90
+
+
+def test_reasoning_request_and_session_binding(monkeypatch: pytest.MonkeyPatch) -> None:
+    params = {"reasoning": {"effort": "high"}}
+    request = parse_request(_turn_payload(reasoningLevel="high", reasoningParams=params))
+    assert request.reasoning_level == "high"
+    assert request.reasoning_params == params
+    with pytest.raises(ValueError, match="reasoningLevel"):
+        parse_request(_turn_payload(reasoningLevel=""))
+    with pytest.raises(ValueError, match="reasoningParams"):
+        parse_request(_turn_payload(reasoningParams={}))
+
+    monkeypatch.setattr(main, "load_model", lambda *args: Mock())
+    monkeypatch.setattr(main, "get_memory_session_manager", lambda *_: None)
+    monkeypatch.setattr(main, "Agent", lambda **_: Mock())
+    monkeypatch.setenv("DIPLOMACY_ROLE", "GERMANY")
+    monkeypatch.setenv("DIPLOMACY_TOOL_NAMES", "submit_orders")
+    get_agent = main.agent_factory()
+    first = get_agent(
+        "session", "actor", "global.openai.gpt-5.6-terra", "bedrock-runtime", None, "high", params
+    )
+    assert (
+        get_agent(
+            "session",
+            "actor",
+            "global.openai.gpt-5.6-terra",
+            "bedrock-runtime",
+            None,
+            "high",
+            params,
+        )
+        is first
+    )
+    with pytest.raises(ValueError, match="different reasoning"):
+        get_agent(
+            "session",
+            "actor",
+            "global.openai.gpt-5.6-terra",
+            "bedrock-runtime",
+            None,
+            "low",
+            params,
+        )
+    with pytest.raises(ValueError, match="different reasoning"):
+        get_agent(
+            "session", "actor", "global.openai.gpt-5.6-terra", "bedrock-runtime", None, "high", {}
+        )
 
 
 def test_session_agent_is_bound_to_its_first_model(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -70,6 +70,7 @@ def invoke_runtime_once(
     provider: str | None = None,
     memory_window_years: int | None = None,
     additional_instructions: str | None = None,
+    reasoning_config: Mapping[str, Any] | None = None,
 ) -> RuntimeInvocation:
     """Invoke the Runtime once and validate its JSON protocol response."""
     payload = {
@@ -84,6 +85,14 @@ def invoke_runtime_once(
         **({"provider": provider} if provider else {}),
         **({"memoryWindowYears": memory_window_years} if memory_window_years else {}),
         **({"additionalInstructions": additional_instructions} if additional_instructions else {}),
+        **(
+            {
+                "reasoningLevel": reasoning_config["level"],
+                "reasoningParams": reasoning_config["params"],
+            }
+            if reasoning_config is not None
+            else {}
+        ),
     }
     try:
         response = _agentcore_runtime_client(timeout_s).invoke_agent_runtime(

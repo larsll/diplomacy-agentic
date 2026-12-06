@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from scripts.export_showcase_data import export, frame_list, game_detail, model_stats
+from scripts.export_showcase_data import export, frame_list, game_detail, model_stats, public_catalog
 
 META = {
     "status": "COMPLETED",
@@ -22,6 +22,17 @@ def test_game_detail_publishes_no_creator_identity() -> None:
 
     assert detail["createdBy"] == ""
     assert detail["spendBreakdown"] == {"total": {"costUsd": 1.5}}
+
+
+def test_public_catalog_preserves_reasoning_and_deprecation_metadata() -> None:
+    entry = {
+        "provider": "bedrock-runtime",
+        "modelId": "model",
+        "displayName": "Model",
+        "deprecated": True,
+        "reasoning": {"label": "Thinking", "default": "high", "levels": []},
+    }
+    assert public_catalog([entry]) == [entry]
 
 
 def test_frame_list_orders_by_sequence_and_drops_keys() -> None:

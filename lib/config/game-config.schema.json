@@ -20,5 +20,5 @@
     "budget": {"type": "object", "additionalProperties": false, "required": ["maxSpendUsd"], "properties": {"maxSpendUsd": {"type": "number", "exclusiveMinimum": 0, "maximum": 100000}}},
     "promptVersion": {"type": "string", "minLength": 1}
   },
-  "$defs": {"power": {"type": "object", "additionalProperties": false, "required": ["provider", "modelId", "additionalInstructions"], "properties": {"provider": {"enum": ["bedrock-runtime", "bedrock-mantle", "ollama-cloud", "huggingface"]}, "modelId": {"type": "string", "minLength": 1}, "additionalInstructions": {"type": ["string", "null"], "maxLength": 5000}, "memoryWindowYears": {"type": "integer", "minimum": 1, "maximum": 100}}}}
+  "$defs": {"power": {"type": "object", "additionalProperties": false, "required": ["provider", "modelId", "additionalInstructions"], "properties": {"provider": {"enum": ["bedrock-runtime", "bedrock-mantle", "ollama-cloud", "huggingface"]}, "modelId": {"type": "string", "minLength": 1}, "additionalInstructions": {"type": ["string", "null"], "maxLength": 5000}, "memoryWindowYears": {"type": "integer", "minimum": 1, "maximum": 100}, "reasoningLevel": {"type": "string", "minLength": 1}}}}
 }

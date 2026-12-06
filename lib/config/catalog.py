@@ -11,6 +11,7 @@ import json
 import os
 import re
 from collections.abc import Collection, Iterable, Mapping
+from copy import deepcopy
 from functools import cache
 from pathlib import Path
 from typing import Any, cast
@@ -103,6 +104,35 @@ def resolve_provider(catalog: Iterable[Mapping[str, Any]], model_id: str) -> str
     return providers[0]
 
 
+def _merge_params(base: Mapping[str, Any], patch: Mapping[str, Any]) -> dict[str, Any]:
+    merged = deepcopy(dict(base))
+    for key, value in patch.items():
+        if value is None:
+            merged.pop(key, None)
+        elif isinstance(value, Mapping):
+            current = merged.get(key)
+            merged[key] = _merge_params(current if isinstance(current, Mapping) else {}, value)
+        else:
+            merged[key] = deepcopy(value)
+    return merged
+
+
+def effective_params(entry: Mapping[str, Any], level_id: str | None = None) -> dict[str, Any]:
+    """Resolve a preset over static parameters. Null patch values remove inherited keys."""
+    base = entry.get("additionalParams", {})
+    if not isinstance(base, Mapping):
+        raise InvalidCatalogError("additionalParams must be an object")
+    if level_id is None:
+        return deepcopy(dict(base))
+    reasoning = entry.get("reasoning")
+    if not isinstance(reasoning, Mapping):
+        raise InvalidCatalogError("model does not support reasoning levels")
+    level = next((level for level in reasoning["levels"] if level["id"] == level_id), None)
+    if level is None:
+        raise InvalidCatalogError(f"unknown reasoning level: {level_id}")
+    return _merge_params(base, level["additionalParams"])
+
+
 def validate_catalog(
     catalog: Iterable[Mapping[str, Any]],
     registry: Mapping[str, Mapping[str, Any]] | None = None,
@@ -121,10 +151,70 @@ def validate_catalog(
         if (provider, model_id) in seen:
             raise InvalidCatalogError(f"{label}: duplicate provider/modelId pair")
         seen.add((provider, model_id))
+        if "deprecated" in entry and not isinstance(entry["deprecated"], bool):
+            raise InvalidCatalogError(f"{label}: deprecated must be a boolean")
         _validate_transport(entry, label, external=bool(providers[provider].get("external")))
         _validate_billing(entry, label)
+        _validate_reasoning(entry, label)
         if provider == "huggingface":
             _validate_pinned_huggingface_model(model_id, label)
+
+
+def _validate_reasoning(entry: Mapping[str, Any], label: str) -> None:
+    if "additionalParams" in entry and not isinstance(entry["additionalParams"], dict):
+        raise InvalidCatalogError(f"{label}: additionalParams must be an object")
+    if "reasoning" not in entry:
+        return
+    reasoning = entry["reasoning"]
+    if (
+        not isinstance(reasoning, dict)
+        or not isinstance(reasoning.get("label"), str)
+        or not reasoning["label"].strip()
+    ):
+        raise InvalidCatalogError(f"{label}: reasoning requires a label")
+    levels = reasoning.get("levels")
+    if not isinstance(levels, list) or not levels:
+        raise InvalidCatalogError(f"{label}: reasoning levels must be a non-empty list")
+    seen: set[str] = set()
+    for level in levels:
+        if not isinstance(level, dict):
+            raise InvalidCatalogError(f"{label}: reasoning level must be an object")
+        level_id, name, patch = level.get("id"), level.get("label"), level.get("additionalParams")
+        if not isinstance(level_id, str) or not level_id.strip() or level_id in seen:
+            raise InvalidCatalogError(f"{label}: reasoning level ids must be non-empty and unique")
+        seen.add(level_id)
+        if not isinstance(name, str) or not name.strip() or not isinstance(patch, dict):
+            raise InvalidCatalogError(f"{label}: reasoning level requires a label and object patch")
+        if entry.get("apiFormat", "converse_stream") == "converse_stream" and (
+            set(patch) - {"additionalModelRequestFields"}
+            or not isinstance(patch.get("additionalModelRequestFields", {}), dict)
+        ):
+            raise InvalidCatalogError(
+                f"{label}: converse reasoning patches require additionalModelRequestFields"
+            )
+        if (
+            entry.get("apiFormat", "converse_stream") != "converse_stream"
+            and "additionalModelRequestFields" in patch
+        ):
+            raise InvalidCatalogError(f"{label}: OpenAI reasoning patches require top-level params")
+        params = _merge_params(entry.get("additionalParams", {}), patch)
+        fields = params.get("additionalModelRequestFields", {})
+        thinking = fields.get("thinking", {}) if isinstance(fields, dict) else {}
+        budget = thinking.get("budget_tokens") if isinstance(thinking, dict) else None
+        if budget is not None and (
+            isinstance(budget, bool)
+            or not isinstance(budget, int)
+            or budget < 1
+            or not isinstance(entry.get("maxTokens"), int)
+            or budget >= entry["maxTokens"]
+        ):
+            raise InvalidCatalogError(
+                f"{label}: budget_tokens must be positive and below maxTokens"
+            )
+    if not isinstance(reasoning.get("default"), str) or reasoning["default"] not in seen:
+        raise InvalidCatalogError(f"{label}: reasoning default must name a level")
+    if effective_params(entry, reasoning["default"]) != entry.get("additionalParams", {}):
+        raise InvalidCatalogError(f"{label}: reasoning default must preserve additionalParams")
 
 
 def _validate_transport(entry: Mapping[str, Any], label: str, *, external: bool) -> None:

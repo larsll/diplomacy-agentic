@@ -8,7 +8,7 @@ import Modal from "@cloudscape-design/components/modal";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 
 import type { GameConfig, ModelCatalogEntry, ProviderStatus } from "../api";
-import { findCatalogEntry, modelLabel, providerLabel } from "../api";
+import { findCatalogEntry, modelLabel, providerLabel, reasoningLabel } from "../api";
 
 interface GameConfigModalProps {
   visible: boolean;
@@ -39,16 +39,25 @@ export default function GameConfigModal({
     if (!config) return [];
     return Object.entries(config.powers).map(([power, selection]) => {
       const entry = findCatalogEntry(modelCatalog, selection);
-      // The saved model identity is the authoritative fallback when catalog metadata is
-      // missing (see issue #119 acceptance criteria); keep the provider so it stays unambiguous.
+      const options = [
+        selection.reasoningLevel
+          ? `Thinking: ${reasoningLabel(entry, selection.reasoningLevel)}`
+          : null,
+        selection.memoryWindowYears !== undefined
+          ? `Memory window: ${selection.memoryWindowYears} earlier game years`
+          : null,
+        (selection.additionalInstructions ?? selection.promptOverride)
+          ? `Additional instructions: ${selection.additionalInstructions ?? selection.promptOverride}`
+          : null,
+      ].filter((option) => option !== null);
+      // Keep the saved model identity and provider when catalog metadata is missing.
       return {
         key: power,
         power,
         label: entry
           ? modelLabel(entry, providers)
           : `${selection.modelId} - ${providerLabel(selection.provider, providers)}`,
-        additionalInstructions: selection.additionalInstructions ?? selection.promptOverride,
-        memoryWindowYears: selection.memoryWindowYears,
+        options,
       };
     });
   }, [config, modelCatalog, providers]);
@@ -80,16 +89,11 @@ export default function GameConfigModal({
               {powerRows.map((row) => (
                 <div key={row.key}>
                   <b>{row.power}</b>: {row.label}
-                  {row.memoryWindowYears !== undefined ? (
+                  {row.options.length > 0 && (
                     <Box color="text-body-secondary" fontSize="body-s" padding="xxs">
-                      Memory window: {row.memoryWindowYears} earlier game years
+                      {row.options.join(" · ")}
                     </Box>
-                  ) : null}
-                  {row.additionalInstructions ? (
-                    <Box color="text-body-secondary" fontSize="body-s" padding="xxs">
-                      Additional instructions: {row.additionalInstructions}
-                    </Box>
-                  ) : null}
+                  )}
                 </div>
               ))}
             </SpaceBetween>

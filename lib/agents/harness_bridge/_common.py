@@ -84,6 +84,15 @@ def _additional_instructions(event: Mapping[str, Any]) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
+def _reasoning_config(event: Mapping[str, Any]) -> dict[str, Any] | None:
+    config = event.get("config")
+    powers = config.get("powers") if isinstance(config, Mapping) else None
+    entry = powers.get(event.get("power")) if isinstance(powers, Mapping) else None
+    if not isinstance(entry, Mapping) or "reasoningLevel" not in entry:
+        return None
+    return {"level": entry["reasoningLevel"], "params": entry["reasoningParams"]}
+
+
 @lru_cache(maxsize=1)
 def _catalog() -> list[dict[str, Any]]:
     return load_catalog(_MODEL_CATALOG_PATH)
