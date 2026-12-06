@@ -79,14 +79,14 @@ def test_reasoning_presets_deep_merge_and_remove_inherited_fields() -> None:
     )
     default = effective_params(entry, "adaptive-medium")
     disabled = effective_params(entry, "off")
-    enabled = effective_params(entry, "always-4k")
+    high = effective_params(entry, "adaptive-high")
     assert default == entry["additionalParams"]
     assert disabled["additionalModelRequestFields"] == {"thinking": {"type": "disabled"}}
-    assert enabled["additionalModelRequestFields"]["thinking"] == {
-        "type": "enabled",
-        "budget_tokens": 4096,
+    assert high["additionalModelRequestFields"] == {
+        "thinking": {"type": "adaptive"},
+        "output_config": {"effort": "high"},
     }
-    enabled["additionalModelRequestFields"]["thinking"]["budget_tokens"] = 1
+    high["additionalModelRequestFields"]["thinking"]["type"] = "disabled"
     assert entry["additionalParams"]["additionalModelRequestFields"]["thinking"] == {
         "type": "adaptive"
     }
@@ -94,6 +94,25 @@ def test_reasoning_presets_deep_merge_and_remove_inherited_fields() -> None:
     assert effective_params(entry, "off") == {
         "additionalModelRequestFields": {"thinking": {"type": "disabled"}}
     }
+
+
+def test_claude_5_presets_do_not_offer_unsupported_manual_thinking() -> None:
+    entries = [
+        entry
+        for entry in load_catalog()
+        if entry["modelId"].startswith(
+            (
+                "global.anthropic.claude-sonnet-5",
+                "global.anthropic.claude-opus-5",
+                "global.anthropic.claude-haiku-5",
+            )
+        )
+    ]
+    assert entries
+    for entry in entries:
+        for level in entry["reasoning"]["levels"]:
+            params = effective_params(entry, level["id"])
+            assert params["additionalModelRequestFields"]["thinking"]["type"] != "enabled"
 
 
 @pytest.mark.parametrize("bad", ["duplicate", "default", "patch", "budget", "nonobject"])

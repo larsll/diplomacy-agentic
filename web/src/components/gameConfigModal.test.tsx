@@ -105,8 +105,13 @@ describe("GameConfigModal (issue #119)", () => {
       ...CONFIG,
       powers: {
         ...CONFIG.powers,
-        AUSTRIA: { ...CONFIG.powers.AUSTRIA, reasoningLevel: "high" },
-        ITALY: { ...CONFIG.powers.ITALY, reasoningLevel: "legacy" },
+        AUSTRIA: {
+          ...CONFIG.powers.AUSTRIA,
+          reasoningLevel: "high",
+          memoryWindowYears: 0,
+          additionalInstructions: "Be careful.",
+        },
+        ITALY: { ...CONFIG.powers.AUSTRIA, reasoningLevel: "always-4k" },
       },
     };
     const catalog = [{
@@ -117,8 +122,10 @@ describe("GameConfigModal (issue #119)", () => {
       },
     }];
     render(<GameConfigModal visible onClose={() => {}} config={config} modelCatalog={catalog} />);
-    expect(screen.getByRole("dialog")).toHaveTextContent("Thinking: High effort");
-    expect(screen.getByRole("dialog")).toHaveTextContent("Thinking: legacy");
+    expect(screen.getByText(
+      "Thinking: High effort · Memory window: 0 earlier game years · Additional instructions: Be careful.",
+    )).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toHaveTextContent("Thinking: always-4k");
   });
 
   it("shows an explicit unavailable state when the saved config is missing", () => {

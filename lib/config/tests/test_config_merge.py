@@ -157,6 +157,17 @@ def test_reasoning_is_validated_and_snapshotted_per_power() -> None:
     )
     with pytest.raises(InvalidGameConfigError, match="unknown reasoning level"):
         merge_game_config({"powers": {"AUSTRIA": {"reasoningLevel": "invented"}}})
+    with pytest.raises(InvalidGameConfigError, match="unknown reasoning level"):
+        merge_game_config(
+            {
+                "powers": {
+                    "AUSTRIA": {
+                        "modelId": "global.anthropic.claude-sonnet-5-5",
+                        "reasoningLevel": "always-4k",
+                    }
+                }
+            }
+        )
     with pytest.raises(InvalidGameConfigError, match="does not support"):
         merge_game_config(
             {"powers": {"AUSTRIA": {"modelId": "eu.amazon.nova-pro-v1:0", "reasoningLevel": "off"}}}

@@ -157,7 +157,10 @@ merge recursively; a `null` value deletes an inherited key. The default patch mu
 base. Converse patches must be under `additionalModelRequestFields`; budget tokens must be below
 `maxTokens`. Run the check for every level against a deployed Runtime and record both tool calls,
 usage, and latency. It offers tools in auto mode, not a forced provider `tool_choice` (which can
-conflict with Anthropic thinking). New presets in #233 are enabled at the creator's request but
+conflict with Anthropic thinking). Claude 4.7 and later reject manual `thinking.type: enabled`
+with `budget_tokens`; use adaptive thinking and effort instead
+([Anthropic documentation](https://platform.claude.com/docs/en/build-with-claude/extended-thinking)).
+New presets in #233 are enabled at the creator's request but
 remain unverified until these checks and a smoke game are run:
 
 ```bash
