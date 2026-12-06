@@ -1,6 +1,6 @@
 # Thinking and token usage: game 5b54fa91
 
-Game `5b54fa91-82e2-4089-b649-f0f5086c0fd8` compared thinking levels across Claude Sonnet 5
+Development Game `5b54fa91-82e2-4089-b649-f0f5086c0fd8` compared thinking levels across Claude Sonnet 5
 and 5.5, with GPT-6.1 Terra in Turkey. It stopped at its $10 budget with recorded spend of
 $10.57; no degradation events were recorded.
 
