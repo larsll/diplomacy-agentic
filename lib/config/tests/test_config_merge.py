@@ -112,15 +112,13 @@ def test_any_catalog_model_can_be_selected_per_game() -> None:
             "powers": {
                 "ENGLAND": {
                     "provider": "bedrock-runtime",
-                    "modelId": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+                    "modelId": "global.anthropic.claude-sonnet-5",
                 }
             }
         }
     )
 
-    assert (
-        config["powers"]["ENGLAND"]["modelId"] == "global.anthropic.claude-haiku-4-5-20251001-v1:0"
-    )
+    assert config["powers"]["ENGLAND"]["modelId"] == "global.anthropic.claude-sonnet-5"
 
 
 def test_deprecated_models_are_rejected_in_defaults_and_overrides(
