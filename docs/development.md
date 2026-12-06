@@ -160,6 +160,10 @@ usage, and latency. It offers tools in auto mode, not a forced provider `tool_ch
 conflict with Anthropic thinking). Claude 4.7 and later reject manual `thinking.type: enabled`
 with `budget_tokens`; use adaptive thinking and effort instead
 ([Anthropic documentation](https://platform.claude.com/docs/en/build-with-claude/extended-thinking)).
+Claude Sonnet 5.5 and Opus 5.5 reject `thinking.type: disabled`; Haiku 5.5 accepts it only at
+high effort or below. Extra-high and maximum effort require adaptive thinking and may need a larger
+output limit and call timeout; validate them on a deployed stage before relying on them
+([thinking support](https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting)).
 New presets in #233 are enabled at the creator's request but
 remain unverified until these checks and a smoke game are run:
 

@@ -144,7 +144,16 @@ def test_deprecated_models_are_rejected_in_defaults_and_overrides(
 
 
 def test_reasoning_is_validated_and_snapshotted_per_power() -> None:
-    config = merge_game_config({"powers": {"AUSTRIA": {"reasoningLevel": "off"}}})
+    config = merge_game_config(
+        {
+            "powers": {
+                "AUSTRIA": {
+                    "modelId": "global.anthropic.claude-sonnet-5",
+                    "reasoningLevel": "off",
+                }
+            }
+        }
+    )
     austria = config["powers"]["AUSTRIA"]
     assert austria["reasoningLevel"] == "off"
     assert austria["reasoningParams"] == {
@@ -176,8 +185,60 @@ def test_reasoning_is_validated_and_snapshotted_per_power() -> None:
         merge_game_config({"powers": {"AUSTRIA": {"reasoningParams": {"arbitrary": 1}}}})
 
 
+@pytest.mark.parametrize(
+    "model_id",
+    [
+        "global.anthropic.claude-sonnet-5",
+        "global.anthropic.claude-sonnet-5-5",
+        "global.anthropic.claude-opus-5-5",
+        "global.anthropic.claude-haiku-5-5",
+    ],
+)
+@pytest.mark.parametrize("effort", ["xhigh", "max"])
+def test_claude_higher_effort_is_snapshotted(model_id: str, effort: str) -> None:
+    config = merge_game_config(
+        {"powers": {"AUSTRIA": {"modelId": model_id, "reasoningLevel": f"adaptive-{effort}"}}}
+    )
+    assert config["powers"]["AUSTRIA"]["reasoningParams"] == {
+        "additionalModelRequestFields": {
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": effort},
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    ("model_id", "supports_off"),
+    [
+        ("global.anthropic.claude-sonnet-5", True),
+        ("global.anthropic.claude-sonnet-5-5", False),
+        ("global.anthropic.claude-opus-5-5", False),
+        ("global.anthropic.claude-haiku-5-5", True),
+    ],
+)
+def test_claude_off_is_available_only_where_supported(model_id: str, supports_off: bool) -> None:
+    override = {"powers": {"AUSTRIA": {"modelId": model_id, "reasoningLevel": "off"}}}
+    if supports_off:
+        config = merge_game_config(override)
+        assert config["powers"]["AUSTRIA"]["reasoningParams"] == {
+            "additionalModelRequestFields": {"thinking": {"type": "disabled"}}
+        }
+    else:
+        with pytest.raises(InvalidGameConfigError, match="unknown reasoning level"):
+            merge_game_config(override)
+
+
 def test_changing_model_resets_inherited_reasoning_level() -> None:
-    defaults = merge_game_config({"powers": {"AUSTRIA": {"reasoningLevel": "off"}}})
+    defaults = merge_game_config(
+        {
+            "powers": {
+                "AUSTRIA": {
+                    "modelId": "global.anthropic.claude-sonnet-5",
+                    "reasoningLevel": "off",
+                }
+            }
+        }
+    )
     result = merge_game_config(
         {"powers": {"AUSTRIA": {"modelId": "global.openai.gpt-6-sol"}}}, defaults=defaults
     )

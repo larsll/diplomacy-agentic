@@ -55,7 +55,12 @@ def test_create_game_persists_resolved_config_then_starts_execution(monkeypatch:
                 "body": json.dumps(
                     {
                         "timing": {"maxNegotiationRounds": 1},
-                        "powers": {"AUSTRIA": {"reasoningLevel": "off"}},
+                        "powers": {
+                            "AUSTRIA": {
+                                "modelId": "global.anthropic.claude-sonnet-5",
+                                "reasoningLevel": "off",
+                            }
+                        },
                     }
                 ),
                 "requestContext": {
