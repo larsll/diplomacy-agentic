@@ -85,6 +85,7 @@ def _invoke_once(
     provider: str | None = None,
     memory_window_years: int | None = None,
     additional_instructions: str | None = None,
+    reasoning_config: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Call the agent and return its tool calls, retrying a throttled model in-process.
 
@@ -111,6 +112,7 @@ def _invoke_once(
                 provider=provider,
                 memory_window_years=memory_window_years,
                 additional_instructions=additional_instructions,
+                reasoning_config=reasoning_config,
             )
         except BedrockThrottlingError as error:
             if log is not None and (log.failed_calls or 0) == failed_before:
@@ -150,6 +152,7 @@ def _invoke_attempt(
     provider: str | None = None,
     memory_window_years: int | None = None,
     additional_instructions: str | None = None,
+    reasoning_config: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Call invoke_harness once and return its tool calls, raising on infra/protocol failures."""
     if ":runtime/" in harness_arn:
@@ -165,6 +168,7 @@ def _invoke_attempt(
             provider=provider,
             memory_window_years=memory_window_years,
             additional_instructions=additional_instructions,
+            reasoning_config=reasoning_config,
         )
         if result.model_invocations:
             # Import locally to avoid a client <-> usage module import cycle.
@@ -238,7 +242,11 @@ def _invoke_attempt(
         # The catalog stores the exact object that belongs at bedrockModelConfig.additionalParams,
         # already shaped per model's apiFormat (nested additionalModelRequestFields for
         # Claude/converse_stream, flat reasoning for responses). Forward it with no re-wrapping.
-        additional_params = catalog_entry.get("additionalParams")
+        additional_params = (
+            reasoning_config["params"]
+            if reasoning_config is not None
+            else catalog_entry.get("additionalParams")
+        )
         if additional_params:
             bedrock_model_config["additionalParams"] = additional_params
         # Non-Anthropic models (e.g. NVIDIA Nemotron) aren't served over the Converse API and

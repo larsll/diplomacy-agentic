@@ -8,12 +8,13 @@ selects every provider's entry with that ID. External providers must be enabled 
 
 Each model gets its own throwaway Runtime session on one national Runtime, with the model
 selected per request (as a real game does). Each check makes two real model calls:
-1. a forced-tool-use prompt that must return an `end_negotiation` tool call;
+1. a prompt requiring an `end_negotiation` tool call;
 2. a toolResult continuation in the same session, which must return another tool call. With the
    same system prompt prefix, this call is where prompt-cache reads should show up.
 
 Spend is real but small. No game, frames, or spend records are written, but each check leaves
 AgentCore Memory events for its throwaway actor (these expire with the memory's event expiry).
+The Runtime offers tools in auto mode; these checks do not force the provider's tool-choice API.
 """
 
 from __future__ import annotations
@@ -40,7 +41,7 @@ from agents.runtime_bridge.client import (
     _runtime_session_id,
     invoke_runtime_once,
 )
-from config.catalog import entry_key, load_catalog, provider_registry
+from config.catalog import effective_params, entry_key, load_catalog, provider_registry
 
 _PROMPT = (
     "This is an infrastructure configuration check, not a game turn. "
@@ -54,6 +55,7 @@ class ModelCheck:
     model_id: str
     provider: str
     api_format: str
+    reasoning_level: str | None = None
     ok: bool = False
     error: str | None = None
     calls: list[dict[str, int]] = field(default_factory=list)
@@ -103,8 +105,10 @@ def _require_tool_call(result: RuntimeInvocation, attempt: str) -> None:
         raise ValueError(f"{attempt}: {result.stop_reason}")
     if result.stop_reason == "max_tokens":
         raise ValueError(f"{attempt}: output token limit reached before a tool call")
-    if not result.tool_calls:
-        raise ValueError(f"{attempt}: no tool call; text was {result.text_output[:200]!r}")
+    if not any(call["name"] == "end_negotiation" for call in result.tool_calls):
+        raise ValueError(
+            f"{attempt}: no tool call for end_negotiation; text was {result.text_output[:200]!r}"
+        )
 
 
 def _runtime_error_detail(
@@ -134,12 +138,23 @@ def _runtime_error_detail(
 
 
 def check_model(
-    entry: dict[str, Any], *, runtime_arn: str, power: str, run_id: str, region: str, timeout_s: int
+    entry: dict[str, Any],
+    *,
+    runtime_arn: str,
+    power: str,
+    run_id: str,
+    region: str,
+    timeout_s: int,
+    reasoning_level: str | None = None,
 ) -> ModelCheck:
     model_id = entry["modelId"]
-    check = ModelCheck(model_id, entry["provider"], entry.get("apiFormat", "converse_stream"))
+    check = ModelCheck(
+        model_id, entry["provider"], entry.get("apiFormat", "converse_stream"), reasoning_level
+    )
     provider = entry["provider"]
-    game_id = f"modelcheck-{run_id}-{provider}-{model_id}".replace("/", "-")
+    game_id = f"modelcheck-{run_id}-{provider}-{model_id}-{reasoning_level or 'default'}".replace(
+        "/", "-"
+    )
     invoke = {
         "runtime_arn": runtime_arn,
         "game_id": game_id,
@@ -149,6 +164,16 @@ def check_model(
         "timeout_s": timeout_s,
         "model_id": model_id,
         "provider": provider,
+        **(
+            {
+                "reasoning_config": {
+                    "level": reasoning_level,
+                    "params": effective_params(entry, reasoning_level),
+                }
+            }
+            if reasoning_level is not None
+            else {}
+        ),
     }
     started_ms = int(time.time() * 1000)
     try:
@@ -215,16 +240,19 @@ def select_entries(
 
 def _format_report(checks: list[ModelCheck]) -> str:
     header = (
-        f"{'model':<50} {'endpoint':<16} {'apiFormat':<17} {'result':<6} "
-        f"{'in1':>6} {'in2':>6} {'cacheRead2':>10} {'cacheWrite':>10}"
+        f"{'model':<50} {'endpoint':<16} {'level':<18} {'apiFormat':<17} {'result':<6} "
+        f"{'in1':>6} {'in2':>6} {'latency1ms':>10} {'latency2ms':>10} "
+        f"{'cacheRead2':>10} {'cacheWrite':>10}"
     )
     lines = [header, "-" * len(header)]
     for check in checks:
         first, second = (check.calls + [{}, {}])[:2]
         lines.append(
-            f"{check.model_id:<50} {check.provider:<16} {check.api_format:<17} "
+            f"{check.model_id:<50} {check.provider:<16} {(check.reasoning_level or '-'): <18} "
+            f"{check.api_format:<17} "
             f"{'OK' if check.ok else 'FAIL':<6} "
             f"{first.get('inputTokens', '-'):>6} {second.get('inputTokens', '-'):>6} "
+            f"{first.get('latencyMs', '-'):>10} {second.get('latencyMs', '-'):>10} "
             f"{second.get('cacheReadInputTokens', '-'):>10} "
             f"{sum(call['cacheWriteInputTokens'] for call in check.calls):>10}"
         )
@@ -244,6 +272,9 @@ def main() -> None:
         help="provider/modelId or bare modelId selectors, space- or comma-separated (default: all)",
     )
     parser.add_argument("--timeout", type=int, default=120, help="Per-call read timeout (s)")
+    parser.add_argument(
+        "--reasoning-level", help="Check only this level (default: all catalog levels)"
+    )
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
 
@@ -253,22 +284,50 @@ def main() -> None:
     unknown = [selector for selector in selectors if not select_entries(catalog, [selector])]
     if unknown:
         parser.error(f"not in the model catalog: {', '.join(sorted(unknown))}")
+    if args.reasoning_level and selectors:
+        missing_level = [
+            f"{entry['provider']}/{entry['modelId']}"
+            for entry in entries
+            if args.reasoning_level
+            not in [level["id"] for level in entry.get("reasoning", {}).get("levels", [])]
+        ]
+        if missing_level:
+            parser.error(
+                f"reasoning level {args.reasoning_level!r} is not offered by: "
+                f"{', '.join(missing_level)}"
+            )
+    checks_to_run = [
+        (entry, level)
+        for entry in entries
+        for level in (
+            [item["id"] for item in entry["reasoning"]["levels"]]
+            if "reasoning" in entry
+            else [None]
+        )
+        if args.reasoning_level is None or level == args.reasoning_level
+    ]
+    if not checks_to_run:
+        parser.error(f"no selected models offer reasoning level {args.reasoning_level!r}")
 
     runtime_arn = _runtime_arn(args.stage, args.power, args.region)
     run_id = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
-    print(f"Checking {len(entries)} model(s) on {runtime_arn} (run {run_id})", flush=True)
+    print(
+        f"Checking {len(checks_to_run)} model/level combinations on {runtime_arn} (run {run_id})",
+        flush=True,
+    )
     with ThreadPoolExecutor(max_workers=args.workers) as executor:
         checks = list(
             executor.map(
-                lambda entry: check_model(
-                    entry,
+                lambda item: check_model(
+                    item[0],
                     runtime_arn=runtime_arn,
                     power=args.power,
                     run_id=run_id,
                     region=args.region,
                     timeout_s=args.timeout,
+                    reasoning_level=item[1],
                 ),
-                entries,
+                checks_to_run,
             )
         )
     print(_format_report(checks))

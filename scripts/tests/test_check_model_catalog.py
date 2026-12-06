@@ -6,6 +6,7 @@ from botocore.exceptions import ClientError
 from agents.runtime_bridge.client import RuntimeInvocation, RuntimeModelInvocation
 from scripts import check_model_catalog
 from scripts.check_model_catalog import check_model
+from config.catalog import load_catalog
 
 _ENTRY = {
     "provider": "bedrock-runtime",
@@ -47,6 +48,52 @@ def test_model_passes_with_tool_calls_on_both_calls_and_reports_cache_reads(
     assert check.ok and check.error is None
     assert check.api_format == "responses"
     assert check.calls[1]["cacheReadInputTokens"] == 1400
+
+
+def test_reasoning_check_sends_the_selected_snapshot_on_both_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry = next(entry for entry in load_catalog() if entry["modelId"] == _ENTRY["modelId"])
+    invoke = Mock(side_effect=[_invocation(entry["modelId"]), _invocation(entry["modelId"])])
+    monkeypatch.setattr(check_model_catalog, "invoke_runtime_once", invoke)
+    check = check_model(
+        entry,
+        runtime_arn="arn",
+        power="FRANCE",
+        run_id="run",
+        region="r",
+        timeout_s=90,
+        reasoning_level="high",
+    )
+    assert check.ok
+    assert check.reasoning_level == "high"
+    assert all(
+        call.kwargs["reasoning_config"]
+        == {"level": "high", "params": {"reasoning": {"effort": "high"}}}
+        for call in invoke.call_args_list
+    )
+
+
+def test_explicit_models_missing_a_requested_level_fail_before_aws(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "check_model_catalog",
+            "--models",
+            "global.openai.gpt-6-sol",
+            "eu.amazon.nova-pro-v1:0",
+            "--reasoning-level",
+            "high",
+        ],
+    )
+    runtime_arn = Mock()
+    monkeypatch.setattr(check_model_catalog, "_runtime_arn", runtime_arn)
+    with pytest.raises(SystemExit) as error:
+        check_model_catalog.main()
+    assert error.value.code == 2
+    runtime_arn.assert_not_called()
 
 
 def test_model_fails_without_a_tool_call(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -100,9 +147,7 @@ _COLLIDING = [
         (["ollama-cloud/missing"], 0),
     ],
 )
-def test_models_are_selected_by_pair_or_bare_id(
-    selectors: list[str] | None, expected: int
-) -> None:
+def test_models_are_selected_by_pair_or_bare_id(selectors: list[str] | None, expected: int) -> None:
     assert len(check_model_catalog.select_entries(_COLLIDING, selectors)) == expected
 
 

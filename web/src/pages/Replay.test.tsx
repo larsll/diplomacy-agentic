@@ -295,6 +295,22 @@ describe("Replay page", () => {
       vi.mocked(getFrames).mockResolvedValue({ frames: FRAMES });
     });
 
+    it("keeps thinking levels in the configuration modal, not the main screen", async () => {
+      vi.mocked(getGame).mockResolvedValue({
+        ...GAME,
+        resolvedConfig: {
+          ...GAME.resolvedConfig,
+          powers: {
+            FRANCE: { ...GAME.resolvedConfig.powers.FRANCE, reasoningLevel: "high" },
+          },
+        },
+      });
+      await renderPage();
+      expect(container).not.toHaveTextContent("FRANCE: high");
+      await user.click(button("Game configuration")!);
+      expect(document.body).toHaveTextContent("Thinking: high");
+    });
+
     it("opens on the last turn and lets the viewer step back to an earlier board", async () => {
       await renderPage();
 

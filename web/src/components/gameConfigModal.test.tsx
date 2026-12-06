@@ -100,6 +100,34 @@ describe("GameConfigModal (issue #119)", () => {
     expect(dialog).toHaveTextContent("global.unknown.model-x");
   });
 
+  it("shows saved thinking levels and falls back to the id when metadata is missing", () => {
+    const config = {
+      ...CONFIG,
+      powers: {
+        ...CONFIG.powers,
+        AUSTRIA: {
+          ...CONFIG.powers.AUSTRIA,
+          reasoningLevel: "high",
+          memoryWindowYears: 0,
+          additionalInstructions: "Be careful.",
+        },
+        ITALY: { ...CONFIG.powers.AUSTRIA, reasoningLevel: "always-4k" },
+      },
+    };
+    const catalog = [{
+      ...CATALOG[0],
+      reasoning: {
+        label: "Thinking", default: "high",
+        levels: [{ id: "high", label: "High effort", additionalParams: {} }],
+      },
+    }];
+    render(<GameConfigModal visible onClose={() => {}} config={config} modelCatalog={catalog} />);
+    expect(screen.getByText(
+      "Thinking: High effort · Memory window: 0 earlier game years · Additional instructions: Be careful.",
+    )).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toHaveTextContent("Thinking: always-4k");
+  });
+
   it("shows an explicit unavailable state when the saved config is missing", () => {
     render(<GameConfigModal visible onClose={() => {}} config={null} modelCatalog={CATALOG} />);
     const dialog = screen.getByRole("dialog");

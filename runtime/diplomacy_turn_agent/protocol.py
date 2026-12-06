@@ -20,6 +20,8 @@ class RuntimeRequest:
     timeout_seconds: int | None = None
     memory_window_years: int | None = None
     additional_instructions: str | None = None
+    reasoning_level: str | None = None
+    reasoning_params: dict[str, Any] | None = None
 
 
 def parse_request(payload: object) -> RuntimeRequest:
@@ -68,6 +70,16 @@ def parse_request(payload: object) -> RuntimeRequest:
             "Runtime request additionalInstructions must be a non-empty string of at most "
             f"{MAX_ADDITIONAL_INSTRUCTIONS_LENGTH} characters"
         )
+    reasoning_level = payload.get("reasoningLevel")
+    if reasoning_level is not None and (
+        not isinstance(reasoning_level, str) or not reasoning_level.strip()
+    ):
+        raise ValueError("Runtime request reasoningLevel must be a non-empty string")
+    reasoning_params = payload.get("reasoningParams")
+    if reasoning_params is not None and (
+        reasoning_level is None or not isinstance(reasoning_params, dict)
+    ):
+        raise ValueError("Runtime request reasoningParams requires a level and an object")
     return RuntimeRequest(
         logical_turn_id=payload["logicalTurnId"],
         prompt=prompt,
@@ -79,6 +91,8 @@ def parse_request(payload: object) -> RuntimeRequest:
         timeout_seconds=timeout_seconds,
         memory_window_years=memory_window_years,
         additional_instructions=additional_instructions,
+        reasoning_level=reasoning_level,
+        reasoning_params=reasoning_params,
     )
 
 

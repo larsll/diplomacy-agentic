@@ -124,10 +124,17 @@ def test_orders_handler_uses_one_provider_for_every_runtime_call(
         "agents.harness_bridge.orders._validate_orders", Mock(side_effect=["illegal", None])
     )
 
-    orders_turn_handler(_orders_event(provider="ollama-cloud"), None)
+    event = _orders_event(provider="ollama-cloud")
+    event["config"]["powers"] = {
+        "FRANCE": {"reasoningLevel": "high", "reasoningParams": {"reasoning": {"effort": "high"}}}
+    }
+    orders_turn_handler(event, None)
 
     assert runtime_call.call_count == 3
     assert [call.kwargs["provider"] for call in runtime_call.call_args_list] == ["ollama-cloud"] * 3
+    assert [call.kwargs["reasoning_config"] for call in runtime_call.call_args_list] == [
+        {"level": "high", "params": {"reasoning": {"effort": "high"}}}
+    ] * 3
     assert [call.kwargs["stage"] for call in runtime_call.call_args_list][-1] == "CONFIRMATION"
     token_usage = write_frames_mock.call_args.args[1][0]["payload"]["tokenUsage"]
     assert token_usage["provider"] == "ollama-cloud"
@@ -323,6 +330,27 @@ def test_harness_path_selects_the_catalog_entry_for_the_provider_model_pair(
 
     model = harness_client.invoke_harness.call_args.kwargs["model"]
     assert model["bedrockModelConfig"]["maxTokens"] == max_tokens
+
+
+def test_harness_uses_the_saved_reasoning_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_common, "_catalog", _catalog_with_collision)
+    harness_client = _harness_client(monkeypatch)
+    snapshot = {"reasoning": {"effort": "high"}}
+    _invoke_once(
+        harness_arn=_HARNESS_ARN,
+        game_id="game-123",
+        power="FRANCE",
+        model_id="shared-model",
+        provider="bedrock-runtime",
+        messages=[],
+        reasoning_config={"level": "high", "params": snapshot},
+    )
+    assert (
+        harness_client.invoke_harness.call_args.kwargs["model"]["bedrockModelConfig"][
+            "additionalParams"
+        ]
+        == snapshot
+    )
 
 
 def test_harness_path_resolves_an_unambiguous_legacy_model_id(

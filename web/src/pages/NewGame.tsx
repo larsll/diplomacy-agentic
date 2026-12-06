@@ -17,10 +17,11 @@ import Textarea from "@cloudscape-design/components/textarea";
 import { useNavigate } from "react-router-dom";
 
 import type { GameConfig, ModelCatalogEntry, ProviderStatus } from "../api";
-import { createGame, getConfig, modelKey, modelLabel } from "../api";
+import { createGame, findCatalogEntry, getConfig, modelKey, modelLabel } from "../api";
 import {
   buildModelOptions,
   buildPowerOverrides,
+  deprecatedModelError,
   disabledProviderError,
   externalProviderNotices,
   selectionLabel,
@@ -39,6 +40,7 @@ export default function NewGame() {
   const [additionalInstructions, setAdditionalInstructions] = useState<Record<string, string>>({});
   const [memoryWindows, setMemoryWindows] = useState<Record<string, string>>({});
   const [modelSelections, setModelSelections] = useState<Record<string, ModelPair>>({});
+  const [reasoningLevels, setReasoningLevels] = useState<Record<string, string>>({});
   const [debugTrace, setDebugTrace] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -85,12 +87,13 @@ export default function NewGame() {
     POWERS.map((power) => [power, selectedModel(power)]),
   );
   const providerError = disabledProviderError(POWERS, effectiveModels, providers);
+  const deprecatedError = deprecatedModelError(POWERS, effectiveModels, modelCatalog);
   const externalNotices = externalProviderNotices(POWERS, effectiveModels, providers);
 
   async function handleSubmit() {
     setError(null);
-    if (providerError) {
-      setError(providerError);
+    if (providerError || deprecatedError) {
+      setError(providerError || deprecatedError);
       return;
     }
     setSubmitting(true);
@@ -101,6 +104,8 @@ export default function NewGame() {
         modelSelections,
         additionalInstructions,
         memoryWindows,
+        reasoningLevels,
+        modelCatalog,
       );
       const response = await createGame({
         timing: timing!,
@@ -137,6 +142,7 @@ export default function NewGame() {
             Estimated cost: ${result.costEstimateUsd.minimum.toFixed(2)}–$
             {result.costEstimateUsd.maximum.toFixed(2)}
             {result.warning && <Box>{result.warning}</Box>}
+            <Box>Thinking level changes are not reflected in this estimate.</Box>
           </Alert>
         )}
 
@@ -147,6 +153,7 @@ export default function NewGame() {
                 {notice}
               </Alert>
             ))}
+            {deprecatedError && <Alert type="warning">{deprecatedError}</Alert>}
           <Table
             columnDefinitions={[
               { id: "power", header: "Power", cell: (item) => item.power },
@@ -162,7 +169,16 @@ export default function NewGame() {
                         label: selectionLabel(modelCatalog, model, providers, entryLabel),
                       }}
                       options={modelOptions}
-                      invalid={disabledProviderError([item.power], effectiveModels, providers) !== null}
+                      filteringType="auto"
+                      filteringPlaceholder="Find a model"
+                      filteringAriaLabel={`Filter models for ${item.power}`}
+                      filteringClearAriaLabel="Clear model filter"
+                      noMatch="No matching models"
+                      selectedAriaLabel="Selected"
+                      invalid={
+                        disabledProviderError([item.power], effectiveModels, providers) !== null ||
+                        deprecatedModelError([item.power], effectiveModels, modelCatalog) !== null
+                      }
                       onChange={({ detail }) => {
                         const entry = modelCatalog.find(
                           (candidate) =>
@@ -174,8 +190,46 @@ export default function NewGame() {
                           ...prev,
                           [item.power]: { provider: entry.provider, modelId: entry.modelId },
                         }));
+                        setReasoningLevels((prev) => {
+                          const next = { ...prev };
+                          if (entry.reasoning) next[item.power] = entry.reasoning.default;
+                          else delete next[item.power];
+                          return next;
+                        });
                       }}
                       ariaLabel={`Model for ${item.power}`}
+                      expandToViewport
+                    />
+                  );
+                },
+              },
+              {
+                id: "thinking",
+                header: "Thinking",
+                cell: (item) => {
+                  const entry = findCatalogEntry(modelCatalog, selectedModel(item.power));
+                  if (!entry?.reasoning) return null;
+                  const levels = entry.reasoning.levels.map((level) => ({
+                    value: level.id,
+                    label: level.label,
+                  }));
+                  const selected = reasoningLevels[item.power] ??
+                    (modelSelections[item.power] ? undefined : defaultConfig.powers[item.power].reasoningLevel) ??
+                    entry.reasoning.default;
+                  return (
+                    <Select
+                      selectedOption={levels.find((level) => level.value === selected) ?? null}
+                      options={levels}
+                      onChange={({ detail }) => {
+                        const value = detail.selectedOption.value;
+                        if (value) {
+                          setReasoningLevels((prev) => ({
+                            ...prev,
+                            [item.power]: value,
+                          }));
+                        }
+                      }}
+                      ariaLabel={`${entry.reasoning.label} for ${item.power}`}
                       expandToViewport
                     />
                   );

@@ -52,7 +52,17 @@ def test_create_game_persists_resolved_config_then_starts_execution(monkeypatch:
     with patch("api.create_game.boto3.client", side_effect=client):
         response = lambda_handler(
             {
-                "body": json.dumps({"timing": {"maxNegotiationRounds": 1}}),
+                "body": json.dumps(
+                    {
+                        "timing": {"maxNegotiationRounds": 1},
+                        "powers": {
+                            "AUSTRIA": {
+                                "modelId": "global.anthropic.claude-sonnet-5",
+                                "reasoningLevel": "off",
+                            }
+                        },
+                    }
+                ),
                 "requestContext": {
                     "authorizer": {
                         "claims": {"sub": "user-123", "cognito:groups": ["GameCreators"]}
@@ -71,6 +81,9 @@ def test_create_game_persists_resolved_config_then_starts_execution(monkeypatch:
     assert stored_game["resolvedConfig"]["timing"]["maxNegotiationRounds"] == 1
     assert stored_game["resolvedConfig"]["timing"]["orderRetryLimit"] == 2
     assert stored_game["resolvedConfig"]["promptVersion"] == "ssm-v1"
+    assert stored_game["resolvedConfig"]["powers"]["AUSTRIA"]["reasoningParams"] == {
+        "additionalModelRequestFields": {"thinking": {"type": "disabled"}}
+    }
     assert stored_game["resolvedConfig"]["budget"]["maxSpendUsd"] == Decimal("10.0")
     execution_client.start_execution.assert_called_once()
     start = execution_client.start_execution.call_args.kwargs

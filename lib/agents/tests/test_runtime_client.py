@@ -81,6 +81,25 @@ def test_invokes_runtime_with_harness_messages(monkeypatch: pytest.MonkeyPatch) 
     }
 
 
+def test_reasoning_snapshot_is_sent_to_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = Mock()
+    client.invoke_agent_runtime.return_value = _response(_payload())
+    monkeypatch.setattr("agents.runtime_bridge.client.boto3.client", Mock(return_value=client))
+    invoke_runtime_once(
+        runtime_arn="runtime",
+        game_id="g",
+        power="FRANCE",
+        stage="ORDERS",
+        logical_turn_id="turn",
+        messages=[],
+        timeout_s=90,
+        reasoning_config={"level": "high", "params": {"reasoning": {"effort": "high"}}},
+    )
+    payload = json.loads(client.invoke_agent_runtime.call_args.kwargs["payload"])
+    assert payload["reasoningLevel"] == "high"
+    assert payload["reasoningParams"] == {"reasoning": {"effort": "high"}}
+
+
 def test_accepts_streaming_body_response(monkeypatch: pytest.MonkeyPatch) -> None:
     runtime_client = Mock()
     runtime_client.invoke_agent_runtime.return_value = {
