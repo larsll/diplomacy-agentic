@@ -28,27 +28,42 @@ export interface ModelOption {
   disabled?: boolean;
 }
 
+export interface ModelOptionGroup {
+  label: string;
+  options: ModelOption[];
+}
+
 export function buildModelOptions(
   catalog: ModelCatalogEntry[],
   providers: ProviderStatus[] | undefined,
   labelFor: (entry: ModelCatalogEntry) => string,
-): ModelOption[] {
-  return catalog
-    .filter((entry) => !entry.deprecated)
-    .map((entry) => {
-      const enabled = isProviderEnabled(entry.provider, providers);
-      const notes = [entry.modelId];
-      if (entry.billing === "subscription") {
-        notes.push("Subscription billing: no USD cost, not covered by the USD budget");
-      }
-      if (!enabled) notes.push("Provider not enabled");
-      return {
-        value: modelKey(entry.provider, entry.modelId),
-        label: labelFor(entry),
-        description: notes.join(" · "),
-        ...(!enabled && { disabled: true }),
-      };
-    })
+): ModelOptionGroup[] {
+  const groups = new Map<string, ModelOptionGroup>();
+  for (const entry of catalog) {
+    if (entry.deprecated) continue;
+    let group = groups.get(entry.provider);
+    if (!group) {
+      group = { label: providerLabel(entry.provider, providers), options: [] };
+      groups.set(entry.provider, group);
+    }
+    const enabled = isProviderEnabled(entry.provider, providers);
+    const notes = [entry.modelId];
+    if (entry.billing === "subscription") {
+      notes.push("Subscription billing: no USD cost, not covered by the USD budget");
+    }
+    if (!enabled) notes.push("Provider not enabled");
+    group.options.push({
+      value: modelKey(entry.provider, entry.modelId),
+      label: labelFor(entry),
+      description: notes.join(" · "),
+      ...(!enabled && { disabled: true }),
+    });
+  }
+  return [...groups.values()]
+    .map((group) => ({
+      ...group,
+      options: group.options.sort((a, b) => a.label.localeCompare(b.label)),
+    }))
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 

@@ -123,9 +123,10 @@ claim, so the full UI is available without Cognito.
 
 Three pages:
 
-1. **New Game** — form mirroring `GameConfig`: a per-power provider/model picker (from
-   `model-catalog.json`), a thinking selector for models with presets, a `timing` settings panel, a budget field, and the cost-estimate
-   confirmation from the API. Only shows overrides the user actually sets; submits partial JSON to
+1. **New Game** — form mirroring `GameConfig`: a filterable per-power model picker grouped by
+   provider (from `model-catalog.json`), a thinking selector for models with presets, a `timing`
+   settings panel, a budget field, and the cost-estimate confirmation from the API. Only shows
+   overrides the user actually sets; submits partial JSON to
    `POST /games`. Model changes reset thinking to the new model's default. Estimates use the default
    model profile and do not account for thinking-level changes. Presets added in #233 have not yet
    been live-validated.

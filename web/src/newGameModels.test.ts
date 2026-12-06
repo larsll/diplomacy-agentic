@@ -117,9 +117,24 @@ describe("buildPowerOverrides memory window", () => {
 });
 
 describe("buildModelOptions", () => {
+  it("groups and sorts models by provider even when catalog entries are interleaved", () => {
+    const catalog = [
+      CATALOG[0],
+      CATALOG[1],
+      { ...CATALOG[0], modelId: "a-model", displayName: "A model" },
+      CATALOG[2],
+    ];
+    const groups = buildModelOptions(catalog, PROVIDERS, label);
+    expect(groups.map((group) => group.label)).toEqual(["Bedrock Mantle", "Hugging Face", "Ollama Cloud"]);
+    expect(groups[0].options.map((option) => option.value)).toEqual([
+      "bedrock-mantle::a-model",
+      "bedrock-mantle::openai.gpt-oss-120b",
+    ]);
+  });
+
   it("omits deprecated entries without removing them from the catalog", () => {
     const catalog = [{ ...CATALOG[0], deprecated: true }, ...CATALOG.slice(1)];
-    expect(buildModelOptions(catalog, PROVIDERS, label).map((option) => option.value))
+    expect(buildModelOptions(catalog, PROVIDERS, label).flatMap((group) => group.options).map((option) => option.value))
       .not.toContain("bedrock-mantle::openai.gpt-oss-120b");
     expect(deprecatedModelError(POWERS, { FRANCE: DEFAULTS.FRANCE, ITALY: DEFAULTS.ITALY }, catalog))
       .toContain("ITALY");
@@ -127,7 +142,7 @@ describe("buildModelOptions", () => {
   });
 
   it("gives colliding modelIds distinct values and labels", () => {
-    const options = buildModelOptions(CATALOG, PROVIDERS, label);
+    const options = buildModelOptions(CATALOG, PROVIDERS, label).flatMap((group) => group.options);
 
     const collided = options.filter((option) => option.description.startsWith("gpt-oss:120b"));
     expect(new Set(collided.map((option) => option.value)).size).toBe(2);
@@ -135,7 +150,7 @@ describe("buildModelOptions", () => {
   });
 
   it("disables options of providers that are not enabled and notes subscription billing", () => {
-    const options = buildModelOptions(CATALOG, PROVIDERS, label);
+    const options = buildModelOptions(CATALOG, PROVIDERS, label).flatMap((group) => group.options);
     const hf = options.find((option) => option.label.endsWith("huggingface"))!;
     const ollama = options.find((option) => option.label.endsWith("ollama-cloud"))!;
 
@@ -146,7 +161,7 @@ describe("buildModelOptions", () => {
   });
 
   it("treats every provider as enabled when the API sent no provider list", () => {
-    expect(buildModelOptions(CATALOG, undefined, label).some((option) => option.disabled)).toBe(false);
+    expect(buildModelOptions(CATALOG, undefined, label).flatMap((group) => group.options).some((option) => option.disabled)).toBe(false);
   });
 });
 

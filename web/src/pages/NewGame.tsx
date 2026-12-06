@@ -174,6 +174,12 @@ export default function NewGame() {
                         label: selectionLabel(modelCatalog, model, providers, entryLabel),
                       }}
                       options={modelOptions}
+                      filteringType="auto"
+                      filteringPlaceholder="Find a model"
+                      filteringAriaLabel={`Filter models for ${item.power}`}
+                      filteringClearAriaLabel="Clear model filter"
+                      noMatch="No matching models"
+                      selectedAriaLabel="Selected"
                       invalid={
                         disabledProviderError([item.power], effectiveModels, providers) !== null ||
                         deprecatedModelError([item.power], effectiveModels, modelCatalog) !== null

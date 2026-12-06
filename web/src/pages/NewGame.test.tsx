@@ -92,6 +92,46 @@ describe("NewGame", () => {
     expect(createGame).not.toHaveBeenCalled();
   });
 
+  it("groups models by provider and filters them before selecting a model", async () => {
+    vi.mocked(getConfig).mockResolvedValue({
+      ...CONFIG,
+      modelCatalog: [
+        ...CONFIG.modelCatalog,
+        { provider: "ollama-cloud", modelId: "model-b", displayName: "Model B" },
+        { provider: "huggingface", modelId: "retired", displayName: "Retired", deprecated: true },
+      ],
+      providers: [
+        { provider: "bedrock-runtime", label: "Bedrock Runtime", external: false, enabled: true },
+        { provider: "ollama-cloud", label: "Ollama Cloud", external: true, enabled: true },
+        { provider: "huggingface", label: "Hugging Face", external: true, enabled: true },
+      ],
+    });
+    vi.mocked(createGame).mockResolvedValue(CREATED);
+    await renderForm();
+    await user.click(screen.getByLabelText("Model for AUSTRIA"));
+    expect(screen.getByText("Bedrock Runtime")).toBeInTheDocument();
+    expect(screen.getByText("Ollama Cloud")).toBeInTheDocument();
+    expect(screen.queryByText("Hugging Face")).not.toBeInTheDocument();
+
+    const filter = screen.getByLabelText("Filter models for AUSTRIA");
+    await user.type(filter, "model-a");
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    expect(screen.queryByText("Ollama Cloud")).not.toBeInTheDocument();
+    await user.clear(filter);
+    await user.type(filter, "ollama");
+    expect(screen.queryByText("Bedrock Runtime")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("option"));
+    await user.click(startButton());
+    expect(createGame).toHaveBeenLastCalledWith(
+      expect.objectContaining({ powers: { AUSTRIA: { provider: "ollama-cloud", modelId: "model-b" } } }),
+      { debugTrace: false },
+    );
+
+    await user.click(screen.getByLabelText("Model for AUSTRIA"));
+    await user.type(screen.getByLabelText("Filter models for AUSTRIA"), "no-such-model");
+    expect(screen.getByText("No matching models")).toBeInTheDocument();
+  });
+
   it("offers per-power thinking and resets it when the model changes", async () => {
     vi.mocked(getConfig).mockResolvedValue({
       ...CONFIG,
