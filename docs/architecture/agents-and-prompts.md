@@ -157,7 +157,7 @@ Optional `reasoning` presets provide an ordered per-power thinking selector. Eac
 key. The default must reproduce the static base. At game creation the API validates the chosen ID
 and snapshots the effective parameters in `reasoningParams`; Runtime and legacy Harness calls use
 that snapshot, including confirmations and retries. Old games without a snapshot keep using the
-catalog's static parameters. Newly added presets in this change have not been live-validated.
+catalog's static parameters.
 
 **A model is identified by the `(provider, modelId)` pair.** `modelId` alone may repeat across
 providers, so the pair is the key everywhere: config validation, Runtime requests

@@ -151,6 +151,7 @@ describe("NewGame", () => {
     });
     vi.mocked(createGame).mockResolvedValue(CREATED);
     await renderForm();
+    expect(screen.queryByText(/New thinking presets have not yet been live-validated/)).not.toBeInTheDocument();
     await user.click(screen.getByLabelText("Thinking for AUSTRIA"));
     await user.click(await screen.findByText("High"));
     await user.click(startButton());

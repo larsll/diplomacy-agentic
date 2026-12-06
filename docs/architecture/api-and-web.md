@@ -128,8 +128,7 @@ Three pages:
    settings panel, a budget field, and the cost-estimate confirmation from the API. Only shows
    overrides the user actually sets; submits partial JSON to
    `POST /games`. Model changes reset thinking to the new model's default. Estimates use the default
-   model profile and do not account for thinking-level changes. Presets added in #233 have not yet
-   been live-validated.
+   model profile and do not account for thinking-level changes.
 2. **Replay** — message-by-message playback over `GET /games/{id}/frames`: play/pause/step/speed
    controls, a running log panel (messages, orders, resolutions, `NARRATION` frames in order), a
    `DEGRADED_EVENT` frame rendered as a visible badge/alert tied to the offending power, an Abort

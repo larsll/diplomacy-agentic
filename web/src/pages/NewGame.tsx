@@ -148,11 +148,6 @@ export default function NewGame() {
 
         <Container header={<Header variant="h2">Powers</Header>}>
           <SpaceBetween size="s">
-            {modelCatalog.some((entry) => entry.reasoning && !entry.deprecated) && (
-              <Alert type="warning">
-                New thinking presets have not yet been live-validated and may fail or exceed the model call timeout.
-              </Alert>
-            )}
             {externalNotices.map((notice) => (
               <Alert key={notice} type="info">
                 {notice}
