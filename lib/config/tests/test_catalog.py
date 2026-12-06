@@ -130,7 +130,7 @@ def test_reasoning_catalog_rejects_invalid_presets(bad: str) -> None:
     elif bad == "budget":
         levels[-1]["additionalParams"]["additionalModelRequestFields"]["thinking"][
             "budget_tokens"
-        ] = 8192
+        ] = entry["maxTokens"]
     else:
         levels[0]["additionalParams"] = []
     with pytest.raises(InvalidCatalogError):

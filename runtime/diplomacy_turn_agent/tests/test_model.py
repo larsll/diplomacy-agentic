@@ -125,25 +125,33 @@ def test_converse_requires_bedrock_runtime(monkeypatch: pytest.MonkeyPatch) -> N
 def test_catalogued_max_tokens_reaches_converse_request() -> None:
     request = _converse_request("global.anthropic.claude-sonnet-5")
 
-    assert request["inferenceConfig"]["maxTokens"] == 8192
+    assert (
+        request["inferenceConfig"]["maxTokens"]
+        == model.model_entry("global.anthropic.claude-sonnet-5")["maxTokens"]
+    )
 
 
 def test_reasoning_snapshot_reaches_converse_request_even_if_catalog_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    snapshot = {"additionalModelRequestFields": {"thinking": {"type": "disabled"}}}
-    entry = model.model_entry("global.anthropic.claude-sonnet-5")
+    snapshot = {
+        "additionalModelRequestFields": {
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": "max"},
+        }
+    }
+    entry = model.model_entry("global.anthropic.claude-sonnet-5-5")
     entry.pop("reasoning")
     entry["additionalParams"] = {"additionalModelRequestFields": {"thinking": {"type": "adaptive"}}}
     _with_catalog(monkeypatch, entry)
     loaded = model.load_model(
-        "global.anthropic.claude-sonnet-5", "bedrock-runtime", "off", snapshot
+        "global.anthropic.claude-sonnet-5-5", "bedrock-runtime", "adaptive-max", snapshot
     )
     request = loaded.format_request(
         [{"role": "user", "content": [{"text": "Your turn."}]}],
         system_prompt_content=[{"text": "You are Austria."}],
     )
-    assert request["additionalModelRequestFields"] == {"thinking": {"type": "disabled"}}
+    assert request["additionalModelRequestFields"] == snapshot["additionalModelRequestFields"]
 
 
 def test_reasoning_level_reaches_responses_request() -> None:

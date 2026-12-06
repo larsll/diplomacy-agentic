@@ -194,17 +194,20 @@ def test_reasoning_is_validated_and_snapshotted_per_power() -> None:
         "global.anthropic.claude-haiku-5-5",
     ],
 )
-@pytest.mark.parametrize("effort", ["xhigh", "max"])
-def test_claude_higher_effort_is_snapshotted(model_id: str, effort: str) -> None:
+def test_claude_extra_high_is_snapshotted_and_max_is_rejected(model_id: str) -> None:
     config = merge_game_config(
-        {"powers": {"AUSTRIA": {"modelId": model_id, "reasoningLevel": f"adaptive-{effort}"}}}
+        {"powers": {"AUSTRIA": {"modelId": model_id, "reasoningLevel": "adaptive-xhigh"}}}
     )
     assert config["powers"]["AUSTRIA"]["reasoningParams"] == {
         "additionalModelRequestFields": {
             "thinking": {"type": "adaptive"},
-            "output_config": {"effort": effort},
+            "output_config": {"effort": "xhigh"},
         }
     }
+    with pytest.raises(InvalidGameConfigError, match="unknown reasoning level"):
+        merge_game_config(
+            {"powers": {"AUSTRIA": {"modelId": model_id, "reasoningLevel": "adaptive-max"}}}
+        )
 
 
 @pytest.mark.parametrize(
