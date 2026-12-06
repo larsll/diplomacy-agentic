@@ -149,6 +149,7 @@ def _salvage_valid_orders(
     provider: str | None = None,
     memory_window_years: int | None = None,
     additional_instructions: str | None = None,
+    reasoning_config: dict[str, Any] | None = None,
     timeout_s: int,
     tool_calls: list[dict[str, Any]],
     submit_orders_tool_id: str,
@@ -190,6 +191,7 @@ def _salvage_valid_orders(
             provider=provider,
             memory_window_years=memory_window_years,
             additional_instructions=additional_instructions,
+            reasoning_config=reasoning_config,
             timeout_s=timeout_s,
             tool_calls=tool_calls,
             tool_results=_uniform_error_results(
@@ -229,6 +231,7 @@ def _salvage_valid_orders(
         provider=provider,
         memory_window_years=memory_window_years,
         additional_instructions=additional_instructions,
+        reasoning_config=reasoning_config,
         timeout_s=timeout_s,
         tool_calls=tool_calls,
         tool_results=_uniform_success_results(tool_calls, submit_orders_tool_id, confirmation_text),

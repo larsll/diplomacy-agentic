@@ -66,6 +66,7 @@ def _resolve_config(
     max_messages_per_round: int,
     max_game_turns: int,
     defaults: Mapping[str, Any] | None = None,
+    reasoning_levels: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Merge the shortened timing onto the stage defaults (the bundled ones when not given)."""
     return merge_game_config(
@@ -74,7 +75,17 @@ def _resolve_config(
                 "maxNegotiationRounds": max_negotiation_rounds,
                 "maxMessagesPerAgentPerRound": max_messages_per_round,
                 "maxGameTurns": max_game_turns,
-            }
+            },
+            **(
+                {
+                    "powers": {
+                        power: {"reasoningLevel": level}
+                        for power, level in reasoning_levels.items()
+                    }
+                }
+                if reasoning_levels
+                else {}
+            ),
         },
         defaults=defaults,
     )
@@ -162,18 +173,32 @@ def main() -> None:
     parser.add_argument("--timeout", type=int, default=900)
     parser.add_argument("--game-id", default=None, help="Defaults to a timestamped smoke-test ID")
     parser.add_argument(
+        "--reasoning-level",
+        action="append",
+        default=[],
+        metavar="POWER=LEVEL",
+        help="Override the thinking level of a power (repeatable)",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Resolve config and target ARNs, but do not start an execution",
     )
     args = parser.parse_args()
 
+    reasoning_levels: dict[str, str] = {}
+    for argument in args.reasoning_level:
+        power, separator, level = argument.partition("=")
+        if not separator or not power or not level or power in reasoning_levels:
+            parser.error("--reasoning-level requires unique POWER=LEVEL values")
+        reasoning_levels[power] = level
     game_id = args.game_id or f"smoke-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}"
     config = _resolve_config(
         args.max_negotiation_rounds,
         args.max_messages_per_round,
         args.max_game_turns,
         defaults=_stage_default_config(args.stage, args.region),
+        reasoning_levels=reasoning_levels,
     )
     state_machine_arn = _physical_resource_id(
         f"AiDiplomacy-Orchestration-{args.stage}",

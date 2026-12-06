@@ -21,6 +21,7 @@ from config.catalog import (
     AmbiguousModelError,
     Catalog,
     UnknownModelError,
+    effective_params,
     find_entry,
     is_external_provider,
     load_catalog,
@@ -137,11 +138,20 @@ def _with_auth_retry(model: Any, provider: str) -> Any:
     return model
 
 
-def load_model(model_id: str, provider: str | None = None) -> Any:
+def load_model(
+    model_id: str,
+    provider: str | None = None,
+    reasoning_level: str | None = None,
+    reasoning_params: dict[str, Any] | None = None,
+) -> Any:
     entry = model_entry(model_id, provider)
     provider = entry["provider"]
     request_format = api_format(model_id, provider)
-    additional_params = entry.get("additionalParams", {})
+    additional_params = (
+        reasoning_params
+        if reasoning_params is not None
+        else effective_params(entry, reasoning_level)
+    )
 
     if request_format == "converse_stream":
         if provider != "bedrock-runtime":

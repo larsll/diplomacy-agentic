@@ -140,7 +140,7 @@ unless `retain=true`. Revoke the provider key separately; delete an imported sec
 PYTHONPATH=lib python -m scripts.check_model_catalog --stage <you> --models ollama-cloud/<modelId>
 ```
 
-The check makes two real forced-tool-use calls and verifies usage is reported for the exact
+The check prompts for two real tool calls and verifies usage is reported for the exact
 `(provider, modelId)`. Record the result in the PR that adds the entry. Hugging Face IDs must be
 pinned (`org/model:backend`); prefer `apiFormat: "responses"` and justify any `chat_completions`
 entry with `responsesIncompatibility` and `conformanceEvidence`.
@@ -150,6 +150,25 @@ For Ollama thinking models, check the supported levels and default with
 `additionalParams: {"reasoning": {"effort": "<level>"}}` to one of those exact names: an
 unsupported name (such as `medium` for GLM-5.3) silently falls back to the model default. GLM-5.3
 defaults to `max` and, uncapped, did not reach a tool call within the 90 s per-call deadline.
+
+To add thinking presets, keep the current `additionalParams` as the base, then add a `reasoning`
+object with `label`, `default`, and ordered `levels` (`id`, `label`, `additionalParams`). Patches
+merge recursively; a `null` value deletes an inherited key. The default patch must reproduce the
+base. Converse patches must be under `additionalModelRequestFields`; budget tokens must be below
+`maxTokens`. Run the check for every level against a deployed Runtime and record both tool calls,
+usage, and latency. It offers tools in auto mode, not a forced provider `tool_choice` (which can
+conflict with Anthropic thinking). New presets in #233 are enabled at the creator's request but
+remain unverified until these checks and a smoke game are run:
+
+```bash
+PYTHONPATH=lib python -m scripts.check_model_catalog --stage <you> --models bedrock-runtime/<modelId>
+PYTHONPATH=lib python -m scripts.check_model_catalog --stage <you> --models bedrock-runtime/<modelId> --reasoning-level high
+PYTHONPATH=lib python -m scripts.run_smoke_game --stage <you> --max-game-turns 1 --reasoning-level AUSTRIA=adaptive-high
+```
+
+Check the chosen model and level in the stage defaults before running the smoke command. Both
+scripts incur real spend. Avoid levels that exceed `modelCallTimeoutSeconds`, and re-run conformance
+when provider capabilities change.
 
 ## Python dependency pins
 

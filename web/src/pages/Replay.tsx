@@ -19,9 +19,11 @@ import {
   GAME_STATUS_INDICATOR_TYPE,
   abortGame,
   frameCursorAfter,
+  findCatalogEntry,
   getConfig,
   getGame,
   resolveModelLabel,
+  reasoningLabel,
 } from "../api";
 import { MAX_FRAMES, loadFrames, mergeFrames } from "../frameLoader";
 import ReplayMap from "../components/ReplayMap";
@@ -263,6 +265,14 @@ export default function Replay() {
         header={
           <Header
             variant="h1"
+            description={
+              Object.entries(game.resolvedConfig.powers)
+                .flatMap(([power, selection]) =>
+                  selection.reasoningLevel
+                    ? [`${power}: ${reasoningLabel(findCatalogEntry(modelCatalog, selection), selection.reasoningLevel)}`]
+                    : [],
+                ).join(" · ") || undefined
+            }
             actions={
               <SpaceBetween direction="horizontal" size="xs">
                 {/* Read-only inspection of the game's saved resolved config (issue #119).

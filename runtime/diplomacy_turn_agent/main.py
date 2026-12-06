@@ -6,6 +6,7 @@ import logging
 import os
 import time
 import uuid
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -254,7 +255,9 @@ async def _prepare_history(event: BeforeInvocationEvent) -> None:
 
 
 def agent_factory() -> Any:
-    cache: dict[str, tuple[tuple[str, str], str | None, Agent]] = {}
+    cache: dict[
+        str, tuple[tuple[str, str], str | None, str | None, dict[str, Any] | None, Agent]
+    ] = {}
 
     def get_or_create_agent(
         session_id: str,
@@ -262,12 +265,18 @@ def agent_factory() -> Any:
         model_id: str,
         provider: str | None = None,
         additional_instructions: str | None = None,
+        reasoning_level: str | None = None,
+        reasoning_params: dict[str, Any] | None = None,
     ) -> Agent:
         key = f"{session_id}/{actor_id}"
         identity = resolve_model_identity(model_id, provider)
         if key not in cache:
             agent = Agent(
-                model=observe_model(load_model(model_id, identity[0])),
+                model=observe_model(
+                    load_model(model_id, identity[0], reasoning_level, reasoning_params)
+                    if reasoning_level is not None
+                    else load_model(model_id, identity[0])
+                ),
                 session_manager=(
                     None if _is_narrator() else get_memory_session_manager(session_id, actor_id)
                 ),
@@ -284,8 +293,14 @@ def agent_factory() -> Any:
                 checkpointing=True,
                 hooks=[_apply_memory_window, _prepare_history],
             )
-            cache[key] = (identity, additional_instructions, agent)
-        bound_identity, bound_instructions, agent = cache[key]
+            cache[key] = (
+                identity,
+                additional_instructions,
+                reasoning_level,
+                deepcopy(reasoning_params),
+                agent,
+            )
+        bound_identity, bound_instructions, bound_level, bound_params, agent = cache[key]
         if bound_identity != identity:
             raise ValueError(
                 f"session {key} is bound to model {bound_identity[0]}/{bound_identity[1]}, "
@@ -293,6 +308,8 @@ def agent_factory() -> Any:
             )
         if bound_instructions != additional_instructions:
             raise ValueError(f"session {key} is bound to different additional instructions")
+        if bound_level != reasoning_level or bound_params != reasoning_params:
+            raise ValueError(f"session {key} is bound to different reasoning settings")
         return agent
 
     return get_or_create_agent
@@ -371,6 +388,8 @@ async def _run_turn(request: RuntimeRequest, session_id: str) -> str:
         model_id,
         provider,
         request.additional_instructions,
+        request.reasoning_level,
+        request.reasoning_params,
     )
     prompt: str | list[dict[str, Any]] | None = request.prompt
     tool_result = _tool_result_message(prompt)

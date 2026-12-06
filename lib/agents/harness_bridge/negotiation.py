@@ -13,6 +13,7 @@ from ._common import (
     _MAX_TOOL_CORRECTION_ATTEMPTS,
     _additional_instructions,
     _memory_window_years,
+    _reasoning_config,
     _timeout_detail,
 )
 from .client import _invoke_once
@@ -71,6 +72,7 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
                 provider=event.get("provider"),
                 memory_window_years=_memory_window_years(event),
                 additional_instructions=_additional_instructions(event),
+                reasoning_config=_reasoning_config(event),
                 messages=messages,
                 timeout_s=timeout_s,
                 model_invocations=model_invocations,
@@ -114,6 +116,7 @@ def _negotiation_turn_handler(event: dict[str, Any], _context: Any) -> dict[str,
                 provider=event.get("provider"),
                 memory_window_years=_memory_window_years(event),
                 additional_instructions=_additional_instructions(event),
+                reasoning_config=_reasoning_config(event),
                 timeout_s=timeout_s,
                 tool_calls=tool_calls,
                 tool_results=[

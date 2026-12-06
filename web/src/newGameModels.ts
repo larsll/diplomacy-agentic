@@ -34,6 +34,7 @@ export function buildModelOptions(
   labelFor: (entry: ModelCatalogEntry) => string,
 ): ModelOption[] {
   return catalog
+    .filter((entry) => !entry.deprecated)
     .map((entry) => {
       const enabled = isProviderEnabled(entry.provider, providers);
       const notes = [entry.modelId];
@@ -51,6 +52,17 @@ export function buildModelOptions(
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 
+export function deprecatedModelError(
+  powers: readonly string[],
+  effective: Record<string, ModelPair>,
+  catalog: ModelCatalogEntry[],
+): string | null {
+  const blocked = powers.filter((power) => findCatalogEntry(catalog, effective[power])?.deprecated);
+  return blocked.length
+    ? `Deprecated model selected for: ${blocked.join(", ")}. Choose an available model.`
+    : null;
+}
+
 /**
  * Per-power overrides to send to `POST /games`. A model override carries both `provider` and
  * `modelId` and is included only when the selected pair differs from the default pair.
@@ -61,6 +73,8 @@ export function buildPowerOverrides(
   selections: Record<string, ModelPair | undefined>,
   additionalInstructions: Record<string, string>,
   memoryWindows: Record<string, string> = {},
+  reasoningLevels: Record<string, string> = {},
+  catalog: ModelCatalogEntry[] = [],
 ): Record<string, Partial<PowerSelection>> {
   const overrides: Record<string, Partial<PowerSelection>> = {};
   for (const power of powers) {
@@ -77,6 +91,12 @@ export function buildPowerOverrides(
     if (window && Number(window) !== defaults[power]?.memoryWindowYears) {
       override.memoryWindowYears = Number(window);
     }
+    const level = reasoningLevels[power];
+    const entry = findCatalogEntry(catalog, selected ?? defaults[power]);
+    const baseline = samePair(selected ?? defaults[power], defaults[power])
+      ? defaults[power].reasoningLevel ?? entry?.reasoning?.default
+      : entry?.reasoning?.default;
+    if (level && level !== baseline) override.reasoningLevel = level;
     if (Object.keys(override).length > 0) overrides[power] = override;
   }
   return overrides;

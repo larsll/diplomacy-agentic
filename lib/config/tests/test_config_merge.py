@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 import config.game_config
+from config.catalog import load_catalog
 from config.game_config import InvalidGameConfigError, merge_game_config
 
 
@@ -120,6 +121,58 @@ def test_any_catalog_model_can_be_selected_per_game() -> None:
     assert (
         config["powers"]["ENGLAND"]["modelId"] == "global.anthropic.claude-haiku-4-5-20251001-v1:0"
     )
+
+
+def test_deprecated_models_are_rejected_in_defaults_and_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    catalog = load_catalog()
+    model = next(entry for entry in catalog if entry["modelId"] == "global.amazon.ergo-1.0")
+    model["deprecated"] = True
+    monkeypatch.setattr(config.game_config, "load_catalog", lambda: catalog)
+
+    with pytest.raises(InvalidGameConfigError, match="Deprecated.*ENGLAND"):
+        merge_game_config()
+
+    replacement = {"provider": "bedrock-runtime", "modelId": "global.anthropic.claude-sonnet-5"}
+    assert (
+        merge_game_config({"powers": {"ENGLAND": replacement}})["powers"]["ENGLAND"]["modelId"]
+        == replacement["modelId"]
+    )
+    with pytest.raises(InvalidGameConfigError, match="Deprecated.*ENGLAND, FRANCE"):
+        merge_game_config(
+            {"powers": {"FRANCE": {"provider": model["provider"], "modelId": model["modelId"]}}}
+        )
+
+
+def test_reasoning_is_validated_and_snapshotted_per_power() -> None:
+    config = merge_game_config({"powers": {"AUSTRIA": {"reasoningLevel": "off"}}})
+    austria = config["powers"]["AUSTRIA"]
+    assert austria["reasoningLevel"] == "off"
+    assert austria["reasoningParams"] == {
+        "additionalModelRequestFields": {"thinking": {"type": "disabled"}}
+    }
+    assert config["powers"]["ITALY"]["reasoningLevel"] == "adaptive-medium"
+    assert (
+        "reasoningLevel" not in config["powers"].get("TURKEY", {})
+        or config["powers"]["TURKEY"]["reasoningLevel"] == "medium"
+    )
+    with pytest.raises(InvalidGameConfigError, match="unknown reasoning level"):
+        merge_game_config({"powers": {"AUSTRIA": {"reasoningLevel": "invented"}}})
+    with pytest.raises(InvalidGameConfigError, match="does not support"):
+        merge_game_config(
+            {"powers": {"AUSTRIA": {"modelId": "eu.amazon.nova-pro-v1:0", "reasoningLevel": "off"}}}
+        )
+    with pytest.raises(InvalidGameConfigError, match="Additional properties"):
+        merge_game_config({"powers": {"AUSTRIA": {"reasoningParams": {"arbitrary": 1}}}})
+
+
+def test_changing_model_resets_inherited_reasoning_level() -> None:
+    defaults = merge_game_config({"powers": {"AUSTRIA": {"reasoningLevel": "off"}}})
+    result = merge_game_config(
+        {"powers": {"AUSTRIA": {"modelId": "global.openai.gpt-6-sol"}}}, defaults=defaults
+    )
+    assert result["powers"]["AUSTRIA"]["reasoningLevel"] == "medium"
 
 
 def test_memory_window_defaults_to_five_and_is_overridable_per_power() -> None:

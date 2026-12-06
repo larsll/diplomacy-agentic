@@ -12,6 +12,7 @@ from ._common import (
     _MIN_DIARY_SUMMARY_LENGTH,
     _additional_instructions,
     _memory_window_years,
+    _reasoning_config,
     _timeout_detail,
 )
 from .client import _invoke_once
@@ -57,6 +58,7 @@ def _diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
                 provider=event.get("provider"),
                 memory_window_years=_memory_window_years(event),
                 additional_instructions=_additional_instructions(event),
+                reasoning_config=_reasoning_config(event),
                 messages=messages,
                 timeout_s=timeout_s,
                 model_invocations=model_invocations,
@@ -147,6 +149,7 @@ def _diary_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             provider=event.get("provider"),
             memory_window_years=_memory_window_years(event),
             additional_instructions=_additional_instructions(event),
+            reasoning_config=_reasoning_config(event),
             timeout_s=timeout_s,
             tool_calls=tool_calls,
             tool_results=_uniform_success_results(tool_calls, diary_call["id"], "Diary recorded."),

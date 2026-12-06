@@ -15,6 +15,7 @@ export interface PowerSelection {
   /** Stored by games created before `additionalInstructions` replaced it; read-only. */
   promptOverride?: string | null;
   memoryWindowYears?: number;
+  reasoningLevel?: string;
 }
 
 export interface GameConfig {
@@ -37,6 +38,13 @@ export interface ModelCatalogEntry {
   provider: string;
   modelId: string;
   displayName: string;
+  /** Retained for historical games but unavailable for new games. */
+  deprecated?: boolean;
+  reasoning?: {
+    label: string;
+    default: string;
+    levels: { id: string; label: string; additionalParams: Record<string, unknown> }[];
+  };
   /** Absent means metered. Subscription entries carry no price fields. */
   billing?: "metered" | "subscription";
   inputPricePer1k?: number;
@@ -108,6 +116,10 @@ export function modelLabel(
   providers?: ProviderStatus[],
 ): string {
   return `${entry.displayName} - ${providerLabel(entry.provider, providers)}`;
+}
+
+export function reasoningLabel(entry: ModelCatalogEntry | undefined, level: string): string {
+  return entry?.reasoning?.levels.find((candidate) => candidate.id === level)?.label ?? level;
 }
 
 /** Catalog label for a model reference, or the raw model id when it cannot be resolved safely. */

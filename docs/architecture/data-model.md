@@ -33,7 +33,7 @@ Validation rules (JSON Schema, `lib/config/game-config.schema.json`):
 - `powers` must cover exactly the 7 standard powers. Each `(provider, modelId)` must match an
   entry in `lib/config/model-catalog.json` (`provider` is `bedrock-runtime`, `bedrock-mantle`,
   `ollama-cloud`, or `huggingface`; the last two must also be enabled for the deployment).
-  Per-game overrides may select any catalog model; the stage default configuration only supplies
+  Per-game overrides may select any non-deprecated catalog model; the stage default configuration only supplies
   the defaults.
 - `maxNegotiationRounds` ∈ [1, 10], `maxMessagesPerAgentPerRound` ∈ [1, 10], `orderRetryLimit` ∈
   [0, 5], `modelCallTimeoutSeconds` ∈ [1, 900], `maxGameTurns` ∈ [1, 60], `maxImmobilizedSeasons` ∈
@@ -44,6 +44,10 @@ Validation rules (JSON Schema, `lib/config/game-config.schema.json`):
 - `additionalInstructions` (per power, at most 5000 characters, `null` by default) is appended to
   that power's neutral system prompt. `promptVersion` is stamped from the stage default
   configuration and logged with the game; a request that supplies it is rejected.
+- `reasoningLevel` is optional per power and must name a preset for the selected model. The API
+  fills the catalog default and stores the full effective request parameters in `reasoningParams`;
+  clients cannot supply that internal snapshot. Neither field is present on older games or models
+  without presets.
 
 ## DynamoDB tables
 

@@ -8,7 +8,7 @@ import Modal from "@cloudscape-design/components/modal";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 
 import type { GameConfig, ModelCatalogEntry, ProviderStatus } from "../api";
-import { findCatalogEntry, modelLabel, providerLabel } from "../api";
+import { findCatalogEntry, modelLabel, providerLabel, reasoningLabel } from "../api";
 
 interface GameConfigModalProps {
   visible: boolean;
@@ -49,6 +49,9 @@ export default function GameConfigModal({
           : `${selection.modelId} - ${providerLabel(selection.provider, providers)}`,
         additionalInstructions: selection.additionalInstructions ?? selection.promptOverride,
         memoryWindowYears: selection.memoryWindowYears,
+        reasoning: selection.reasoningLevel
+          ? reasoningLabel(entry, selection.reasoningLevel)
+          : undefined,
       };
     });
   }, [config, modelCatalog, providers]);
@@ -80,6 +83,11 @@ export default function GameConfigModal({
               {powerRows.map((row) => (
                 <div key={row.key}>
                   <b>{row.power}</b>: {row.label}
+                  {row.reasoning && (
+                    <Box color="text-body-secondary" fontSize="body-s" padding="xxs">
+                      Thinking: {row.reasoning}
+                    </Box>
+                  )}
                   {row.memoryWindowYears !== undefined ? (
                     <Box color="text-body-secondary" fontSize="body-s" padding="xxs">
                       Memory window: {row.memoryWindowYears} earlier game years

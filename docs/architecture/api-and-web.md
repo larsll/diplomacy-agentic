@@ -124,9 +124,11 @@ claim, so the full UI is available without Cognito.
 Three pages:
 
 1. **New Game** — form mirroring `GameConfig`: a per-power provider/model picker (from
-   `model-catalog.json`), a `timing` settings panel, a budget field, and the cost-estimate
+   `model-catalog.json`), a thinking selector for models with presets, a `timing` settings panel, a budget field, and the cost-estimate
    confirmation from the API. Only shows overrides the user actually sets; submits partial JSON to
-   `POST /games`.
+   `POST /games`. Model changes reset thinking to the new model's default. Estimates use the default
+   model profile and do not account for thinking-level changes. Presets added in #233 have not yet
+   been live-validated.
 2. **Replay** — message-by-message playback over `GET /games/{id}/frames`: play/pause/step/speed
    controls, a running log panel (messages, orders, resolutions, `NARRATION` frames in order), a
    `DEGRADED_EVENT` frame rendered as a visible badge/alert tied to the offending power, an Abort
@@ -154,7 +156,7 @@ Three pages:
      read-only Cloudscape modal showing the game's **saved** configuration: map, per-power
      provider/model assignments (resolved through the model catalog into a human-readable
      "Display Name - Provider" label, falling back to the raw saved model id when the catalog has
-     no metadata for it), any per-power prompt overrides, the timing settings, the spend budget,
+     no metadata for it), selected thinking levels, any per-power prompt overrides, the timing settings, the spend budget,
      and the prompt version. When `resolvedConfig` is missing the modal shows an explicit
      "could not be loaded" state — it never substitutes the current defaults. Opening/closing the
      modal preserves playback state (position, speed, tab selection) and viewer-side game state.

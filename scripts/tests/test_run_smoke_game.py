@@ -36,6 +36,14 @@ def test_resolve_config_merges_onto_the_given_stage_defaults() -> None:
     assert config["timing"]["maxGameTurns"] == 4
 
 
+def test_smoke_config_carries_the_selected_reasoning_snapshot() -> None:
+    config = _resolve_config(1, 1, 1, reasoning_levels={"AUSTRIA": "off"})
+    assert config["powers"]["AUSTRIA"]["reasoningLevel"] == "off"
+    assert config["powers"]["AUSTRIA"]["reasoningParams"] == {
+        "additionalModelRequestFields": {"thinking": {"type": "disabled"}}
+    }
+
+
 def test_stage_default_config_is_read_from_the_stage_parameter_in_the_region(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

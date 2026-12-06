@@ -81,6 +81,53 @@ describe("NewGame", () => {
 
   const startButton = () => screen.getByRole("button", { name: "Start game" });
 
+  it("blocks deprecated default models and explains how to replace them", async () => {
+    vi.mocked(getConfig).mockResolvedValue({
+      ...CONFIG,
+      modelCatalog: [{ ...CONFIG.modelCatalog[0], deprecated: true }, CONFIG.modelCatalog[1]],
+    });
+    await renderForm();
+    expect(screen.getByText(/Deprecated model selected for:/)).toHaveTextContent("AUSTRIA");
+    await user.click(startButton());
+    expect(createGame).not.toHaveBeenCalled();
+  });
+
+  it("offers per-power thinking and resets it when the model changes", async () => {
+    vi.mocked(getConfig).mockResolvedValue({
+      ...CONFIG,
+      modelCatalog: [
+        {
+          ...CONFIG.modelCatalog[0],
+          reasoning: {
+            label: "Thinking", default: "medium",
+            levels: [
+              { id: "medium", label: "Medium", additionalParams: {} },
+              { id: "high", label: "High", additionalParams: {} },
+            ],
+          },
+        },
+        CONFIG.modelCatalog[1],
+      ],
+    });
+    vi.mocked(createGame).mockResolvedValue(CREATED);
+    await renderForm();
+    await user.click(screen.getByLabelText("Thinking for AUSTRIA"));
+    await user.click(await screen.findByText("High"));
+    await user.click(startButton());
+    expect(createGame).toHaveBeenLastCalledWith(
+      expect.objectContaining({ powers: { AUSTRIA: { reasoningLevel: "high" } } }),
+      { debugTrace: false },
+    );
+    await user.click(screen.getByLabelText("Model for AUSTRIA"));
+    await user.click(await screen.findByText("Model B - Bedrock Runtime"));
+    expect(screen.queryByLabelText("Thinking for AUSTRIA")).not.toBeInTheDocument();
+    await user.click(startButton());
+    expect(createGame).toHaveBeenLastCalledWith(
+      expect.objectContaining({ powers: { AUSTRIA: { provider: "bedrock-runtime", modelId: "model-b" } } }),
+      { debugTrace: false },
+    );
+  });
+
   it("submits the loaded defaults without any per-power overrides", async () => {
     vi.mocked(createGame).mockResolvedValue(CREATED);
     await renderForm();

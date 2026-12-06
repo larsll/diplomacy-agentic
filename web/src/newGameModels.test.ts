@@ -4,6 +4,7 @@ import type { ModelCatalogEntry, PowerSelection, ProviderStatus } from "./api";
 import {
   buildModelOptions,
   buildPowerOverrides,
+  deprecatedModelError,
   disabledProviderError,
   externalProviderNotices,
 } from "./newGameModels";
@@ -40,6 +41,22 @@ const DEFAULTS: Record<string, PowerSelection> = {
 const label = (entry: ModelCatalogEntry) => `${entry.displayName} - ${entry.provider}`;
 
 describe("buildPowerOverrides", () => {
+  it("sends a reasoning level only when it differs from the effective default", () => {
+    const catalog: ModelCatalogEntry[] = [{
+      ...CATALOG[0],
+      reasoning: {
+        label: "Thinking", default: "medium",
+        levels: [
+          { id: "medium", label: "Medium", additionalParams: {} },
+          { id: "high", label: "High", additionalParams: {} },
+        ],
+      },
+    }];
+    expect(buildPowerOverrides(POWERS, DEFAULTS, {}, {}, {}, { ITALY: "medium" }, catalog)).toEqual({});
+    expect(buildPowerOverrides(POWERS, DEFAULTS, {}, {}, {}, { ITALY: "high" }, catalog))
+      .toEqual({ ITALY: { reasoningLevel: "high" } });
+  });
+
   it("sends nothing when selections equal the defaults", () => {
     expect(
       buildPowerOverrides(POWERS, DEFAULTS, { FRANCE: { ...DEFAULTS.FRANCE } }, {}),
@@ -100,6 +117,15 @@ describe("buildPowerOverrides memory window", () => {
 });
 
 describe("buildModelOptions", () => {
+  it("omits deprecated entries without removing them from the catalog", () => {
+    const catalog = [{ ...CATALOG[0], deprecated: true }, ...CATALOG.slice(1)];
+    expect(buildModelOptions(catalog, PROVIDERS, label).map((option) => option.value))
+      .not.toContain("bedrock-mantle::openai.gpt-oss-120b");
+    expect(deprecatedModelError(POWERS, { FRANCE: DEFAULTS.FRANCE, ITALY: DEFAULTS.ITALY }, catalog))
+      .toContain("ITALY");
+    expect(catalog[0].displayName).toBe("GPT OSS 120B");
+  });
+
   it("gives colliding modelIds distinct values and labels", () => {
     const options = buildModelOptions(CATALOG, PROVIDERS, label);
 

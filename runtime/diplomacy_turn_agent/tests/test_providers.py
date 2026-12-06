@@ -478,6 +478,8 @@ def test_narrator_provider_comes_from_the_deployment_environment(
         model_id: str,
         provider: str | None,
         _additional_instructions: str | None,
+        _reasoning_level: str | None,
+        _reasoning_params: dict[str, Any] | None,
     ) -> Mock:
         selected.append((model_id, provider))
         return _agent()

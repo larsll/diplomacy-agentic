@@ -11,7 +11,13 @@ from agents.runtime_bridge.client import RuntimeModelInvocation
 from orchestration.frame_writer import write_frames
 from orchestration.negotiation_context import diary_recorded
 
-from ._common import _additional_instructions, _log_event, _memory_window_years, _timeout_detail
+from ._common import (
+    _additional_instructions,
+    _log_event,
+    _memory_window_years,
+    _reasoning_config,
+    _timeout_detail,
+)
 from .client import _invoke_once
 from .context import _render_turn_context
 from .degrade import _write_builds_degraded
@@ -149,6 +155,7 @@ def _confirm_build_forfeiture(
             provider=event.get("provider"),
             memory_window_years=_memory_window_years(event),
             additional_instructions=_additional_instructions(event),
+            reasoning_config=_reasoning_config(event),
             messages=messages,
             timeout_s=event["config"]["timing"]["modelCallTimeoutSeconds"],
             model_invocations=model_invocations,
@@ -174,6 +181,7 @@ def _confirm_build_forfeiture(
             provider=event.get("provider"),
             memory_window_years=_memory_window_years(event),
             additional_instructions=_additional_instructions(event),
+            reasoning_config=_reasoning_config(event),
             timeout_s=event["config"]["timing"]["modelCallTimeoutSeconds"],
             tool_calls=tool_calls,
             tool_results=_uniform_success_results(
@@ -195,6 +203,7 @@ def _confirm_build_forfeiture(
             provider=event.get("provider"),
             memory_window_years=_memory_window_years(event),
             additional_instructions=_additional_instructions(event),
+            reasoning_config=_reasoning_config(event),
             timeout_s=event["config"]["timing"]["modelCallTimeoutSeconds"],
             tool_calls=tool_calls,
             tool_results=_uniform_success_results(
@@ -228,6 +237,7 @@ def _confirm_build_forfeiture(
         provider=event.get("provider"),
         memory_window_years=_memory_window_years(event),
         additional_instructions=_additional_instructions(event),
+        reasoning_config=_reasoning_config(event),
         timeout_s=event["config"]["timing"]["modelCallTimeoutSeconds"],
         tool_calls=tool_calls,
         submit_orders_tool_id=submit_orders_call["id"],
@@ -320,6 +330,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 provider=event.get("provider"),
                 memory_window_years=_memory_window_years(event),
                 additional_instructions=_additional_instructions(event),
+                reasoning_config=_reasoning_config(event),
                 messages=messages,
                 timeout_s=timeout_s,
                 model_invocations=model_invocations,
@@ -457,6 +468,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                     provider=event.get("provider"),
                     memory_window_years=_memory_window_years(event),
                     additional_instructions=_additional_instructions(event),
+                    reasoning_config=_reasoning_config(event),
                     timeout_s=timeout_s,
                     tool_calls=tool_calls,
                     tool_results=_uniform_success_results(
@@ -491,6 +503,7 @@ def _builds_turn_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]
                 provider=event.get("provider"),
                 memory_window_years=_memory_window_years(event),
                 additional_instructions=_additional_instructions(event),
+                reasoning_config=_reasoning_config(event),
                 timeout_s=timeout_s,
                 tool_calls=tool_calls,
                 submit_orders_tool_id=submit_orders_call["id"],
