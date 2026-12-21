@@ -8,12 +8,6 @@
       "Resource": "arn:aws:cloudformation:eu-central-1:ACCOUNT_ID:stack/AiDiplomacy-*/*"
     },
     {
-      "Sid": "CloudFormationListStacks",
-      "Effect": "Allow",
-      "Action": "cloudformation:ListStacks",
-      "Resource": "*"
-    },
-    {
       "Sid": "AssumeBootstrapRoles",
       "Effect": "Allow",
       "Action": "sts:AssumeRole",
@@ -33,7 +27,7 @@
     {
       "Sid": "AssetBucketAccess",
       "Effect": "Allow",
-      "Action": "s3:*",
+      "Action": ["s3:GetObject", "s3:ListBucket", "s3:GetBucketLocation"],
       "Resource": [
         "arn:aws:s3:::cdk-QUALIFIER-assets-ACCOUNT_ID-eu-central-1",
         "arn:aws:s3:::cdk-QUALIFIER-assets-ACCOUNT_ID-eu-central-1/*"
@@ -42,17 +36,21 @@
     {
       "Sid": "AssetEcrRepoAccess",
       "Effect": "Allow",
-      "Action": "ecr:*",
+      "Action": [
+        "ecr:BatchCheckLayerAvailability",
+        "ecr:BatchGetImage",
+        "ecr:DescribeImages",
+        "ecr:DescribeRepositories",
+        "ecr:GetDownloadUrlForLayer",
+        "ecr:ListImages"
+      ],
       "Resource": "arn:aws:ecr:eu-central-1:ACCOUNT_ID:repository/cdk-QUALIFIER-container-assets-*"
     },
     {
       "Sid": "WebSiteBucketAccess",
       "Effect": "Allow",
       "Action": "s3:*",
-      "Resource": [
-        "arn:aws:s3:::aidiplomacy-web-*-sitebucket*",
-        "arn:aws:s3:::aidiplomacy-web-*-sitebucket*/*"
-      ],
+      "Resource": "arn:aws:s3:::aidiplomacy-web-*-sitebucket*",
       "Condition": {
         "StringEquals": { "s3:ResourceAccount": "ACCOUNT_ID" }
       }
@@ -76,19 +74,10 @@
       "Sid": "DynamoDbFullAccessOnOurTables",
       "Effect": "Allow",
       "Action": "dynamodb:*",
-      "Resource": [
-        "arn:aws:dynamodb:eu-central-1:ACCOUNT_ID:table/*",
-        "arn:aws:dynamodb:eu-central-1:ACCOUNT_ID:table/*/index/*"
-      ],
+      "Resource": "arn:aws:dynamodb:eu-central-1:ACCOUNT_ID:table/*",
       "Condition": {
         "StringEquals": { "aws:ResourceTag/Application": "ai-diplomacy" }
       }
-    },
-    {
-      "Sid": "DynamoDbFramesUsageAuditRead",
-      "Effect": "Allow",
-      "Action": "dynamodb:Query",
-      "Resource": "arn:aws:dynamodb:eu-central-1:ACCOUNT_ID:table/AiDiplomacy-Frames-*"
     },
     {
       "Sid": "LambdaFullAccessOnOurFunctions",
@@ -100,37 +89,48 @@
       }
     },
     {
-      "Sid": "StepFunctionsFullAccessOnOurStateMachines",
+      "Sid": "StepFunctionsFullAccessOnOurStateMachinesAndExecutions",
       "Effect": "Allow",
       "Action": "states:*",
-      "Resource": "arn:aws:states:eu-central-1:ACCOUNT_ID:stateMachine:AiDiplomacy-*"
+      "Resource": [
+        "arn:aws:states:eu-central-1:ACCOUNT_ID:stateMachine:AiDiplomacy-*",
+        "arn:aws:states:eu-central-1:ACCOUNT_ID:execution:AiDiplomacy-*:*"
+      ]
     },
     {
-      "Sid": "StepFunctionsFullAccessOnOurExecutions",
+      "Sid": "ListAndQueryControlNotResourceScopableByAwsDesign",
       "Effect": "Allow",
-      "Action": "states:*",
-      "Resource": "arn:aws:states:eu-central-1:ACCOUNT_ID:execution:AiDiplomacy-*:*"
-    },
-    {
-      "Sid": "LogsListOnAnyLogGroup",
-      "Effect": "Allow",
-      "Action": ["logs:DescribeLogGroups", "logs:DescribeLogStreams"],
-      "Resource": "*"
+      "Action": [
+        "lambda:ListFunctions",
+        "states:ListStateMachines",
+        "logs:DescribeLogGroups",
+        "logs:DescribeLogStreams",
+        "logs:DescribeQueries",
+        "logs:StopQuery",
+        "bedrock:ListFoundationModels",
+        "bedrock:ListInferenceProfiles",
+        "bedrock:GetFoundationModelAvailability"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": { "aws:RequestedRegion": "eu-central-1" }
+      }
     },
     {
       "Sid": "LogsReadOnOurAgentCoreRuntimeLogGroups",
       "Effect": "Allow",
-      "Action": ["logs:GetLogEvents", "logs:FilterLogEvents", "logs:GetLogRecord", "logs:GetQueryResults", "logs:StartQuery", "logs:StopQuery"],
+      "Action": ["logs:GetLogEvents", "logs:FilterLogEvents", "logs:GetLogRecord", "logs:GetQueryResults", "logs:StartQuery"],
       "Resource": [
         "arn:aws:logs:eu-central-1:ACCOUNT_ID:log-group:/aws/bedrock-agentcore/runtimes/harness_Diplomacy*",
         "arn:aws:logs:eu-central-1:ACCOUNT_ID:log-group:/aws/bedrock-agentcore/runtimes/Diplomacy*",
-        "arn:aws:logs:eu-central-1:ACCOUNT_ID:log-group:/aws/lambda/AiDiplomacy-*"
+        "arn:aws:logs:eu-central-1:ACCOUNT_ID:log-group:/aws/lambda/AiDiplomacy-*",
+        "arn:aws:logs:eu-central-1:ACCOUNT_ID:log-group:/aws/vendedlogs/states/AiDiplomacy-*"
       ]
     },
     {
       "Sid": "LogsReadOnOurLogGroups",
       "Effect": "Allow",
-      "Action": ["logs:GetLogEvents", "logs:FilterLogEvents", "logs:GetLogRecord", "logs:GetQueryResults", "logs:StartQuery", "logs:StopQuery"],
+      "Action": ["logs:GetLogEvents", "logs:FilterLogEvents", "logs:GetLogRecord", "logs:GetQueryResults", "logs:StartQuery"],
       "Resource": "arn:aws:logs:eu-central-1:ACCOUNT_ID:log-group:*",
       "Condition": {
         "StringEquals": { "aws:ResourceTag/Application": "ai-diplomacy" }
@@ -145,40 +145,43 @@
     {
       "Sid": "SsmReadOnOurParameters",
       "Effect": "Allow",
-      "Action": "ssm:*",
+      "Action": ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"],
       "Resource": "arn:aws:ssm:eu-central-1:ACCOUNT_ID:parameter/ai-diplomacy/*"
     },
     {
-      "Sid": "BedrockDirectModelInvokeForDiagnostics",
+      "Sid": "CognitoUserAdminOnOurUserPools",
       "Effect": "Allow",
-      "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream", "bedrock:Converse", "bedrock:ConverseStream"],
+      "Action": [
+        "cognito-idp:AdminCreateUser",
+        "cognito-idp:AdminAddUserToGroup",
+        "cognito-idp:AdminGetUser",
+        "cognito-idp:AdminListGroupsForUser",
+        "cognito-idp:AdminSetUserPassword",
+        "cognito-idp:ListUsers"
+      ],
+      "Resource": "arn:aws:cognito-idp:eu-central-1:ACCOUNT_ID:userpool/*",
+      "Condition": {
+        "StringEquals": { "aws:ResourceTag/Application": "ai-diplomacy" }
+      }
+    },
+    {
+      "Sid": "BedrockDirectModelInvokeAndDiscoveryForDiagnostics",
+      "Effect": "Allow",
+      "Action": [
+        "bedrock:InvokeModel",
+        "bedrock:InvokeModelWithResponseStream",
+        "bedrock:GetFoundationModel",
+        "bedrock:GetInferenceProfile"
+      ],
       "Resource": [
         "arn:aws:bedrock:*::foundation-model/*",
         "arn:aws:bedrock:eu-central-1:ACCOUNT_ID:inference-profile/*"
       ]
     },
     {
-      "Sid": "BedrockInvocationLoggingRead",
+      "Sid": "CloudFormationListStacksRegionScoped",
       "Effect": "Allow",
-      "Action": "bedrock:GetModelInvocationLoggingConfiguration",
-      "Resource": "*",
-      "Condition": {
-        "StringEquals": { "aws:RequestedRegion": "eu-central-1" }
-      }
-    },
-    {
-      "Sid": "CloudWatchUsageMetricsRead",
-      "Effect": "Allow",
-      "Action": ["cloudwatch:ListMetrics", "cloudwatch:GetMetricData", "cloudwatch:GetMetricStatistics"],
-      "Resource": "*",
-      "Condition": {
-        "StringEquals": { "aws:RequestedRegion": "eu-central-1" }
-      }
-    },
-    {
-      "Sid": "XRayTraceAuditRead",
-      "Effect": "Allow",
-      "Action": ["xray:BatchGetTraces", "xray:GetSamplingRules", "xray:GetSamplingTargets", "xray:GetTraceSummaries"],
+      "Action": "cloudformation:ListStacks",
       "Resource": "*",
       "Condition": {
         "StringEquals": { "aws:RequestedRegion": "eu-central-1" }
@@ -194,6 +197,21 @@
       "Sid": "BedrockMantleBearerTokenForLocalRuntimeDiagnostics",
       "Effect": "Allow",
       "Action": "bedrock-mantle:CallWithBearerToken",
+      "Resource": "*"
+    },
+    {
+      "Sid": "DenyDestroyingOurResources",
+      "Effect": "Deny",
+      "Action": [
+        "dynamodb:DeleteTable",
+        "dynamodb:DeleteBackup",
+        "lambda:DeleteFunction",
+        "states:DeleteStateMachine*",
+        "bedrock-agentcore:DeleteMemory",
+        "bedrock-agentcore:DeleteHarness*",
+        "bedrock-agentcore:DeleteAgentRuntime*",
+        "s3:DeleteBucket"
+      ],
       "Resource": "*"
     }
   ]
