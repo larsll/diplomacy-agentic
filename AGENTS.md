@@ -23,6 +23,13 @@ tracked as GitHub issues and pull requests, not in `PLAN.md`/`PROGRESS.md`.
 - Run Python tools by name (`pytest`, `ruff`, `mypy`, `pip`) after `.venv` is activated; VS Code terminals activate the selected workspace environment automatically.
 - In a persistent terminal, activate `.venv` once as a separate command. Run subsequent commands without a `source ... &&` prefix so command auto-approval remains stable.
 - Add `--no-cli-pager` to every `aws` CLI command so agent-run commands never open an interactive pager.
+- The scoped `ai-diplomacy` profile deliberately denies most account-wide `List*`/`Describe*` calls
+  (for example `dynamodb:ListTables`, `bedrock-agentcore-control` `ListMemories`/`ListHarnesses`);
+  a denial there is expected, not a bug to work around. Find resources by reference instead: read
+  logical IDs and explicitly set names (state machine, log groups) from the synthesized templates in
+  `cdk/cdk.out/assembly-<namespace>/` (run `npx cdk synth -c namespace=<ns>` if missing), and resolve
+  physical IDs (table names, memory IDs) with `aws cloudformation describe-stack-resource(s)` or stack
+  outputs on `AiDiplomacy-<Stack>-<namespace>`, as `scripts/inspect_agentcore_memory.py` does.
 - `moto` tests run in-process and need neither Docker nor AWS credentials.
 
 ## Workflow
