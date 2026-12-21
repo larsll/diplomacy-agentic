@@ -28,8 +28,9 @@ default resource naming isn't consistent across services:
   accounts (not just this one), that statement also adds a `s3:ResourceAccount` condition so the
   name pattern can't match a bucket owned by someone else.
 - **Tag-based** (`aws:ResourceTag/Application = ai-diplomacy`) where it doesn't: DynamoDB tables,
-  Lambda functions, CloudWatch Log groups, and the web SPA's CloudFront distribution (for `make
-  deploy.web`'s cache invalidation). The tag is applied app-wide in
+  Lambda functions, CloudWatch Log groups, Cognito user pools (for creating users and adding them
+  to groups, see `docs/installation.md` §4.3), and the web SPA's CloudFront distribution (for
+  `make deploy.web`'s cache invalidation). The tag is applied app-wide in
   [ai-diplomacy.ts](../../cdk/bin/ai-diplomacy.ts) via `Tags.of(app).add(...)`.
 
 The game's Step Functions state machine ([orchestration-stack.ts](../../cdk/lib/orchestration-stack.ts))
@@ -48,13 +49,25 @@ One known gap, called out inline in the policy:
   each Harness runtime (`/aws/bedrock-agentcore/runtimes/harness_Diplomacy*`) — they aren't
   created through our CDK stacks, so they never pick up the app-wide `Application` tag; the policy
   has a separate name-pattern-scoped statement (`LogsReadOnOurAgentCoreRuntimeLogGroups`) for
-  reading them.
+  reading them. That statement also covers the Lambda and Step Functions log groups by name
+  (`/aws/lambda/AiDiplomacy-*`, `/aws/vendedlogs/states/AiDiplomacy-*`).
+
+CDK asset publishing goes through the bootstrap file/image publishing roles, so the policy only
+grants read access (`s3:GetObject`/`ListBucket`, `ecr:BatchGetImage` etc.) directly on the asset
+bucket and repo. SSM access on `/ai-diplomacy/*` is likewise read-only.
 
 Also worth noting: `ecr:GetAuthorizationToken`, `ecr-public:GetAuthorizationToken`,
 `sts:GetServiceBearerToken` (used by `make docker.login` to authenticate `docker` to
 `public.ecr.aws`), and `cloudformation:ListStacks` cannot be scoped by resource ARN — AWS requires
 `Resource: "*"` for all four. All are metadata-only (they let you obtain a registry login token /
-list stack *names*), not access to other accounts' data.
+list stack *names*), not access to other accounts' data. The same applies to `lambda:ListFunctions`,
+`states:ListStateMachines`, `logs:DescribeLogGroups`/`DescribeLogStreams`/`DescribeQueries`/
+`StopQuery` (statement `ListAndQueryControlNotResourceScopableByAwsDesign`, restricted to
+`eu-central-1`).
+
+The policy must stay under IAM's 6144-character managed-policy limit (whitespace excluded, after
+`ACCOUNT_ID`/`QUALIFIER` are substituted); prefer merging statements with identical conditions over
+adding new ones.
 
 ## One-time setup
 
