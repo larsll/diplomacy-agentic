@@ -61,9 +61,24 @@ Also worth noting: `ecr:GetAuthorizationToken`, `ecr-public:GetAuthorizationToke
 `public.ecr.aws`), and `cloudformation:ListStacks` cannot be scoped by resource ARN — AWS requires
 `Resource: "*"` for all four. All are metadata-only (they let you obtain a registry login token /
 list stack *names*), not access to other accounts' data. The same applies to `lambda:ListFunctions`,
-`states:ListStateMachines`, `logs:DescribeLogGroups`/`DescribeLogStreams`/`DescribeQueries`/
-`StopQuery` (statement `ListAndQueryControlNotResourceScopableByAwsDesign`, restricted to
+`states:ListStateMachines`, `logs:DescribeLogGroups`/`DescribeLogStreams`/`DescribeQueries`/`StopQuery` and
+`bedrock:ListFoundationModels`/`ListInferenceProfiles`/`GetFoundationModelAvailability` (model
+discovery; statement `ListAndQueryControlNotResourceScopableByAwsDesign`, restricted to
 `eu-central-1`).
+
+The `DenyDestroyingOurResources` statement explicitly denies deleting the resources themselves
+(DynamoDB tables/backups, Lambda functions, state machines, AgentCore memory/harness/runtime, S3
+buckets) even though the Allow statements use service wildcards. Item-level deletes (`DeleteItem`,
+used by `lib/api/delete_game.py` when run locally) and `states:StopExecution` stay allowed.
+Teardown still works through CloudFormation (`cloudformation:*` on the stacks), which deletes via
+its own service role. There is deliberately no prod/non-prod split in this policy: the same
+permissions apply to every namespace.
+
+Access Analyzer's `validate-policy` reports two `ALLOW_WITH_UNSUPPORTED_TAG_CONDITION_KEY_FOR_SERVICE`
+suggestions (DynamoDB, Lambda). They are false positives for the wildcard actions: the key is
+supported on the table/index/function resource types and works in practice (tagged resources are
+accessible, other apps' resources are denied). Real findings (`ERROR`, `SECURITY_WARNING`) should
+be zero.
 
 The policy must stay under IAM's 6144-character managed-policy limit (whitespace excluded, after
 `ACCOUNT_ID`/`QUALIFIER` are substituted); prefer merging statements with identical conditions over
