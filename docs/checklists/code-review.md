@@ -28,7 +28,7 @@ Use this checklist for every change. Mark non-applicable items explicitly rather
 ## AWS and security
 
 - [ ] IAM grants only the actions and resources required by the changed behavior.
-- [ ] `cdk-nag` findings are fixed or carry a narrow, documented justification.
+- [ ] `cdk-nag` findings are fixed or carry a narrow, documented justification (`NAG_EXCEPTIONS` in `cdk/lib/nag.ts`).
 - [ ] DynamoDB mutations that require atomicity use `UpdateItem` expressions, not read-modify-write.
 - [ ] API routes remain behind Cognito and CORS remains restricted to the configured SPA origin.
 - [ ] No credentials, tokens, account identifiers, or secrets are present in source or fixtures.

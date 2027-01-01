@@ -26,6 +26,9 @@ suite.
   eliminated powers). Runs as part of `cdk synth`, catches infra regressions before any real
   deploy. How the states connect is checked by playing games (next item), not by matching the
   definition text.
+  `cdk/test/nag.test.ts` runs the `cdk-nag` AWS Solutions pack over the stage (default, prod and
+  the optional custom-domain/external-provider resources) and fails on any finding that is not in
+  `NAG_EXCEPTIONS` (`cdk/lib/nag.ts`); `cdk synth` itself only reports them.
 - `tests/emulator/` — orchestration flow tests on [AWS Emulator](https://docs.aws.amazon.com/emulator/latest/userguide/what-is-service.html)
   (`make test.emulator`, CI job `emulator`; Linux, no AWS credentials, no Docker). Each test plays
   a short game through `create_game` on the synthesized state machine, with the template's IAM

@@ -169,7 +169,13 @@ export class ApiStack extends StageStack {
       userPoolName: `ai-diplomacy-${props.namespace}`,
       selfSignUpEnabled: false,
       signInAliases: { email: true },
-      passwordPolicy: { minLength: 12 },
+      passwordPolicy: {
+        minLength: 12,
+        requireLowercase: true,
+        requireUppercase: true,
+        requireDigits: true,
+        requireSymbols: true,
+      },
       removalPolicy: props.retain ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
     });
     // Exactly two application groups (issue 118): creators can create/abort/delete; viewers
@@ -204,14 +210,21 @@ export class ApiStack extends StageStack {
     const authorizer = new apigateway.CognitoUserPoolsAuthorizer(this, "Authorizer", {
       cognitoUserPools: [this.userPool],
     });
-    const authOptions: apigateway.MethodOptions = {
-      authorizer,
-      authorizationType: apigateway.AuthorizationType.COGNITO,
-    };
+
+    const accessLogGroup = new logs.LogGroup(this, "ApiAccessLogs", {
+      retention: logs.RetentionDays.ONE_WEEK,
+      removalPolicy: props.retain ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
+    });
 
     this.api = new apigateway.RestApi(this, "RestApi", {
       restApiName: `ai-diplomacy-${props.namespace}`,
-      deployOptions: { stageName: props.namespace, tracingEnabled: true },
+      deployOptions: {
+        stageName: props.namespace,
+        tracingEnabled: true,
+        accessLogDestination: new apigateway.LogGroupLogDestination(accessLogGroup),
+        accessLogFormat: apigateway.AccessLogFormat.jsonWithStandardFields(),
+        loggingLevel: apigateway.MethodLoggingLevel.ERROR,
+      },
       // Replay pages are large, repetitive JSON (about 5x smaller gzipped).
       minCompressionSize: Size.bytes(1024),
       defaultCorsPreflightOptions: {
@@ -221,6 +234,15 @@ export class ApiStack extends StageStack {
         allowCredentials: true,
       },
     });
+
+    const authOptions: apigateway.MethodOptions = {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+      requestValidator: this.api.addRequestValidator("RequestValidator", {
+        validateRequestBody: true,
+        validateRequestParameters: true,
+      }),
+    };
 
     // API Gateway's built-in Gateway Responses (401 UNAUTHORIZED, 403 ACCESS_DENIED, etc.) skip
     // defaultCorsPreflightOptions entirely, so an expired/missing token surfaces in the browser as
