@@ -193,11 +193,14 @@ here since `GameConfig` and `Frame` payloads flow through many layers.
 
 **TypeScript** (`cdk/`, `web/`): `eslint` (`@typescript-eslint`) + `prettier`.
 
-**Infrastructure:** `cdk-nag` runs as part of `cdk synth`, applying AWS Solutions rule packs
-against every stack — the highest-leverage linting addition for a CDK project (overly broad IAM,
-missing encryption, public S3 buckets). Findings on anything touching Cognito, DynamoDB, or the API
-Gateway authorizer are build-breaking; suppress with an explicit, commented justification for
-anything deliberately out of scope for a demo.
+**Infrastructure:** `cdk-nag` applies the AWS Solutions rule pack to every stack (overly broad IAM,
+missing encryption, public S3 buckets). The pack is registered by `enableNagChecks` in
+`cdk/lib/nag.ts`; cdk-nag 3 ignores a pack that is only constructed, so never call
+`new AwsSolutionsChecks(...)` on its own. `cdk synth` writes findings to `validation-report.json`
+but does not fail on them; `cdk/test/nag.test.ts` does, so `make test.cdk` and CI break on any
+finding. Fix findings where practical. A finding that is deliberately accepted for a demo goes into
+`NAG_EXCEPTIONS` in `cdk/lib/nag.ts` with a rule pattern, a construct-path pattern and a reason
+(patterns, because IAM5 finding ids embed resolved tokens and cannot be acknowledged one by one).
 
 Code review runs against the checklist in [checklists/code-review.md](checklists/code-review.md)
 before any PR is considered done.
