@@ -8,6 +8,11 @@ Execution input is the fully resolved `GameConfig` (post-merge, post-validation 
 validation happen in the API Lambda, never mid-execution; see
 [../adr/0008-config-merge-once-in-api-layer.md](../adr/0008-config-merge-once-in-api-layer.md)).
 
+![Game loop](game-loop.png)
+
+Generated from [diagrams/game_loop.py](diagrams/game_loop.py) (needs Pillow); regenerate it when
+the season loop below changes.
+
 High-level flow, one iteration per season/phase:
 
 ```
