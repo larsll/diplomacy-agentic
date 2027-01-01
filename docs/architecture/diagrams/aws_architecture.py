@@ -1,7 +1,9 @@
 """Generates docs/architecture/aws-architecture.png in the style of AWS reference architectures.
 
 Icons sit on a fixed grid and arrows are routed by hand (thin black right-angle lines with small
-solid arrowheads, labels on the line), which Graphviz cannot do reliably. Requires Pillow, cairosvg
+solid arrowheads, labels on the line), which Graphviz cannot do reliably. The layout is 1200
+logical px wide (three tiers: web/orchestration, data/agents, models) and saved at 2x, so it is
+crisp and the text stays readable when displayed at 1200px. Requires Pillow, cairosvg
 and the official AWS Architecture Icons package (https://aws.amazon.com/architecture/icons/); none
 is a project dependency. Unzip the icon package somewhere and point AWS_ICON_DIR at it:
 
@@ -25,15 +27,17 @@ ICON_DIR = Path(os.environ.get("AWS_ICON_DIR", "")).expanduser()
 OUTPUT = Path(__file__).resolve().parent.parent / "aws-architecture.png"
 FONT_DIR = Path("/usr/share/fonts/truetype/liberation")
 
-S = 2  # supersampling factor for crisp lines and text
-ICON = 64
+S = 2  # output scale: 1200 logical px are saved as 2400 px for crisp lines and text
+WIDTH = 1200
+ICON = 56
+LINE = 16  # caption line height
 INK = "#16191f"
 SUBTEXT = "#4a5360"
 GROUP_BORDER = "#7d8998"
 GROUP_FILL = "#f7f8f9"
 CLOUD_BORDER = "#232f3e"
-ROW = 160
-PAD_X, PAD_TOP, PAD_BOTTOM = 26, 34, 18
+ROW = 140
+PAD_X, PAD_TOP, PAD_BOTTOM = 26, 36, 18
 
 
 def font(name: str, size: int) -> ImageFont.FreeTypeFont:
@@ -41,11 +45,11 @@ def font(name: str, size: int) -> ImageFont.FreeTypeFont:
 
 
 F_NAME, F_SUB, F_LABEL, F_GROUP, F_TITLE = (
-    font("Bold", 12),
-    font("Regular", 11),
-    font("Regular", 11),
     font("Bold", 13),
-    font("Bold", 20),
+    font("Regular", 12),
+    font("Regular", 12),
+    font("Bold", 14),
+    font("Bold", 22),
 )
 _measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
 
@@ -87,7 +91,7 @@ class Node:
 
     @property
     def bottom(self) -> float:  # below the caption
-        return self.y + ICON / 2 + 8 + 15 + (15 if self.sub else 0)
+        return self.y + ICON / 2 + 8 + LINE + (LINE if self.sub else 0)
 
     def port(self, side: str) -> tuple[float, float]:
         half = ICON / 2
@@ -99,20 +103,24 @@ class Node:
         }[side]
 
 
-# Column and row centres (diagram px).
+# Column and row centres (diagram px). Tier 1: users, web/API, orchestration; tier 2: data and
+# agents; tier 3: models (and the external providers below the cloud box).
 X = {
-    "users": 60,
-    "web1": 350,
-    "web2": 545,
-    "orch1": 825,
-    "orch2": 1065,
-    "agents": 1440,
-    "models": 1675,
-    "ext": 1890,
+    "users": 64,
+    "web1": 280,
+    "web2": 440,
+    "orch1": 700,
+    "orch2": 920,
+    "ssm": 320,
+    "tables": 520,
+    "secrets": 715,
+    "runtimes": 885,
+    "memory": 1070,
 }
-Y = [175 + ROW * i for i in range(3)] + [175 + ROW * 2 + 205, 175 + ROW * 2 + 205 + 135]
+Y = [150, 150 + ROW, 150 + ROW * 2, 660, 850]
+EXTERNAL_Y = 1010
 
-users = Node("Creators / Viewers", "", "Res_Users_48_Light.svg", X["users"], Y[1])
+users = Node("Users", "(creators, viewers)", "Res_Users_48_Light.svg", X["users"], Y[1])
 cdn = Node("CDN", "(Amazon CloudFront)", service("Amazon-CloudFront"), X["web1"], Y[0])
 site = Node("SPA bucket", "(Amazon S3)", service("Amazon-Simple-Storage-Service"), X["web2"], Y[0])
 cognito = Node("User pool", "(Amazon Cognito)", service("Amazon-Cognito"), X["web1"], Y[1])
@@ -122,31 +130,33 @@ sfn = Node("Game workflow", "(AWS Step Functions)", service("AWS-Step-Functions"
 engine = Node("Engine function", "(AWS Lambda, pydip)", service("AWS-Lambda"), X["orch2"], Y[0])
 turn = Node("Turn functions", "(AWS Lambda)", service("AWS-Lambda"), X["orch2"], Y[1])
 support = Node("Support functions", "(AWS Lambda)", service("AWS-Lambda"), X["orch2"], Y[2])
-tables = Node("Games + Frames", "(Amazon DynamoDB)", service("Amazon-DynamoDB"), X["orch2"], Y[3])
+tables = Node("Games + Frames", "(Amazon DynamoDB)", service("Amazon-DynamoDB"), X["tables"], Y[3])
 ssm = Node(
-    "Default config", "(AWS Systems Manager)", service("AWS-Systems-Manager"), X["orch2"], Y[4]
+    "Default config", "(AWS Systems Manager)", service("AWS-Systems-Manager"), X["ssm"], Y[3]
 )
 secrets = Node(
-    "Provider keys", "(AWS Secrets Manager)", service("AWS-Secrets-Manager"), X["agents"], Y[0]
+    "Provider keys", "(AWS Secrets Manager)", service("AWS-Secrets-Manager"), X["secrets"], Y[3]
 )
 runtimes = Node(
     "Agent runtimes",
     "(Amazon Bedrock AgentCore)",
     service("Amazon-Bedrock-AgentCore"),
-    X["agents"],
-    Y[1],
+    X["runtimes"],
+    Y[3],
 )
 memory = Node(
     "Per-power memory",
     "(Amazon Bedrock AgentCore)",
     service("Amazon-Bedrock-AgentCore"),
-    X["agents"],
-    Y[2],
+    X["memory"],
+    Y[3],
 )
 bedrock = Node(
-    "Foundation models", "(Amazon Bedrock)", service("Amazon-Bedrock"), X["models"], Y[1]
+    "Foundation models", "(Amazon Bedrock)", service("Amazon-Bedrock"), X["runtimes"], Y[4]
 )
-external = Node("External providers", "(optional)", "Res_Servers_48_Light.svg", X["ext"], Y[2])
+external = Node(
+    "External providers", "(optional)", "Res_Servers_48_Light.svg", X["memory"], EXTERNAL_Y
+)
 
 NODES = [
     users,
@@ -222,25 +232,37 @@ def route(
     return Edge(out, label, seg, at, dashed)
 
 
+TIER_GAP = 545  # y of the horizontal runs between tier 1 and tier 2
+TURN_GAP = 570
 EDGES = [
-    route(users, "e", cdn, "w", via=165, label="HTTPS", at=0.33),
-    route(users, "e", cognito, "w", via=165, label="Sign in", at=0.55),
-    route(users, "e", api, "w", via=165, label="REST + JWT", at=0.33),
+    route(users, "e", cdn, "w", via=150, label="HTTPS", at=0.5),
+    route(users, "e", cognito, "w", via=150, label="Sign in", at=0.5),
+    route(users, "e", api, "w", via=150, label="REST + JWT", at=0.5),
     route(cdn, "e", site, "w"),
     route(cognito, "s", api, "n", label="JWT authorizer", dashed=True),
     route(api, "e", api_fn, "w"),
-    route(api_fn, "e", sfn, "w", via=690, label="Start / stop"),
-    route(api_fn, "e", tables, "w", via=690, label="Read / write"),
-    route(api_fn, "e", ssm, "w", via=690, dashed=True),
-    route(sfn, "e", engine, "w", via=930, label="Adjudicate"),
-    route(sfn, "e", turn, "w", via=930),
-    route(sfn, "e", support, "w", via=930),
-    route(support, "s", tables, "n", label="Frames, spend"),
-    route(turn, "e", runtimes, "w", label="InvokeAgentRuntime"),
-    route(secrets, "s", runtimes, "n", label="API keys", dashed=True),
-    route(runtimes, "s", memory, "n", label="Memory"),
-    route(runtimes, "e", bedrock, "w", via=1560),
-    route(runtimes, "e", external, "w", via=1560, dashed=True),
+    route(api_fn, "e", sfn, "w", via=560, label="Start / stop"),
+    route(api_fn, "s", tables, "n", via=TIER_GAP, label="Read / write", seg=2),
+    route(api_fn, "s", ssm, "n", via=TIER_GAP, dashed=True),
+    route(sfn, "e", engine, "w", via=805, label="Adjudicate"),
+    route(sfn, "e", turn, "w", via=805),
+    route(sfn, "e", support, "w", via=805),
+    route(support, "s", tables, "n", via=TIER_GAP, label="Frames, spend", seg=2),
+    Edge(
+        [
+            turn.port("e"),
+            (1030, turn.y),
+            (1030, TURN_GAP),
+            (runtimes.x, TURN_GAP),
+            runtimes.port("n"),
+        ],
+        "InvokeAgentRuntime",
+        seg=2,
+    ),
+    route(secrets, "e", runtimes, "w", label="API keys", dashed=True),
+    route(runtimes, "e", memory, "w", label="Memory"),
+    route(runtimes, "s", bedrock, "n"),
+    route(runtimes, "s", external, "n", via=765, dashed=True),
 ]
 
 
@@ -278,7 +300,7 @@ def draw_label(d: ImageDraw.ImageDraw, edge: Edge) -> None:
     (sx, sy), (ex, ey) = edge.points[edge.seg - 1], edge.points[edge.seg]
     cx, cy = sx + (ex - sx) * edge.at, sy + (ey - sy) * edge.at
     half_w = text_width(edge.label, F_LABEL) / 2 + 4
-    d.rectangle([(cx - half_w) * S, (cy - 8) * S, (cx + half_w) * S, (cy + 8) * S], fill="white")
+    d.rectangle([(cx - half_w) * S, (cy - 9) * S, (cx + half_w) * S, (cy + 9) * S], fill="white")
     d.text((cx * S, cy * S), edge.label, font=F_LABEL, fill=INK, anchor="mm")
 
 
@@ -286,7 +308,7 @@ def build(output: Path) -> None:
     in_cloud = [n for n in NODES if n not in (users, external)]
     left, top, right, bottom = bounds(in_cloud)
     cloud = (left - 10, top - 40, right + 10, bottom + 14)
-    width, height = int(external.x + external.width / 2 + 40), int(cloud[3] + 30)
+    width, height = WIDTH, int(external.bottom + 24)
     img = Image.new("RGB", (width * S, height * S), "white")
     d = ImageDraw.Draw(img)
 
@@ -323,13 +345,22 @@ def build(output: Path) -> None:
         base = node.y + ICON / 2 + 8
         d.text((node.x * S, base * S), node.name, font=F_NAME, fill=INK, anchor="mt")
         if node.sub:
-            d.text((node.x * S, (base + 15) * S), node.sub, font=F_SUB, fill=SUBTEXT, anchor="mt")
+            d.text((node.x * S, (base + LINE) * S), node.sub, font=F_SUB, fill=SUBTEXT, anchor="mt")
 
     for edge in EDGES:
         draw_edge(d, edge)
     for edge in EDGES:
         if edge.label:
             draw_label(d, edge)
+
+    # Legend in the free corner of the cloud box.
+    lx, ly = cloud[0] + 24, cloud[3] - 70
+    for i, (dashed, text) in enumerate(
+        [(False, "Request / data flow"), (True, "Authorisation, config, credentials")]
+    ):
+        y = ly + i * 26
+        draw_edge(d, Edge([(lx, y), (lx + 44, y)], dashed=dashed))
+        d.text(((lx + 56) * S, y * S), text, font=F_LABEL, fill=INK, anchor="lm")
     img.save(output, optimize=True)
 
 
