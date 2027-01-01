@@ -33,21 +33,6 @@ ENV LANG=en_US.UTF-8 \
     LANGUAGE=en_US:en \
     LC_ALL=en_US.UTF-8
 
-# AWS CLI v2 has no arm64/amd64 apt package; install the official arch-aware installer directly
-# rather than relying on the ghcr.io feature's pinned build.
-RUN ARCH=$(uname -m) && \
-    if [ "$ARCH" = "x86_64" ]; then \
-        AWS_CLI_URL="https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip"; \
-    elif [ "$ARCH" = "aarch64" ]; then \
-        AWS_CLI_URL="https://awscli.amazonaws.com/awscli-exe-linux-aarch64.zip"; \
-    else \
-        echo "Unsupported architecture: $ARCH" && exit 1; \
-    fi && \
-    curl -fsSL "$AWS_CLI_URL" -o awscliv2.zip && \
-    unzip -q awscliv2.zip && \
-    ./aws/install && \
-    rm -rf awscliv2.zip aws
-
 # The base image's default non-root user may not match $USER_UID/$USER_GID; recreate it so
 # bind-mounted host paths (e.g. ~/.aws) keep sane ownership, and grant passwordless sudo.
 # Ubuntu base images also ship a stock "ubuntu" user/group at uid/gid 1000, which collides
